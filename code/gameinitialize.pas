@@ -13,7 +13,8 @@ uses
   SysUtils, Classes,
   CastleWindow, CastleLog, CastleUIControls, CastleApplicationProperties, CastleParameters,
   CastleUtils, CastleFilesUtils, CastleUriUtils, CastleSoundEngine, CastleTimeUtils, CastleGLShaders, CastleGLImages, CastleInternalRenderer,
-  Doom3Files, Doom3Images, Doom3Decls, Doom3Gui, Doom3Level, Doom3LightEffects, Doom3Installs
+  Doom3Files, Doom3Images, Doom3Decls, Doom3Gui, Doom3Level, Doom3LightEffects, Doom3Installs,
+  Doom3Settings
   {$region 'Castle Initialization Uses'}
   // The content here may be automatically updated by CGE editor.
   , GameViewMenu
@@ -22,6 +23,36 @@ uses
 
 var
   Window: TCastleWindow;
+
+{ The player's settings (Doom3Settings: the menu's options and the keys),
+  before the window opens: full screen and anti-aliasing are the window's.
+  Autotests don't read or write them (they stay reproducible), unless env
+  CD3_SETTINGS names a file. }
+procedure LoadPlayerSettings;
+var
+  I: Integer;
+  AutoTest: Boolean;
+begin
+  AutoTest := False;
+  for I := 1 to ParamCount do
+    if ParamStr(I) = '--autotest' then
+      AutoTest := True;
+  if GetEnvironmentVariable('CD3_SETTINGS') <> '' then
+    Settings.FileName := GetEnvironmentVariable('CD3_SETTINGS')
+  else
+  if not AutoTest then
+    Settings.FileName := InclPathDelim(GetAppConfigDir(False)) + 'settings.cfg';
+  Settings.Load;
+  if AutoTest then
+    Exit;
+  Window.FullScreen := Settings.Bool('r_fullscreen', False);
+  case Round(Settings.Float('r_multisamples', 0)) of
+    2: Window.AntiAliasing := aa2SamplesFaster;
+    4: Window.AntiAliasing := aa4SamplesFaster;
+    8: Window.AntiAliasing := aa8SamplesFaster;
+    16: Window.AntiAliasing := aa16SamplesFaster;
+  end;
+end;
 
 procedure ApplicationInitialize;
 var
@@ -131,8 +162,10 @@ begin
       if Mute or (GetEnvironmentVariable('CD3_MUTE') = '1') then
       begin
         SoundEngine.Volume := 0;
+        SoundMuted := True;
         WritelnLog('Sound muted (--mute)');
-      end;
+      end else
+        ApplySoundVolume;
     end;
 
     { Data: the bundled test level first, then a Doom 3 install (later
@@ -274,6 +307,7 @@ initialization
   Window.Caption := 'Castle Doom 3';
   Window.Width := 1600;
   Window.Height := 900;
+  LoadPlayerSettings;
   Application.MainWindow := Window;
   Window.ParseParameters;
 

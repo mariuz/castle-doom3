@@ -72,6 +72,8 @@ The bundled test level has two rooms joined by a portal and an auto-opening door
 
 ## Controls
 
+These are the default keys. With Doom 3 data, the menu's Options pages change them (Controls: click an action, press the key or mouse button; Backspace takes an action's keys away, Escape leaves it) and the game's settings (mouse sensitivity and inversion, always run, the HUD, decals, shadows, full screen, volume), and its Load Game and Save Game pages list the saved games with their screenshots. Settings are kept in `%LOCALAPPDATA%\castle-doom3\settings.cfg` (a Doom 3 style config: `seta sensitivity "5"`, `bind "W" "_forward"`; any console command can be bound there, e.g. `bind "F7" "noclip"`).
+
 | Key | Action |
 | --- | --- |
 | **W, A, S, D** / Arrows | Move / strafe |
@@ -86,6 +88,7 @@ The bundled test level has two rooms joined by a portal and an auto-opening door
 | **Tab** | The PDA screen (PDAs, emails, objectives; `[` and `]` switch PDAs) |
 | **~** | Console (`map <name>`, `maps`, `noclip`, `god`, `notarget`, `flashlight`, `kill`, `give [all\|weapons\|<weapon>\|<stat> <amount>]`, `inventory`, `weapon <slot>`, `weapnext`, `weapprev`, `reload`, `savegame [name]`, `loadgame [name]`, `call <script function>`, `fight [0\|1]`, `pm_bob [0\|1]`, `hurt <damage def> [amount] [up]`, `hurtmonster <name> [damage def] [amount]`, `decal <material> [size]`, `guis`, `objectives`, `pda [name]`, `stamina [value]`, `pm_stamina <seconds>`, `pm_thirdPerson [0\|1]`, `pm_thirdPersonRange <units>`, `pm_thirdPersonDeath [0\|1]`, `crouch [0\|1]`, `ragdoll [0\|1]`, `g_showBrass [0\|1]`, `pos`, `setviewpos x y z [yaw]`, `fps`, `lightscale <f>`, `decls`, `r_usePortals [0\|1]`, `r_lightVolumes [0\|1]`, `r_shadows [0\|1]`, `r_prelightShadows [0\|1]`, `r_shadowLights <n>`, `r_useScissor [0\|1]`, `r_useDepthBounds [0\|1]`, `r_shadowMaps [0\|1]`, `r_shadowMapSize <n>`, `r_taa [0\|1]`, `r_envProbes [0\|1]`, `r_envProbeBake`, `r_envProbeScale <f>`, `r_skipParticles [0\|1]`, `particles`, `portals`, `lights`, `soundinfo`, `reverb`, `s_useEAXReverb [0\|1]`, `quit`, `help`) |
 | **F5** / **F12** | FPS counter / screenshot |
+| **F6** / **F9** | Quick save / quick load |
 | **Escape** | The menu over the paused game (`close` / Escape in it comes back); in the title menu **Tab** switches between the menu GUI and the map list |
 
 ---

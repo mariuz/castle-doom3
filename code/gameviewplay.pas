@@ -285,6 +285,12 @@ type
       can't, while its R: step walks a route) }
     FSampleLeft: Single;
     FUseHudGui, FHudGuiTried: Boolean;
+    { the settings (ApplySettings): g_showHud, in_alwaysRun, the mouse
+      look's speed of the design (sensitivity 5) }
+    FShowHud, FAlwaysRun: Boolean;
+    FBaseSensH, FBaseSensV: Single;
+    { the game's view when the menu opened over it: a save's screenshot }
+    FMenuShot: TObject;
     { under the menu: no game time, no navigation (the mouse look's state
       to restore) }
     FPaused, FPausedMouseLook: Boolean;
@@ -417,8 +423,9 @@ type
     procedure HandleCheckpoint(const Msg: String);
     procedure HandleEndLevel(const Msg: String);
     function SaveFileName(const AName: String): String;
-    procedure SaveGame(const AName: String);
-    procedure LoadGame(const AName: String);
+    procedure OpenMenu;
+    function RunBind(const Command: String): Boolean;
+    procedure SaveShot(const FileName: String);
     procedure SetPdaOpen(const Value: Boolean);
     procedure UpdatePdaText;
     { idPlayer::UpdatePDAInfo (and TogglePDA's inventory, weapons and
@@ -463,8 +470,18 @@ type
     procedure RideEnd;
   public
     MapName: String;
+    { the saved game Start loads instead of MapName (the title menu's
+      load page) }
+    StartSave: String;
     AutoTestPrefix: String;
     AutoTestDemo: String;
+    procedure SaveGame(const AName: String);
+    procedure LoadGame(const AName: String);
+    { the settings (Doom3Settings: the menu's cvars, the key bindings) put
+      to work; Changed: only this cvar's ('': all of them) }
+    procedure ApplySettings(const Changed: String = '');
+    { <user config>/saves/<name>.sav }
+    function SaveFile(const AName: String): String;
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure Start; override;
@@ -503,13 +520,16 @@ uses
   Doom3Sampler, CastleInternalGLShadowVolumes, CastleGLShaders,
   CastleShapes, CastleBoxes,
   Doom3MapFile, Doom3Files, Doom3Decls, Doom3LightEffects, Doom3Md5, Doom3Images, GameViewMenu,
-  Doom3EnvProbes, CastleColors, CastleRectangles, Doom3Roq, CastleFilesUtils, CastleUriUtils;
+  Doom3EnvProbes, CastleColors, CastleRectangles, Doom3Roq, CastleFilesUtils, CastleUriUtils,
+  Doom3Settings, CastleInputs;
 
 {$ifdef MSWINDOWS}
 function D3GetThreadTimes(Thread: PtrUInt; out CreationTime, ExitTime, KernelTime, UserTime: Int64): LongBool;
   stdcall; external 'kernel32' name 'GetThreadTimes';
 function D3GetCurrentThread: PtrUInt; stdcall; external 'kernel32' name 'GetCurrentThread';
 {$endif}
+
+function GameWindowMinimized: Boolean; forward;
 
 { The main thread's CPU time (user and kernel), seconds; 0 where unknown.
   Unlike frame times it doesn't include waiting for vertical sync. }
@@ -701,6 +721,8 @@ begin
     and has no falling camera effect (a landing dips the view instead) }
   WalkNavigation.GrowSpeed := 1000;
   FBaseMoveSpeed := WalkNavigation.MoveSpeed;
+  FBaseSensH := WalkNavigation.MouseLookHorizontalSensitivity;
+  FBaseSensV := WalkNavigation.MouseLookVerticalSensitivity;
   FBaseJump := WalkNavigation.JumpMaxHeight * WalkNavigation.PreferredHeight;
   { crouching is TD3Game's (Doom 3's heights and rate): CGE's own crouch
     (Input_Crouch lowering the camera) does nothing, its key is read }
@@ -716,7 +738,200 @@ begin
     FDemoIndex := 0;
     FDemoTimer := 0;
   end;
-  LoadLevel(ViewPlay.MapName);
+  { a saved game picked in the title menu, else the map }
+  if StartSave <> '' then
+  begin
+    LoadGame(StartSave);
+    StartSave := '';
+  end else
+    LoadLevel(ViewPlay.MapName);
+  ApplySettings;
+end;
+
+procedure TViewPlay.ApplySettings(const Changed: String);
+
+  { a navigation input's keys: the command's (two keys, a mouse button
+    and a wheel direction at most) }
+  procedure SetInput(const Input: TInputShortcut; const Command: String);
+  var
+    K: String;
+    Key, K1, K2: TKey;
+    Button, B: TCastleMouseButton;
+    UseButton: Boolean;
+    Wheel: TMouseWheelDirection;
+  begin
+    K1 := keyNone;
+    K2 := keyNone;
+    UseButton := False;
+    Button := buttonLeft;
+    Wheel := mwNone;
+    for K in Settings.KeysOf(Command) do
+      if D3MouseOfName(K, B) then
+      begin
+        UseButton := True;
+        Button := B;
+      end else
+      if K = 'MWHEELUP' then
+        Wheel := mwUp
+      else
+      if K = 'MWHEELDOWN' then
+        Wheel := mwDown
+      else
+      begin
+        Key := D3KeyOfName(K);
+        if Key = keyNone then
+          Continue;
+        if K1 = keyNone then
+          K1 := Key
+        else
+        if K2 = keyNone then
+          K2 := Key;
+      end;
+    Input.Assign(K1, K2, '', UseButton, Button, Wheel);
+  end;
+
+var
+  All: Boolean;
+  Sens: Single;
+begin
+  All := Changed = '';
+  if All or (Changed = 'binds') then
+  begin
+    SetInput(WalkNavigation.Input_Forward, '_forward');
+    SetInput(WalkNavigation.Input_Backward, '_back');
+    SetInput(WalkNavigation.Input_LeftStrafe, '_moveLeft');
+    SetInput(WalkNavigation.Input_RightStrafe, '_moveRight');
+    SetInput(WalkNavigation.Input_LeftRotate, '_left');
+    SetInput(WalkNavigation.Input_RightRotate, '_right');
+    SetInput(WalkNavigation.Input_UpRotate, '_lookUp');
+    SetInput(WalkNavigation.Input_DownRotate, '_lookDown');
+    SetInput(WalkNavigation.Input_Jump, '_moveUp');
+    SetInput(WalkNavigation.Input_Crouch, '_moveDown');
+    SetInput(WalkNavigation.Input_Run, '_speed');
+  end;
+  if All or (Changed = 'sensitivity') then
+  begin
+    { Doom 3's default is 5: the design's speed }
+    Sens := Max(0.1, Settings.Float('sensitivity', 5)) / 5;
+    WalkNavigation.MouseLookHorizontalSensitivity := FBaseSensH * Sens;
+    WalkNavigation.MouseLookVerticalSensitivity := FBaseSensV * Sens;
+  end;
+  if All or (Changed = 'm_pitch') then
+    WalkNavigation.InvertVerticalMouseLook := Settings.Float('m_pitch', 0.022) < 0;
+  FAlwaysRun := Settings.Bool('in_alwaysrun', False);
+  FShowHud := Settings.Bool('g_showhud', True);
+  { on in every autotest (the default), so the console's r_shadows stays
+    as it is when another setting changes }
+  if (All or (Changed = 'r_shadows')) and (Map <> nil) then
+  begin
+    Map.Shadows := Settings.Bool('r_shadows', True);
+    MainViewport.ShadowVolumes := Map.Shadows;
+  end;
+  if Changed = 's_useeaxreverb' then
+    HandleConsoleCommand('s_useeaxreverb', GuiCvar('s_useeaxreverb', '1'));
+  if not All then
+    WritelnLog('GameViewPlay', 'Setting %s applied', [Changed]);
+end;
+
+procedure TViewPlay.OpenMenu;
+begin
+  { the menu over the paused game; the view now is the screenshot of a
+    save made from it }
+  FreeAndNil(FMenuShot);
+  if not GameWindowMinimized then
+  try
+    FMenuShot := Container.SaveScreen;
+  except
+    on E: Exception do
+      FMenuShot := nil;
+  end;
+  ViewMenu.InGame := True;
+  Container.PushView(ViewMenu);
+end;
+
+function TViewPlay.RunBind(const Command: String): Boolean;
+var
+  L, Rest: String;
+  N, P: Integer;
+begin
+  { a key's command (Doom3Settings): Doom 3's impulses, ours, else a
+    console command ("savegame quick"); the held buttons (_forward,
+    _attack...) are polled, not run here }
+  Result := True;
+  L := LowerCase(Trim(Command));
+  if L = '' then
+    Exit(False);
+  if Copy(L, 1, 8) = '_impulse' then
+  begin
+    N := StrToIntDef(Copy(L, 9, MaxInt), -1);
+    case N of
+      0..10, 12: FGame.SelectWeapon(N);
+      11: ToggleFlashlight;
+      13: FGame.ReloadWeapon;
+      14: FGame.NextWeapon(1);
+      15: FGame.NextWeapon(-1);
+      19: SetPdaOpen(not FPdaOpen);
+      else Result := False;
+    end;
+    Exit;
+  end;
+  if L[1] = '_' then
+  begin
+    if L = '_use' then
+      FGame.Use(Camera.Translation, Camera.Direction)
+    else
+      Result := False;
+    Exit;
+  end;
+  if L = 'togglefps' then
+    LabelFps.Exists := not LabelFps.Exists
+  else
+  if L = 'screenshot' then
+    CaptureScreenshot
+  else
+  begin
+    Rest := '';
+    P := Pos(' ', L);
+    if P > 0 then
+    begin
+      Rest := Trim(Copy(Trim(Command), P + 1, MaxInt));
+      L := Copy(L, 1, P - 1);
+    end;
+    HandleConsoleCommand(L, Rest);
+  end;
+end;
+
+procedure TViewPlay.SaveShot(const FileName: String);
+var
+  Shot, Small: TCastleImage;
+begin
+  { a save's screenshot for the menu's load page (Doom 3's
+    savegames/<name>.tga): the game's view, 4:3 }
+  if GameWindowMinimized then
+    Exit;
+  try
+    if Container.FrontView <> Self then
+    begin
+      { under the menu: the view when it opened }
+      if FMenuShot = nil then
+        Exit;
+      Shot := TCastleImage(FMenuShot).MakeCopy;
+    end else
+      Shot := Container.SaveScreen;
+    try
+      Small := Shot.MakeResized(320, 240, riBilinear);
+      try
+        SaveImage(Small, FileName);
+      finally
+        Small.Free;
+      end;
+    finally
+      Shot.Free;
+    end;
+  except
+    on E: Exception do
+      WritelnWarning('GameViewPlay', 'No screenshot for the save: %s', [E.Message]);
+  end;
 end;
 
 procedure TViewPlay.FreeEnvProbes;
@@ -871,6 +1086,7 @@ end;
 procedure TViewPlay.Stop;
 begin
   WaitScreenshotSaved;
+  FreeAndNil(FMenuShot);
   FPaused := False;
   MainViewport.Exists := True;
   WalkNavigation.Exists := True;
@@ -948,7 +1164,7 @@ begin
     end else
       PlaceCamera(P, Yaw);
   end;
-  Hud.Exists := not FInCinematic;
+  Hud.Exists := (not FInCinematic) and FShowHud;
   C := FGame.FadeColor;
   { a skipped cinematic runs on behind black }
   if FGame.Skipping then
@@ -1210,6 +1426,11 @@ begin
   Result := InclPathDelim(GetAppConfigDir(False)) + 'saves' + PathDelim + N + '.sav';
 end;
 
+function TViewPlay.SaveFile(const AName: String): String;
+begin
+  Result := SaveFileName(AName);
+end;
+
 procedure TViewPlay.SaveGame(const AName: String);
 var
   FileName, SaveText: String;
@@ -1241,6 +1462,14 @@ begin
         FreeAndNil(SaveStream);
       end;
       WritelnLog('GameViewPlay', 'Game saved: "%s" (%d lines)', [FileName, Lines.Count]);
+      { for the menu's lists: the name as typed and the map, a screenshot
+        (not the bots' saves: they save every few seconds) }
+      if (not FFight) and (AutoTestPrefix = '') or (GetEnvironmentVariable('CD3_SAVE_SHOTS') = '1') then
+      begin
+        StringToFile(ChangeFileExt(FileName, '.txt'),
+          Iff(Trim(AName) = '', 'quick', Trim(AName)) + LineEnding + MapName + LineEnding);
+        SaveShot(ChangeFileExt(FileName, '.png'));
+      end;
       Hud.ShowMessage('Game saved', 3);
       Console.Print('Game saved: ' + FileName);
     except
@@ -1706,7 +1935,7 @@ begin
   FHudUpdateSeconds := FHudUpdateSeconds + TimerSeconds(Timer, RecordStart);
   Inc(FHudUpdates);
   { dead or in a cinematic: no HUD (idPlayer::DrawHUD) }
-  Shown := not FGame.PlayerDead and not FInCinematic and not FPdaOpen;
+  Shown := not FGame.PlayerDead and not FInCinematic and not FPdaOpen and FShowHud;
   FHudRedraw := FHudRedraw + SecondsPassed;
   if FUseHudGpu and TD3GuiGLControl.Supported then
   begin
@@ -3229,13 +3458,22 @@ begin
     if Length(Words) = 0 then
     begin
       if not FPaused then
-      begin
-        ViewMenu.InGame := True;
-        Container.PushView(ViewMenu);
-      end;
+        OpenMenu;
     end else
     if SameText(Words[0], 'esc') then
       ViewMenu.GuiEscape
+    else
+    if SameText(Words[0], 'cmd') then
+      { "menu cmd saveGame": a menu command as the GUI would send it;
+        "menu state <key> <value>" sets a GUI state value, "menu key
+        <name>" presses a key for a bind that waits }
+      ViewMenu.GuiCommand(Trim(Copy(Trim(Args), 4, MaxInt)))
+    else
+    if SameText(Words[0], 'state') and (Length(Words) >= 2) then
+      ViewMenu.GuiState(Words[1], Trim(Copy(Trim(Args), Pos(Words[1], Args) + Length(Words[1]), MaxInt)))
+    else
+    if SameText(Words[0], 'key') and (Length(Words) >= 2) then
+      ViewMenu.GuiBindKey(Words[1])
     else
     if Length(Words) >= 2 then
       ViewMenu.GuiClick(StrToFloatDef(Words[0], 0), StrToFloatDef(Words[1], 0));
@@ -6419,6 +6657,7 @@ procedure TViewPlay.Update(const SecondsPassed: Single; var HandleInput: Boolean
 var
   Firing: Boolean;
   PartTimer: TTimerResult;
+  AlwaysRunScale: Single;
 begin
   inherited Update(SecondsPassed, HandleInput);
   if FGame = nil then
@@ -6527,7 +6766,7 @@ begin
 
   if (AutoTestPrefix = '') and not Console.IsOpen then
   begin
-    Firing := (buttonLeft in Container.MousePressed) or Container.Pressed[keyCtrl];
+    Firing := Settings.Pressed(Container, '_attack');
     { a scripted weapon reads the held button (WEAPON_ATTACK) }
     FGame.Attack := Firing and not FGame.PlayerDead;
     if Firing then
@@ -6547,11 +6786,24 @@ begin
     is as fast as the stamina lets it (idPlayer::AdjustSpeed) }
   WalkNavigation.MoveSpeed := FBaseMoveSpeed * FGame.SpeedModifier;
   FGame.PlayerRunning := WalkNavigation.Input_Run.IsPressed(Container);
+  { in_alwaysRun: the run key walks. CGE's navigation runs while its run
+    input is held: the speeds are swapped for it }
+  if FAlwaysRun and (FGame.RunMultiplier > 0.01) then
+  begin
+    FGame.PlayerRunning := not FGame.PlayerRunning;
+    AlwaysRunScale := FGame.RunMultiplier;
+  end else
+    AlwaysRunScale := 1;
   FGame.PlayerMoving := WalkNavigation.Input_Forward.IsPressed(Container) or
     WalkNavigation.Input_Backward.IsPressed(Container) or
     WalkNavigation.Input_LeftStrafe.IsPressed(Container) or
     WalkNavigation.Input_RightStrafe.IsPressed(Container);
   WalkNavigation.RunMultiplier := FGame.RunMultiplier;
+  if AlwaysRunScale <> 1 then
+  begin
+    WalkNavigation.MoveSpeed := WalkNavigation.MoveSpeed * AlwaysRunScale;
+    WalkNavigation.RunMultiplier := 1 / AlwaysRunScale;
+  end;
   UpdateCrouch(SecondsPassed);
   { thrown up by a knockback: its own arc, no navigation gravity }
   WalkNavigation.Gravity := not FNoclip and not FGame.KnockbackAirborne;
@@ -6668,19 +6920,8 @@ begin
     else
     begin
       { Doom 3's in-game menu: over the paused game, "close" comes back }
-      ViewMenu.InGame := True;
-      Container.PushView(ViewMenu);
+      OpenMenu;
     end;
-    Exit(True);
-  end;
-  if Event.IsKey(keyF) then
-  begin
-    ToggleFlashlight;
-    Exit(True);
-  end;
-  if Event.IsKey(keyTab) then
-  begin
-    SetPdaOpen(not FPdaOpen);
     Exit(True);
   end;
   if FPdaOpen and (Event.IsKey('[') or Event.IsKey(']')) then
@@ -6692,55 +6933,11 @@ begin
     UpdatePdaText;
     Exit(True);
   end;
-  if Event.IsKey(keyE) then
-  begin
-    FGame.Use(Camera.Translation, Camera.Direction);
+  { the key's command (Doom3Settings; the defaults: 1..0 the weapons, the
+    wheel cycles them, R reloads, F the flashlight, Tab the PDA, E uses,
+    F5 the FPS, F6 / F9 quick save and load, F12 a screenshot) }
+  if RunBind(Settings.CommandOf(D3KeyName(Event))) then
     Exit(True);
-  end;
-  { weapons: 1..0 select slots 0..9 (Doom 3's _impulse0..9), the wheel
-    cycles, R reloads }
-  if (Event.EventType = itKey) and (Event.Key in [key0..key9]) then
-  begin
-    if Event.Key = key0 then
-      FGame.SelectWeapon(9)
-    else
-      FGame.SelectWeapon(Ord(Event.Key) - Ord(key1));
-    Exit(True);
-  end;
-  if Event.EventType = itMouseWheel then
-  begin
-    if Event.MouseWheel in [mwUp, mwLeft] then
-      FGame.NextWeapon(-1)
-    else
-      FGame.NextWeapon(1);
-    Exit(True);
-  end;
-  if Event.IsKey(keyR) then
-  begin
-    FGame.ReloadWeapon;
-    Exit(True);
-  end;
-  if Event.IsKey(keyF5) then
-  begin
-    LabelFps.Exists := not LabelFps.Exists;
-    Exit(True);
-  end;
-  { quick save and quick load }
-  if Event.IsKey(keyF6) then
-  begin
-    SaveGame('');
-    Exit(True);
-  end;
-  if Event.IsKey(keyF9) then
-  begin
-    LoadGame('');
-    Exit(True);
-  end;
-  if Event.IsKey(keyF12) then
-  begin
-    CaptureScreenshot;
-    Exit(True);
-  end;
 end;
 
 finalization
