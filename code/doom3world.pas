@@ -1986,6 +1986,10 @@ type
     function BobbedViewAxis: TMatrix3;
     property BobFracSin: Single read FBobFracSin;
     function MoveableOf(const E: TD3MapEntity): TD3Moveable;
+    { a moveable item not picked up yet whose pickup box, grown by Margin,
+      has P (Doom 3, world): not a floor to stand on, it goes away when
+      touched }
+    function MoveableItemAt(const P: TVector3; const Margin: Single): Boolean;
     { doom3world_entities.inc }
     function CmBox(const E: TD3MapEntity; out Box: TBox3D): Boolean;
     function MiscOf(const E: TD3MapEntity): TD3MiscEntity;
@@ -2116,6 +2120,10 @@ type
     { T (from RideTransform) is still a mover (only compares pointers: T
       may be freed meanwhile) }
     function IsRideTransform(const T: TCastleTransform): Boolean;
+    { the view carried the player by Delta (CGE space) on a mover: not the
+      player's own move, so riding a lift down isn't a fall (hellhole's start
+      lift, 645 down, killed with damage_fatalfall) }
+    procedure PlayerCarried(const Delta: TVector3);
     property OnMessage: TD3MessageEvent read FOnMessage write FOnMessage;
   end;
 
@@ -3932,6 +3940,17 @@ begin
      (It.Brush.Scene <> nil) then
     It.Moveable := SpawnMoveable(It.Brush);
   FItems.Add(It);
+end;
+
+function TD3Game.MoveableItemAt(const P: TVector3; const Margin: Single): Boolean;
+var
+  It: TD3Item;
+begin
+  for It in FItems do
+    if not It.PickedUp and (It.Moveable <> nil) and not It.Box.IsEmpty and
+       It.Box.Grow(Margin).Contains(P) then
+      Exit(True);
+  Result := False;
 end;
 
 function TD3Game.ItemOf(const E: TD3MapEntity): TD3Item;
@@ -13840,6 +13859,12 @@ begin
   if ME <> nil then
     Exit(ME.Holder);
   Result := nil;
+end;
+
+procedure TD3Game.PlayerCarried(const Delta: TVector3);
+begin
+  if FHasPrevEye then
+    FPrevEye := FPrevEye + Delta;
 end;
 
 function TD3Game.IsRideTransform(const T: TCastleTransform): Boolean;
