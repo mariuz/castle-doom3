@@ -188,6 +188,8 @@ type
     FInteractive: Boolean;
     { the editDef taking the keys, the sliderDef being dragged }
     FFocus, FDrag: TD3GuiWindow;
+    { the bindDef that was clicked: the next key is bound to its command }
+    FBindWait: TD3GuiWindow;
     procedure InitWidgets(const W: TD3GuiWindow);
     procedure ApplyChoice(const W: TD3GuiWindow);
     procedure SliderFromCursor(const W: TD3GuiWindow; const X, Y: Single);
@@ -252,6 +254,14 @@ type
     function KeyDown(const Key: Integer; const Ch: Char): Boolean;
     { the editDef with the keyboard focus (nil: none) }
     property Focus: TD3GuiWindow read FFocus;
+    { idBindWindow: the bindDef waiting for the key to bind to its "bind"
+      command (it was clicked; nil: none). The view binds the next key and
+      calls EndBindWait. }
+    property BindWaiting: TD3GuiWindow read FBindWait;
+    procedure EndBindWait;
+    { the choices, sliders and edits read their cvars again (the game
+      changed them: Doom 3's "resetCvars") }
+    procedure ReadCvars;
     { idUserInterface::Trigger (its entity activated): the windows'
       onTrigger scripts; False if none has one }
     function Trigger: Boolean;
@@ -304,6 +314,9 @@ var
   GuiCvars: TStringList;
   { called when a GUI changes a cvar }
   OnGuiCvarChanged: procedure (const AName, Value: String) of object;
+  { the keys bound to a bindDef's command ("W or UPARROW"; Doom3Settings
+    sets it) }
+  GuiBindKeys: function (const Command: String): String;
 
 function GuiCvar(const AName: String; const Default: String = ''): String;
 { Images rendered by the game (remoteRenderMap: textures/dynamic/camera1):
@@ -486,6 +499,8 @@ uses
   Doom3Files, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Roq, Doom3Expressions;
 
 function DynamicImage(const ImageName: String): TRGBAlphaImage; forward;
+{ an image set with SetGuiDynamicImage, by its name (nil: none) }
+function NamedDynamicImage(const ImageName: String): TRGBAlphaImage; forward;
 
 { TD3GuiCommand }
 
@@ -1387,6 +1402,28 @@ begin
   Dirty := True;
 end;
 
+{ an editDef whose text is a GUI state key ("gui::saveGameName") edits it }
+function EditStateKey(const W: TD3GuiWindow): String;
+begin
+  if SameText(Copy(W.Text, 1, 5), 'gui::') then
+    Result := Copy(W.Text, 6, MaxInt)
+  else
+    Result := '';
+end;
+
+procedure TD3Gui.ReadCvars;
+begin
+  if Desktop <> nil then
+    InitWidgets(Desktop);
+  Dirty := True;
+end;
+
+procedure TD3Gui.EndBindWait;
+begin
+  FBindWait := nil;
+  Dirty := True;
+end;
+
 function TD3Gui.KeyDown(const Key: Integer; const Ch: Char): Boolean;
 var
   W: TD3GuiWindow;
@@ -1398,6 +1435,8 @@ begin
   W := FFocus;
   if (W <> nil) and (W.Kind = gkEdit) and (D3StrToFloat(W.Prop('readonly', '0'), 0) = 0) then
   begin
+    if EditStateKey(W) <> '' then
+      W.EditText := StateValue(EditStateKey(W));
     { idEditWindow::HandleEvent }
     if Key = 8 then
     begin
@@ -1432,6 +1471,8 @@ begin
     begin
       if W.Prop('cvar') <> '' then
         SetGuiCvar(W.Prop('cvar'), W.EditText);
+      if EditStateKey(W) <> '' then
+        SetState(EditStateKey(W), W.EditText);
       Dirty := True;
     end;
     Exit;
@@ -1637,6 +1678,13 @@ begin
       gkEdit:
         begin
           FFocus := W;
+          Dirty := True;
+          Result := True;
+        end;
+      gkBind:
+        begin
+          { idBindWindow::HandleEvent: waits for the key }
+          FBindWait := W;
           Dirty := True;
           Result := True;
         end;
@@ -2202,8 +2250,25 @@ begin
       Exit(Items[W.Choice]);
     Exit('');
   end;
+  if W.Kind = gkBind then
+  begin
+    { idBindWindow::Draw: the keys of its command }
+    if FBindWait = W then
+    begin
+      Result := D3LangString('#str_07000');
+      if Copy(Result, 1, 5) = '#str_' then
+        Result := 'Press any key...';
+      Exit;
+    end;
+    Result := '';
+    if Assigned(GuiBindKeys) then
+      Result := GuiBindKeys(W.Prop('bind'));
+    Exit;
+  end;
   if W.Kind = gkEdit then
   begin
+    if EditStateKey(W) <> '' then
+      W.EditText := StateValue(EditStateKey(W));
     Result := W.EditText;
     if D3StrToFloat(W.Prop('password', '0'), 0) <> 0 then
       Result := StringOfChar('*', Length(Result));
@@ -3872,6 +3937,17 @@ begin
   if SameText(Copy(Bg, 1, 5), 'gui::') then
     Bg := Gui.StateValue(Copy(Bg, 6, MaxInt));
   M := nil;
+  Dyn := nil;
+  if Copy(LowerCase(Bg), 1, 10) = 'savegames/' then
+    Dyn := NamedDynamicImage(Bg);
+  if Dyn <> nil then
+  begin
+    { a saved game's screenshot (the menu sets it: SetGuiDynamicImage) }
+    VolatileImages := True;
+    DrawImage(R, Dyn, Gui.PropVec4(W, 'matcolor'));
+    VolatileImages := False;
+    Bg := '';
+  end;
   if Bg <> '' then
     M := Decls.Material(Bg);
   if (M <> nil) and (M.VideoMap <> '') then
@@ -4052,6 +4128,12 @@ begin
   Copy_ := TRGBAlphaImage.Create;
   Copy_.Assign(Image);
   DynamicImages.AddOrSetValue(LowerCase(AName), Copy_);
+end;
+
+function NamedDynamicImage(const ImageName: String): TRGBAlphaImage;
+begin
+  if not DynamicImages.TryGetValue(LowerCase(ImageName), Result) then
+    Result := nil;
 end;
 
 function TakeWantedDynamicImages: TStringArray;

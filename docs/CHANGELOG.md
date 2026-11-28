@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Doom 3's menu: Load Game, Save Game and Options** (`guis/mainmenu.gui` with retail data; before, only New Game and Quit worked):
+  - **Load Game / Save Game**: the pages list the saved games, newest first, with name, date and time (`loadgame_item_<i>`, idSessionLocal::SetSaveGameGuiVars); a row shows the save's screenshot, the Load button loads it (from the title menu too: the game starts on the save), Delete removes it. Save Game (in the in-game menu) saves under the typed name and comes back to the game; a name that exists asks first (the GUI's `saveGameOverwrite`). A save now writes `<name>.txt` (the name as typed, the map) and `<name>.png` (the view, 320 x 240) beside `<name>.sav`; the bots' saves (`fight*.sav`) don't and aren't listed.
+  - **Options**: the Game Options, System and Controls pages edit the settings: the cvars their windows name (Doom 3's defaults) and the key bindings. Applied at once: mouse sensitivity (`sensitivity`), inverted look (`m_pitch`), always run (`in_alwaysRun`), the HUD (`g_showHud`), decals (`g_decals`), shadows (`r_shadows`), full screen (`r_fullscreen`), the volume (`s_volume_dB`), reverb (`s_useEAXReverb`); at the next start: anti-aliasing (`r_multisamples`). Kept but without effect yet: the screen size, brightness, vertical sync, the bump / specular / ambient switches, auto reload and switch, the gun model, smooth mouse, speakers.
+  - **Key bindings** (`Doom3Settings`): a key or mouse button has one command, like Doom 3's `bind`: its button and impulse names (`_forward`, `_attack`, `_impulse13`...) or any console command (`savegame quick`). The Controls pages show an action's keys (`W or UPARROW`); a click, then a key, mouse button or wheel move binds it, Backspace takes the action's keys away, Escape leaves it. The game's keys were fixed before.
+  - Settings are saved in `%LOCALAPPDATA%\castle-doom3\settings.cfg` (`seta <cvar> "<value>"`, `bind "<KEY>" "<command>"`). Autotests don't read or write it (env `CD3_SETTINGS=<file>` gives them one).
+  - GUI: `bindDef` windows (idBindWindow), an `editDef` whose text is a GUI state key edits it (`gui::saveGameName`), `resetCvars` shows the cvars again, backgrounds named `savegames/<name>` are the saves' screenshots.
+  - Demo scripts: in the menu `K:<key>` presses a key for the bind that waits, `T:<text>` types into the edit with the focus, `M:<command>` sends a menu command; in a game, console `menu cmd <command>`, `menu state <key> <value>`, `menu key <name>`. 55 new checks (2409).
+
 ## 0.13.0
 
 The retail games played through: Doom 3, Resurrection of Evil and the Doom 3 BFG Edition (with the Lost Mission) load, play and reach the end of every single player map, walked on foot and fighting by the bots, and are compared with dhewm3 and Chocolate DOOM-3-BFG. Since 0.12.0: the retail data (the demo, the full game, BFG's `.resources`), scripts and AI, weapons, the player's body, saved games, Doom 3's HUD, menu and PDA GUIs, shadows from several lights, shadow maps, fog lights, particles and FX, and much faster loading and playing.

@@ -67,6 +67,17 @@ type
     FDataConfirm: Boolean;
     FDataShownOnce: Boolean;
     FDownloadDoneShown: Boolean;
+    { the load / save pages' list: the saves' names, newest first }
+    FSaveList: TStringList;
+    { settings changed: saved when this runs out }
+    FSettingsSaveIn: Single;
+    procedure FillSaveList;
+    procedure UpdateSaveInfo;
+    procedure MenuSaveGame(const Overwrite: Boolean);
+    procedure MenuLoadGame;
+    procedure MenuDeleteGame;
+    procedure GuiCvarChanged(const AName, Value: String);
+    procedure ApplyCvar(const AName: String);
     procedure CreateDataControls;
     procedure ShowDataPanel(const Value: Boolean);
     procedure RebuildDataPanel;
@@ -118,6 +129,11 @@ type
     { a click at GUI coordinates, Escape (demo scripts, console "menu") }
     procedure GuiClick(const X, Y: Single);
     procedure GuiEscape;
+    { a menu command as the GUI sends it ("saveGame"), a GUI state value,
+      a key (Doom 3's name) for the bind that waits: demo scripts }
+    procedure GuiCommand(const Cmd: String);
+    procedure GuiState(const Key, Value: String);
+    procedure GuiBindKey(const KeyName: String);
     { the data panel is open }
     function DataPanelShown: Boolean;
   end;
@@ -135,7 +151,7 @@ implementation
 uses
   SysUtils, Math, Process,
   CastleWindow, CastleImages, CastleLog, CastleVectors, CastleRectangles, CastleUtils, CastleTimeUtils,
-  Doom3Files, Doom3Decls, Doom3Sampler, Doom3Level, GameViewPlay;
+  Doom3Files, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay;
 
 const
   { software rendered (about ten full screen layers): at most this many
@@ -177,6 +193,7 @@ begin
   FSounds := specialize TObjectDictionary<String, TCastleSound>.Create([doOwnsValues]);
   FNotSupported := TStringList.Create;
   FDemo := TStringList.Create;
+  FSaveList := TStringList.Create;
 end;
 
 destructor TViewMenu.Destroy;
@@ -193,6 +210,7 @@ begin
   FSounds.Free;
   FNotSupported.Free;
   FDemo.Free;
+  FSaveList.Free;
   inherited Destroy;
 end;
 
@@ -250,6 +268,12 @@ begin
   FProgressBar := nil;
   FreeAndNil(FGui);
   InGame := False;
+  OnGuiCvarChanged := nil;
+  if FSettingsSaveIn > 0 then
+  begin
+    FSettingsSaveIn := 0;
+    Settings.Save;
+  end;
   if FMusic <> nil then
     FMusic.Stop;
   inherited Stop;
@@ -285,6 +309,10 @@ begin
         intro video) }
       FGui.SetState('inGame', IntToStr(Ord(InGame)));
       FGui.SetState('skill', '1');
+      { idSessionLocal::SetMainMenuGuiVars: the saved games; the options
+        pages edit the settings }
+      FillSaveList;
+      OnGuiCvarChanged := @GuiCvarChanged;
       FGuiTimeMs := 0;
       FGui.Activate(0);
       FGui.NamedEvent('NoIntro');
@@ -440,7 +468,37 @@ begin
         begin
           QuitGame;
           Exit;
+        end else
+        if (Length(Words) > 1) and SameText(Words[1], 'cvar_restart') then
+        begin
+          { the options' "defaults" }
+          Settings.DefaultCvars;
+          FGui.ReadCvars;
+          ApplyCvar('');
+          FSettingsSaveIn := 0.5;
+          WritelnLog('GameViewMenu', 'Settings: the cvars'' defaults');
         end;
+      { idSessionLocal::HandleSaveGameMenuCommand }
+      'loadgame':
+        begin
+          MenuLoadGame;
+          Exit;
+        end;
+      'savegame':
+        begin
+          MenuSaveGame((Length(Words) > 1) and (Words[1] <> '0'));
+          if not GuiShown then
+            Exit;
+        end;
+      'deletegame':
+        MenuDeleteGame;
+      'updatesavegameinfo':
+        UpdateSaveInfo;
+      'resetcvars':
+        { an options page opens: its windows show the cvars as they are }
+        FGui.ReadCvars;
+      'loadbinds', 'sound', 'checkkeys':
+        ; { the binds show as they are; nothing to restart for the sound }
       'datamenu':
         begin
           { ours: the data panel }
@@ -539,6 +597,276 @@ begin
     FDemo.Add('');
 end;
 
+{ The saved games ------------------------------------------------------------ }
+
+function SaveTitle(const SavFile: String; out MapName: String): String;
+var
+  Lines: TStringList;
+begin
+  { <name>.txt beside the save: the name as typed, the map }
+  Result := ChangeFileExt(ExtractFileName(SavFile), '');
+  MapName := '';
+  if not FileExists(ChangeFileExt(SavFile, '.txt')) then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(ChangeFileExt(SavFile, '.txt'));
+      if (Lines.Count > 0) and (Trim(Lines[0]) <> '') then
+        Result := Trim(Lines[0]);
+      if Lines.Count > 1 then
+        MapName := Trim(Lines[1]);
+    except
+      on E: Exception do
+        WritelnWarning('GameViewMenu', 'Cannot read "%s": %s', [ChangeFileExt(SavFile, '.txt'), E.Message]);
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure TViewMenu.FillSaveList;
+var
+  Dir, Base, MapName: String;
+  SR: TSearchRec;
+  Sorted: TStringList;
+  I, OldCount: Integer;
+  T: TDateTime;
+begin
+  { idSessionLocal::SetSaveGameGuiVars: "loadgame_item_<i>" rows (name,
+    date, time; the newest first), nothing selected }
+  if FGui = nil then
+    Exit;
+  OldCount := FSaveList.Count;
+  FSaveList.Clear;
+  Dir := ExtractFilePath(ViewPlay.SaveFile('x'));
+  Sorted := TStringList.Create;
+  try
+    if FindFirst(Dir + '*.sav', faAnyFile, SR) = 0 then
+    try
+      repeat
+        Base := ChangeFileExt(SR.Name, '');
+        { not the bots' saves }
+        if Copy(LowerCase(Base), 1, 5) <> 'fight' then
+          Sorted.Add(FormatDateTime('yyyymmddhhnnss', SR.TimeStamp) + '|' + Base);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    Sorted.Sort;
+    for I := Sorted.Count - 1 downto 0 do
+    begin
+      Base := Copy(Sorted[I], Pos('|', Sorted[I]) + 1, MaxInt);
+      if not FileAge(Dir + Base + '.sav', T) then
+        T := Now;
+      FGui.SetState('loadgame_item_' + IntToStr(FSaveList.Count),
+        SaveTitle(Dir + Base + '.sav', MapName) + #9 +
+        FormatDateTime('mmm d, yyyy', T, DefaultFormatSettings) + #9 +
+        FormatDateTime('hh:nn', T, DefaultFormatSettings));
+      FSaveList.Add(Base);
+    end;
+  finally
+    Sorted.Free;
+  end;
+  for I := FSaveList.Count to Max(OldCount, FSaveList.Count) do
+    FGui.SetState('loadgame_item_' + IntToStr(I), '');
+  FGui.SetState('loadgame_sel_0', '-1');
+  FGui.SetState('loadgame_shot', 'guis/assets/blankLevelShot');
+  WritelnLog('GameViewMenu', 'Saved games: %d listed', [FSaveList.Count]);
+end;
+
+procedure TViewMenu.UpdateSaveInfo;
+var
+  Sel: Integer;
+  FileName, MapName, Title: String;
+  T: TDateTime;
+  ShotFile: TCastleImage;
+  Shot: TRGBAlphaImage;
+begin
+  { "updateSaveGameInfo": the selected save's name, date and screenshot }
+  Sel := StrToIntDef(FGui.StateValue('loadgame_sel_0'), -1);
+  if (Sel < 0) or (Sel >= FSaveList.Count) then
+    Exit;
+  FileName := ViewPlay.SaveFile(FSaveList[Sel]);
+  Title := SaveTitle(FileName, MapName);
+  FGui.SetState('saveGameName', Title);
+  FGui.SetState('saveGameDescription', MapName);
+  if not FileAge(FileName, T) then
+    T := Now;
+  FGui.SetState('saveGameDate', FormatDateTime('mmm d, yyyy', T, DefaultFormatSettings));
+  FGui.SetState('saveGameTime', FormatDateTime('hh:nn', T, DefaultFormatSettings));
+  FGui.SetState('loadgame_shot', 'guis/assets/blankLevelShot');
+  if FileExists(ChangeFileExt(FileName, '.png')) then
+  try
+    ShotFile := LoadImage(ChangeFileExt(FileName, '.png'));
+    try
+      Shot := TRGBAlphaImage.Create;
+      try
+        Shot.Assign(ShotFile);
+        SetGuiDynamicImage('savegames/' + FSaveList[Sel], Shot);
+        FGui.SetState('loadgame_shot', 'savegames/' + FSaveList[Sel]);
+      finally
+        Shot.Free;
+      end;
+    finally
+      ShotFile.Free;
+    end;
+  except
+    on E: Exception do
+      WritelnWarning('GameViewMenu', 'Cannot show the screenshot of "%s": %s', [FileName, E.Message]);
+  end;
+  WritelnLog('GameViewMenu', 'Saved game selected: "%s" (%s, map %s)', [FSaveList[Sel], Title, MapName]);
+end;
+
+procedure TViewMenu.MenuLoadGame;
+var
+  Sel: Integer;
+  SaveName, FileName, AMap: String;
+  Lines: TStringList;
+begin
+  Sel := StrToIntDef(FGui.StateValue('loadgame_sel_0'), -1);
+  if (Sel < 0) or (Sel >= FSaveList.Count) then
+    Exit;
+  SaveName := FSaveList[Sel];
+  FileName := ViewPlay.SaveFile(SaveName);
+  { a save of other data (its map isn't here) stays in the menu }
+  AMap := '';
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(FileName);
+      AMap := TD3Game.SavedMapName(Lines.Text);
+    except
+      on E: Exception do
+        WritelnWarning('GameViewMenu', 'Cannot read "%s": %s', [FileName, E.Message]);
+    end;
+  finally
+    Lines.Free;
+  end;
+  if (AMap = '') or not TDoom3Map.MapExists(AMap) then
+  begin
+    WritelnLog('GameViewMenu', 'Saved game "%s" is not of this data (map "%s")', [SaveName, AMap]);
+    Exit;
+  end;
+  WritelnLog('GameViewMenu', 'Load game "%s" (map "%s")', [SaveName, AMap]);
+  if InGame then
+  begin
+    Container.PopView(Self);
+    ViewPlay.LoadGame(SaveName);
+  end else
+  begin
+    if AutoTestPrefix <> '' then
+    begin
+      { an autotest of the menu ends here }
+      SaveShot;
+      Application.Terminate;
+      Exit;
+    end;
+    ViewPlay.MapName := AMap;
+    ViewPlay.StartSave := SaveName;
+    Container.View := ViewPlay;
+  end;
+end;
+
+procedure TViewMenu.MenuSaveGame(const Overwrite: Boolean);
+var
+  SaveName: String;
+begin
+  { "saveGame": the typed name; a save of that name asks first (the GUI's
+    saveGameOverwrite, whose button sends "saveGame 1") }
+  if not InGame then
+    Exit;
+  SaveName := Trim(FGui.StateValue('saveGameName'));
+  if SaveName = '' then
+    Exit;
+  if (not Overwrite) and FileExists(ViewPlay.SaveFile(SaveName)) then
+  begin
+    WritelnLog('GameViewMenu', 'Save game "%s": exists, asking', [SaveName]);
+    FGui.NamedEvent('saveGameOverwrite');
+    Exit;
+  end;
+  WritelnLog('GameViewMenu', 'Save game "%s"', [SaveName]);
+  ViewPlay.SaveGame(SaveName);
+  FillSaveList;
+  { back to the game }
+  Leave;
+end;
+
+procedure TViewMenu.MenuDeleteGame;
+var
+  Sel: Integer;
+  FileName: String;
+begin
+  Sel := StrToIntDef(FGui.StateValue('loadgame_sel_0'), -1);
+  if (Sel < 0) or (Sel >= FSaveList.Count) then
+    Exit;
+  FileName := ViewPlay.SaveFile(FSaveList[Sel]);
+  WritelnLog('GameViewMenu', 'Delete the saved game "%s"', [FSaveList[Sel]]);
+  DeleteFile(FileName);
+  DeleteFile(ChangeFileExt(FileName, '.txt'));
+  DeleteFile(ChangeFileExt(FileName, '.png'));
+  FillSaveList;
+end;
+
+{ The settings ----------------------------------------------------------------- }
+
+procedure TViewMenu.ApplyCvar(const AName: String);
+begin
+  { what a setting changes at once ('': all of them) }
+  if (AName = '') or (AName = 's_volume_db') then
+    ApplySoundVolume;
+  if ((AName = '') or (AName = 'r_fullscreen')) and (AutoTestPrefix = '') and
+     (Application.MainWindow <> nil) and
+     (Application.MainWindow.FullScreen <> Settings.Bool('r_fullscreen', False)) then
+    Application.MainWindow.FullScreen := Settings.Bool('r_fullscreen', False);
+  if InGame then
+    ViewPlay.ApplySettings(AName);
+end;
+
+procedure TViewMenu.GuiCvarChanged(const AName, Value: String);
+begin
+  WritelnLog('GameViewMenu', 'Setting %s "%s"', [AName, Value]);
+  ApplyCvar(AName);
+  { a slider's drag changes it many times: saved a moment later }
+  FSettingsSaveIn := 0.5;
+end;
+
+procedure TViewMenu.GuiCommand(const Cmd: String);
+begin
+  if GuiShown then
+    GuiCommands(Cmd);
+end;
+
+procedure TViewMenu.GuiState(const Key, Value: String);
+begin
+  if GuiShown then
+    FGui.SetState(Key, Value);
+end;
+
+procedure TViewMenu.GuiBindKey(const KeyName: String);
+var
+  Command: String;
+begin
+  { idBindWindow: the key pressed while a bindDef waits runs its command
+    from now on; Backspace takes the command's keys away }
+  if (not GuiShown) or (FGui.BindWaiting = nil) or (KeyName = '') then
+    Exit;
+  Command := FGui.BindWaiting.Prop('bind');
+  if SameText(KeyName, 'BACKSPACE') then
+  begin
+    Settings.Unbind(Command);
+    WritelnLog('GameViewMenu', 'Unbound "%s"', [Command]);
+  end else
+  begin
+    Settings.Bind(KeyName, Command);
+    WritelnLog('GameViewMenu', 'Bound %s to "%s" (%s)', [UpperCase(KeyName), Command, Settings.KeysText(Command)]);
+  end;
+  FGui.EndBindWait;
+  FSettingsSaveIn := 0.5;
+  if InGame then
+    ViewPlay.ApplySettings('binds');
+end;
+
 procedure TViewMenu.GuiEscape;
 begin
   if GuiShown then
@@ -598,8 +926,19 @@ begin
               StrToFloatDef(Words[1], 0, DefaultFormatSettings));
         end;
       'K':
+        { K:esc, else a key (Doom 3's name) for the bind that waits }
         if SameText(Arg, 'esc') then
-          GuiEscape;
+          GuiEscape
+        else
+          GuiBindKey(Arg);
+      'T':
+        { typed into the edit with the focus }
+        if GuiShown then
+          for I := 1 to Length(Arg) do
+            FGui.KeyDown(0, Arg[I]);
+      'M':
+        { a menu command as the GUI sends it (M:resetCvars) }
+        GuiCommand(Arg);
       'D':
         begin
           { the data panel: D:open, D:close, D:pick <n> (1 is the first
@@ -660,6 +999,12 @@ begin
   inherited Update(SecondsPassed, HandleInput);
   UpdateGui(SecondsPassed);
   UpdateDownload;
+  if FSettingsSaveIn > 0 then
+  begin
+    FSettingsSaveIn := FSettingsSaveIn - SecondsPassed;
+    if FSettingsSaveIn <= 0 then
+      Settings.Save;
+  end;
   if AutoTestPrefix = '' then
     Exit;
   if FDemo.Count > 0 then
@@ -715,6 +1060,20 @@ begin
   if Event.IsKey(keyTab) and ((FGui <> nil) or (UseMenuGui and D3Fs.FileExists(MenuGuiPath))) then
   begin
     SetGuiShown(not GuiShown);
+    Exit(True);
+  end;
+  if GuiShown and (FGui.BindWaiting <> nil) then
+  begin
+    { a bindDef waits for its key: Escape leaves it as it is }
+    if Event.IsKey(keyEscape) then
+      FGui.EndBindWait
+    else
+    if D3KeyName(Event) <> '' then
+    begin
+      GuiBindKey(D3KeyName(Event));
+      { the click that was bound isn't a click on the GUI }
+      FMouseDown := buttonLeft in Container.MousePressed;
+    end;
     Exit(True);
   end;
   if GuiShown then

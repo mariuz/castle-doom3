@@ -2179,7 +2179,7 @@ uses
   Generics.Defaults,
   CastleShapes, CastleTriangles,
   Doom3Files, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
-  Doom3AF, Doom3Images, Doom3LightEffects,
+  Doom3AF, Doom3Images, Doom3LightEffects, Doom3Settings,
   CastleInternalSoundFile;
 
 const
@@ -12437,6 +12437,9 @@ var
   B: TD3BrushEntity;
 begin
   if FMap = nil then
+    Exit;
+  { the menu's "Decals" option }
+  if not Settings.Bool('g_decals', True) then
     Exit;
   if FDecals.Scene.Parent = nil then
     FMap.Add(FDecals.Scene);
