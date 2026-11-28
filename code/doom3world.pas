@@ -1687,6 +1687,15 @@ type
     { the air left in percent (the HUD's player_air), and in a vacuum now }
     function AirPercent: Integer;
     property Airless: Boolean read FAirless;
+    { idPlayer::UpdatePowerupHud (Resurrection of Evil): the envirosuit's
+      air time (the powerup ENVIROTIME) as a bar of 60 s, in percent (-1:
+      no powerup to show), and the seconds left }
+    function HudPowerupPercent: Integer;
+    function HudPowerupSeconds: Integer;
+    { the envirosuit is on (the powerup ENVIROSUIT: its head light) }
+    function EnviroSuitOn: Boolean;
+    { idPlayer::ClearPowerup }
+    procedure ClearPowerUp(const Powerup: Integer);
     { the clearance the last target_givesecurity gave }
     property Security: String read FSecurity;
     { "noAir" / "Air" once when the player enters / leaves a vacuum (the
@@ -15501,6 +15510,33 @@ var
 begin
   for I := Low(FPowerupEnd) to High(FPowerupEnd) do
     FPowerupEnd[I] := 0;
+end;
+
+procedure TD3Game.ClearPowerUp(const Powerup: Integer);
+begin
+  if (Powerup < Low(FPowerupEnd)) or (Powerup > High(FPowerupEnd)) or (FPowerupEnd[Powerup] = 0) then
+    Exit;
+  FPowerupEnd[Powerup] := 0;
+  WritelnLog('Doom3World', 'Powerup %d cleared', [Powerup]);
+end;
+
+function TD3Game.HudPowerupPercent: Integer;
+begin
+  { hudPowerup is ENVIROTIME, hudPowerupDuration fixed at 60 s }
+  if PlayerDead or not PowerUpActive(PowerupEnvirotime) then
+    Result := -1
+  else
+    Result := Round(100 * Min(60, PowerUpLeft(PowerupEnvirotime)) / 60);
+end;
+
+function TD3Game.HudPowerupSeconds: Integer;
+begin
+  Result := Trunc(PowerUpLeft(PowerupEnvirotime));
+end;
+
+function TD3Game.EnviroSuitOn: Boolean;
+begin
+  Result := PowerUpActive(PowerupEnvirosuit) and not PlayerDead;
 end;
 
 procedure TD3Game.UpdatePowerUps;

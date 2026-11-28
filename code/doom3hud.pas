@@ -34,6 +34,9 @@ type
     FlashlightOn: Boolean;
     { Doom 3 BFG's mounted flashlight's battery in percent (-1: none) }
     FlashlightBattery: Integer;
+    { the air left in a vacuum and the envirosuit's air time, in percent
+      (-1: not shown), and that time's seconds }
+    Air, Powerup, PowerupSeconds: Integer;
     Dead: Boolean;
     InfoText: String;
     { seconds since the player was hurt (the tunnel vision pulses) }
@@ -87,6 +90,8 @@ begin
   FMessages := TStringList.Create;
   Health := 100;
   Stamina := -1;
+  Air := -1;
+  Powerup := -1;
   AmmoText := 'PISTOL';
   DamageAge := 1000;
   FImages := specialize TObjectDictionary<String, TDrawableImage>.Create([doOwnsValues]);
@@ -313,6 +318,23 @@ begin
       Vector4(0.2, 0.2, 0.1, 0.8));
     DrawRectangle(FloatRectangle(R.Left + 190 * S, R.Bottom + 34 * S, 110 * S * Stamina / 100, 6 * S),
       Vector4(1, 0.85, 0.3, 1));
+  end;
+  { the air in a vacuum, the envirosuit's air time (above the health) }
+  if Air >= 0 then
+  begin
+    UIFont.Print(R.Left + 34 * S, R.Bottom + 100 * S, Vector4(1, 0.55, 0.1, 1), Format('AIR     %d', [Air]));
+    DrawRectangle(FloatRectangle(R.Left + 190 * S, R.Bottom + 104 * S, 110 * S, 8 * S),
+      Vector4(0.2, 0.2, 0.1, 0.8));
+    DrawRectangle(FloatRectangle(R.Left + 190 * S, R.Bottom + 104 * S, 110 * S * Max(0, Min(100, Air)) / 100, 8 * S),
+      Vector4(1, 0.55, 0.1, 1));
+  end;
+  if Powerup >= 0 then
+  begin
+    UIFont.Print(R.Left + 34 * S, R.Bottom + 126 * S, Cyan, Format('ENVIRO  %d s', [PowerupSeconds]));
+    DrawRectangle(FloatRectangle(R.Left + 190 * S, R.Bottom + 130 * S, 110 * S, 8 * S),
+      Vector4(0.2, 0.2, 0.1, 0.8));
+    DrawRectangle(FloatRectangle(R.Left + 190 * S, R.Bottom + 130 * S, 110 * S * Max(0, Min(100, Powerup)) / 100, 8 * S),
+      Vector4(0.4, 0.9, 0.95, 1));
   end;
 
   { weapon / flashlight (bottom right) }

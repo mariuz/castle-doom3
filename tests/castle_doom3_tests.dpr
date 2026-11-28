@@ -670,6 +670,30 @@ begin
     CheckEquals('Test Armor', Hud.Gui.StateValue('itemtext1'), 'a pickup line');
     Check(Hud.Events.IndexOf('itemPickup1') >= 0, 'itemPickup1');
 
+    { the envirosuit (Resurrection of Evil): its air time is the HUD's
+      powerup bar of 60 s (idPlayer::UpdatePowerupHud) }
+    Hud.Events.Clear;
+    CheckEquals(-1, Game.HudPowerupPercent, 'no powerup to show at the start');
+    Check(not Game.EnviroSuitOn, 'no envirosuit at the start');
+    Check(Game.GivePowerUp(PowerupEnvirosuit, 1000), 'the envirosuit given');
+    Check(Game.GivePowerUp(PowerupEnvirotime, 30), 'its air time given');
+    Check(Game.EnviroSuitOn, 'the envirosuit is on');
+    CheckEquals(50, Game.HudPowerupPercent, '30 s of air: half the bar');
+    Hud.Update(Game, 500, 'room a');
+    Check(Hud.Events.IndexOf('Powerup') >= 0, 'the HUD gets "Powerup"');
+    CheckEquals('50', Hud.Gui.StateValue('player_powerup'), 'player_powerup');
+    CheckEquals('30', Hud.Gui.StateValue('player_poweruptime'), 'player_poweruptime');
+    Hud.Events.Clear;
+    Hud.Update(Game, 600, 'room a');
+    Check(Hud.Events.IndexOf('Powerup') < 0, '"Powerup" only once');
+    Game.ClearPowerUp(PowerupEnvirotime);
+    CheckEquals(-1, Game.HudPowerupPercent, 'cleared: nothing to show');
+    Hud.Update(Game, 700, 'room a');
+    Check(Hud.Events.IndexOf('noPowerup') >= 0, 'the HUD gets "noPowerup"');
+    Check(Game.EnviroSuitOn, 'the suit stays on without air time');
+    Game.ClearPowerUp(PowerupEnvirosuit);
+    Check(not Game.EnviroSuitOn, 'the envirosuit is off');
+
     { transparent where nothing is drawn, opaque on the bar }
     Img := Hud.Render;
     try
