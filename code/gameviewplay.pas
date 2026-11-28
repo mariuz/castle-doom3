@@ -288,6 +288,8 @@ type
     { the settings (ApplySettings): g_showHud, in_alwaysRun, the mouse
       look's speed of the design (sensitivity 5) }
     FShowHud, FAlwaysRun: Boolean;
+    { Resurrection of Evil's envirosuit: the light on the head }
+    FEnviroLight: TCastlePointLight;
     FBaseSensH, FBaseSensV: Single;
     { the game's view when the menu opened over it: a save's screenshot }
     FMenuShot: TObject;
@@ -441,6 +443,7 @@ type
       flashTime), else the built-in pistol's }
     procedure UpdateMuzzleFlash;
     procedure UpdateFlashlight;
+    procedure UpdateEnviroLight;
     procedure UpdatePortalSky;
     { the HUD's tunnel vision and blood blobs from the game's damage }
     procedure UpdateDamageView;
@@ -1087,6 +1090,8 @@ procedure TViewPlay.Stop;
 begin
   WaitScreenshotSaved;
   FreeAndNil(FMenuShot);
+  { freed with FreeAtStop }
+  FEnviroLight := nil;
   FPaused := False;
   MainViewport.Exists := True;
   WalkNavigation.Exists := True;
@@ -2744,6 +2749,87 @@ begin
         LightProfile(FFlashlightProfileName, '', True));
   end else
     Map.MoveDynamicLightVolumeMatrix(Flashlight, M, Sqrt(Sqr(Range) + 2 * Sqr(W)));
+end;
+
+procedure TViewPlay.UpdateEnviroLight;
+var
+  Def: TStringList;
+  P, Dir, Up, Right, CamPos, CamDir, CamUp, Offset, AngleOffset, Color: TVector3;
+  Range, W, Pitch, Yaw: Single;
+  M: TMatrix4;
+  Texture: String;
+begin
+  { idPlayer::Think (Resurrection of Evil): while the envirosuit is on, the
+    light of the def "envirosuit_light" rides on the head: enviro_offset
+    (forward, left, up) from the eye, turned by enviro_angle_offset (its
+    pitch of 90 looks forward, more looks down; yaw to the left) }
+  if not FGame.EnviroSuitOn or FInCinematic then
+  begin
+    if (FEnviroLight <> nil) and FEnviroLight.Exists then
+    begin
+      FEnviroLight.Exists := False;
+      WritelnLog('GameViewPlay', 'Envirosuit light off');
+    end;
+    Exit;
+  end;
+  Def := Decls.EntityDef('envirosuit_light');
+  Offset := Vector3(0, -15, 13);
+  AngleOffset := Vector3(94, 6, 0);
+  Color := Vector3(1, 1, 1);
+  Texture := 'lights/flashlight5';
+  Range := 1280;
+  W := 640;
+  if Def <> nil then
+  begin
+    if Def.Values['enviro_offset'] <> '' then
+      Offset := Vector3FromStr(Def.Values['enviro_offset']);
+    if Def.Values['enviro_angle_offset'] <> '' then
+      AngleOffset := Vector3FromStr(Def.Values['enviro_angle_offset']);
+    if Def.Values['_color'] <> '' then
+      Color := Vector3FromStr(Def.Values['_color']);
+    if Def.Values['texture'] <> '' then
+      Texture := Def.Values['texture'];
+    if Def.Values['light_target'] <> '' then
+      Range := Vector3FromStr(Def.Values['light_target']).Length;
+    if Def.Values['light_up'] <> '' then
+      W := Vector3FromStr(Def.Values['light_up']).Length;
+  end;
+  if FEnviroLight = nil then
+  begin
+    FEnviroLight := TCastlePointLight.Create(FreeAtStop);
+    FEnviroLight.Intensity := FFlashlightIntensity;
+    FEnviroLight.RadiusFalloff := True;
+    Camera.Add(FEnviroLight);
+    FEnviroLight.Exists := False;
+  end;
+  if not FEnviroLight.Exists then
+  begin
+    FEnviroLight.Exists := True;
+    WritelnLog('GameViewPlay', 'Envirosuit light on (%s, range %.0f)', [Texture, Range]);
+  end;
+  FEnviroLight.Color := Color;
+  FEnviroLight.Radius := Sqrt(Sqr(Range) + 2 * Sqr(W));
+  MainViewport.Camera.GetWorldView(CamPos, CamDir, CamUp);
+  Dir := CgeToD3(CamDir).Normalize;
+  Up := CgeToD3(CamUp).Normalize;
+  Right := TVector3.CrossProduct(Dir, Up);
+  P := CgeToD3(CamPos) + Dir * Offset.X - Right * Offset.Y + Up * Offset.Z;
+  { the light's own forward: the view's, pitched down and turned left }
+  Pitch := DegToRad(AngleOffset.X - 90);
+  Yaw := DegToRad(AngleOffset.Y);
+  Dir := (Dir * Cos(Pitch) - Up * Sin(Pitch)).Normalize;
+  Dir := (Dir * Cos(Yaw) - Right * Sin(Yaw)).Normalize;
+  Right := TVector3.CrossProduct(Dir, Up).Normalize;
+  Up := TVector3.CrossProduct(Right, Dir);
+  M := ProjectedLightMatrix(P, TMatrix3.Identity, Dir * Range, Up * W, Right * W,
+    TVector3.Zero, TVector3.Zero, False);
+  if FEnviroLight.InternalLightNode.Field('d3_light_matrix_') = nil then
+  begin
+    if not D3Fs.FileExists(Texture + '.tga') then
+      Texture := '';
+    Map.DynamicLightVolumeMatrix(FEnviroLight, M, FEnviroLight.Radius, LightProfile(Texture, '', True));
+  end else
+    Map.MoveDynamicLightVolumeMatrix(FEnviroLight, M, FEnviroLight.Radius);
 end;
 
 procedure TViewPlay.Fire(const Once: Boolean);
@@ -6836,8 +6922,15 @@ begin
     Flashlight.Intensity := FFlashlightIntensity * FGame.FlashlightIntensity;
   end;
   UpdateFlashlight;
+  UpdateEnviroLight;
 
   Hud.Health := FGame.Health;
+  if FGame.Airless or (FGame.AirPercent < 100) then
+    Hud.Air := FGame.AirPercent
+  else
+    Hud.Air := -1;
+  Hud.Powerup := FGame.HudPowerupPercent;
+  Hud.PowerupSeconds := FGame.HudPowerupSeconds;
   Hud.Armor := FGame.Armor;
   Hud.Stamina := FGame.StaminaPercent;
   Hud.Dead := FGame.PlayerDead;

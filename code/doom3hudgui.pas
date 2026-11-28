@@ -29,6 +29,9 @@ type
     FRenderSeconds: Double;
     procedure Event(const AName: String);
   public
+    { the powerup bar shows (idPlayer::UpdatePowerupHud), its percent }
+    PowerupShown: Boolean;
+    PowerupPercent: Integer;
     constructor Create;
     destructor Destroy; override;
     { False when the file is missing or doesn't parse }
@@ -130,6 +133,27 @@ begin
   AmmoKey := Game.TakeAirEvent;
   if AmmoKey <> '' then
     Event(AmmoKey);
+  { idPlayer::UpdatePowerupHud (Resurrection of Evil's hud_powerup.pd):
+    the envirosuit's air time }
+  if (Game.HudPowerupPercent >= 0) <> PowerupShown then
+  begin
+    PowerupShown := Game.HudPowerupPercent >= 0;
+    if PowerupShown then
+      Event('Powerup')
+    else
+      Event('noPowerup');
+    PowerupPercent := -1;
+  end;
+  if PowerupShown then
+  begin
+    FGui.SetState('player_powerup', IntToStr(Game.HudPowerupPercent));
+    FGui.SetState('player_poweruptime', IntToStr(Game.HudPowerupSeconds));
+    if Game.HudPowerupPercent <> PowerupPercent then
+    begin
+      PowerupPercent := Game.HudPowerupPercent;
+      FGui.NamedEvent('updatePowerup');
+    end;
+  end;
   FGui.SetState('player_hr', '70');
   FGui.SetState('location', Location);
   if First or (Health <> FHealth) or (Armor <> FArmor) or (Stamina <> FStamina) then

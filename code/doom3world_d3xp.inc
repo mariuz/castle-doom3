@@ -733,8 +733,12 @@ begin
         EventResult := D3FloatValue(Ord((WeaponSlot(ArgStr(0)) >= 0) and HasWeapon(WeaponSlot(ArgStr(0)))));
       'isPowerupActive': EventResult := D3FloatValue(Ord(PowerUpActive(Round(ArgF(0)))));
       'setPowerupTime':
-        if (Round(ArgF(0)) >= Low(FPowerupEnd)) and (Round(ArgF(0)) <= High(FPowerupEnd)) then
-          FPowerupEnd[Round(ArgF(0))] := FTime + ArgF(1) / 1000;
+        { idPlayer::Event_SetPowerupTime: given for the time (ms), or
+          cleared }
+        if ArgF(1) > 0 then
+          GivePowerUp(Round(ArgF(0)), ArgF(1) / 1000)
+        else
+          ClearPowerUp(Round(ArgF(0)));
       'stopHelltime': FPowerupEnd[PowerupHelltime] := 0;
       'giveInventoryItem': GiveItemDef(ArgStr(0));
       'removeInventoryItem':
