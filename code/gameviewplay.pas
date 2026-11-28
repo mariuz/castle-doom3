@@ -170,6 +170,8 @@ type
       elevator there, then is put ahead along the route (WalkOnFoot) }
     FRouteWalkMode: Boolean;
     FWalkStuck, FWalkProgressAt: Single;
+    { the watchdog: FRouteWalked when it last went on by 32, the seconds since }
+    FWalkWatchAt, FWalkWatchTime: Single;
     { the seconds a put ahead waited for the fight (a monster at the
       player): FightHoldMax at most each spot }
     FWalkFightHold: Single;
@@ -183,6 +185,12 @@ type
     FRideHold: Single;
     { how far the movers carried the player since the walk last went on }
     FRideCarried: Single;
+    { the mover the walk waits on and for how long (FRideHeldTime); after
+      RideHoldMax the walk goes on and waits no more for it (FRideIgnore:
+      mc_underground's func_static_199, a slow mover a put ahead left the
+      player on, held the walk for 30 minutes) }
+    FRideHeldOn, FRideIgnore: TCastleTransform;
+    FRideHeldTime: Single;
     { on foot, the route goes into a hurt volume that kills (lava) with no
       way around: put ahead past it, not into it (RouteAroundHazards) }
     FWalkDeadlyAhead: String;
@@ -1039,6 +1047,13 @@ begin
     WritelnLog('GameViewPlay', 'Fight: the level ends before the route does (%.0f units walked)', [FRouteWalked]);
     FightSummary;
   end;
+  { the movers are freed with the map }
+  FRide := nil;
+  FRideHeldOn := nil;
+  FRideIgnore := nil;
+  FRideHold := 0;
+  FRideHeldTime := 0;
+  FRideCarried := 0;
   FGame.Clear;
   { Doom 3 loads the HUD again with every map: its DEAD window ("BIOSIGNAL
     LOST") and the red border, once health hit 0, stay on until then }
@@ -2865,6 +2880,8 @@ begin
       SetNoclip(False);
     FWalkStuck := 0;
     FWalkProgressAt := 0;
+    FWalkWatchAt := 0;
+    FWalkWatchTime := 0;
     FWalkUsed := False;
     FWalkElevatorTries := 0;
     FWalkStuckCount := 0;
@@ -4784,6 +4801,10 @@ begin
 end;
 
 function TViewPlay.WalkRoute(const SecondsPassed: Single; const Speed, ShotEvery: Single): Boolean;
+const
+  { the longest the walk waits on one mover (le_hell_post's boat: 18 s) }
+  RideHoldMax = 30;
+  WalkWatchMax = 300;
 var
   Step, SegLen, Ahead, Yaw, D: Single;
   P, Q, Dir, OldDir: TVector3;
@@ -4922,9 +4943,54 @@ begin
       WalkStuck(0, True);
       Exit(False);
     end;
+    { a fall that would kill (over 305 units: idPlayer::CrashLand), caught
+      in the air 250 under the last floor: put ahead like a stuck spot.
+      Jumps and the fight's moves don't ask the walk's ledge check
+      (erebus1: a jump onto a ledge's edge, then 393 units down) }
+    if FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 8, D, Dir) then
+      FWalkLastFloor := Q
+    else
+    if (Q.Z < FWalkLastFloor.Z - 250) and not FGame.PlayerDead and not FGame.God and
+       not FGame.RouteInvulnerable and
+       not FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 64, D, Dir) then
+    begin
+      Inc(FWalkFellCount);
+      WritelnLog('GameViewPlay', 'Walk: falling at %s, %.0f under the last floor %s: put ahead before the landing kills',
+        [Q.ToString, FWalkLastFloor.Z - Q.Z, FWalkLastFloor.ToString]);
+      if Length(FWalkStuckSpots) < 2000 then
+        FWalkStuckSpots := FWalkStuckSpots + Format('; %.0f %.0f %.0f (a fatal fall)',
+          [FWalkLastFloor.X, FWalkLastFloor.Y, FWalkLastFloor.Z]);
+      FWalkLastFloor := Q;
+      WalkStuck(0, True);
+      Exit(False);
+    end;
   end;
   if FRouteWalkMode and WalkOutOfLava then
     Exit(False);
+  { the watchdog: whatever holds the walk (fights, holds, a loop of moves
+    that keeps the stuck check from counting: erebus4's walk bounced in the
+    lava in god mode for 30 minutes), 5 minutes without going on puts it
+    ahead }
+  if FRouteWalkMode then
+  begin
+    if (FRouteWalked > FWalkWatchAt + 32) or (FRouteWalked < FWalkWatchAt) then
+    begin
+      FWalkWatchAt := FRouteWalked;
+      FWalkWatchTime := 0;
+    end else
+    if not FGame.PlayerDead then
+    begin
+      FWalkWatchTime := FWalkWatchTime + SecondsPassed;
+      if FWalkWatchTime > WalkWatchMax then
+      begin
+        WritelnLog('GameViewPlay', 'Walk: no way on for %.0f s at %s (%.0f units): put ahead',
+          [FWalkWatchTime, (CgeToD3(Camera.Translation) - Vector3(0, 0, FGame.EyeHeight)).ToString, FRouteWalked]);
+        FWalkWatchTime := 0;
+        WalkStuck(0, True);
+        Exit(False);
+      end;
+    end;
+  end;
   if FFight and FightStep(SecondsPassed) then
     Exit(False);
   if FRouteHold > 0 then
@@ -4948,6 +5014,18 @@ begin
   end;
   { on foot, not off a mover while it carries the player: the walk goes on
     where it stops }
+  if FRouteWalkMode and (FRideHold > 0) then
+  begin
+    FRideHeldTime := FRideHeldTime + SecondsPassed;
+    if FRideHeldTime > RideHoldMax then
+    begin
+      WritelnLog('GameViewPlay', 'Walk: %s carried the player for %.0f s: the walk goes on (it rides along)',
+        [FRideHeldOn.Name, FRideHeldTime]);
+      FRideIgnore := FRideHeldOn;
+      FRideHold := 0;
+      FRideCarried := 0;
+    end;
+  end;
   if FRouteWalkMode and (FRideHold > 0) then
   begin
     FRideHold := FRideHold - SecondsPassed;
@@ -5235,6 +5313,21 @@ var
   Moved, Angle: Single;
   I: Integer;
 
+  { a drop from NewPos that would kill (idPlayer::CrashLand's fatal fall is
+    over 305 units), from a floor under the eye now }
+  function FatalDrop(const NewPos: TVector3): Boolean;
+  const
+    FatalFall = 290;
+  var
+    Dist: Single;
+    N: TVector3;
+  begin
+    { the drop by collisions, not the drawn surfaces (phobos2: off a ledge
+      over a drawn floor without collision) }
+    Result := FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 8, Dist, N) and
+      not Map.World.WorldSegmentCollision(NewPos, NewPos - Vector3(0, FGame.EyeHeight + FatalFall, 0));
+  end;
+
   function TryMove(const M: TVector3): Boolean;
   var
     NewPos: TVector3;
@@ -5242,9 +5335,12 @@ var
   begin
     Result := Map.World.WorldMoveAllowed(Camera.Translation, Camera.Translation + M, NewPos,
       True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False);
-    { not over the edge into lava (from outside it) }
+    { not over the edge into lava (from outside it), nor off a ledge high
+      enough to kill: the walk is stuck there, and the put ahead sets it down
+      on the route below (erebus1: 5 deaths walking off ledges a put ahead
+      left it on) }
     if Result and not FGame.God and not FGame.RouteInvulnerable and
-       DeadlyBelow(NewPos, What) and not DeadlyBelow(Camera.Translation, What) then
+       ((DeadlyBelow(NewPos, What) and not DeadlyBelow(Camera.Translation, What)) or FatalDrop(NewPos)) then
       Result := False;
     if Result then
       Camera.Translation := NewPos;
@@ -5349,8 +5445,17 @@ var
         Continue;
       FloorZ := At.Z + 8 - 32 * Start - Dist;
       { room for the player over it, the eye inside the map's areas (ray
-        casts ignore the faces' sides) }
-      Result := not FGame.WorldHit(D3ToCge(Vector3(At.X, At.Y, FloorZ + 1)), Vector3(0, 1, 0),
+        casts ignore the faces' sides); not on a moveable item, which goes
+        away when the feet pick it up (erebus1: a put ahead onto the
+        security armor on a high shelf, then 5 deaths falling 324 units) }
+      Result := not FGame.MoveableItemAt(Vector3(At.X, At.Y, FloorZ - 1), 2) and
+        { a floor the feet collide with: the ray sees the drawn surfaces,
+          the player collides with the map's .cm (phobos3: put ahead three
+          times onto a drawn floor without collision, 390 units over the
+          real one) }
+        Map.World.WorldSegmentCollision(D3ToCge(Vector3(At.X, At.Y, FloorZ + 8)),
+          D3ToCge(Vector3(At.X, At.Y, FloorZ - 8))) and
+        not FGame.WorldHit(D3ToCge(Vector3(At.X, At.Y, FloorZ + 1)), Vector3(0, 1, 0),
         FGame.EyeHeight + 4, Dist, Normal) and
         (Map.AreaAt(D3ToCge(Vector3(At.X, At.Y, FloorZ + FGame.EyeHeight))) >= 0);
       if Result then
@@ -6246,8 +6351,17 @@ begin
     Exit;
   end;
   Camera.Translation := Camera.Translation + Delta;
-  FRideHold := 0.5;
-  FRideCarried := FRideCarried + Delta.Length;
+  FGame.PlayerCarried(Delta);
+  if FRide <> FRideHeldOn then
+  begin
+    FRideHeldOn := FRide;
+    FRideHeldTime := 0;
+  end;
+  if FRide <> FRideIgnore then
+  begin
+    FRideHold := 0.5;
+    FRideCarried := FRideCarried + Delta.Length;
+  end;
   if not FRideLogged then
   begin
     FRideLogged := True;
