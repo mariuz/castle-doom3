@@ -1122,7 +1122,7 @@ begin
     Check(Geometry.Normal is TNormalNode, 'md5 meshes have their own normals');
     Check(Geometry.Tangent <> nil, 'md5 meshes have their own tangents');
     Normals := (Geometry.Normal as TNormalNode).FdVector.Items;
-    Tangents := Geometry.Tangent.FdVector.Items;
+    Tangents := (Geometry.Tangent as TTangentNode).FdVector.Items;
     CheckEquals(Points.Count, Normals.Count, 'a normal per vertex');
     CheckEquals(Points.Count, Tangents.Count, 'a tangent per vertex');
     { CGE's own smooth normals of the same shape, for comparison }
