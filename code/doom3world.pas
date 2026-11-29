@@ -7914,11 +7914,15 @@ begin
         M.Model.Holder.Translation := M.Model.Holder.Translation - Vector3(0, M.FallSpeed * SecondsPassed, 0);
       Exit;
     end;
-    { sink into the floor, then disappear }
+    { sink into the floor, then disappear (and stop sinking: it went on
+      forever, the monster review found corpses 22000 units down) }
+    if M.StateTime > 4 then
+    begin
+      M.Model.Holder.Exists := False;
+      Exit;
+    end;
     if M.StateTime > 1.5 then
       M.Model.Holder.Translation := M.Model.Holder.Translation - Vector3(0, 30 * SecondsPassed, 0);
-    if M.StateTime > 4 then
-      M.Model.Holder.Exists := False;
     Exit;
   end;
   if M.PainTime > 0 then

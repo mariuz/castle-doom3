@@ -8891,6 +8891,11 @@ begin
         Game.RestorePersistentInfo(Carried);
         Check(Game.HasWeapon(2), 'the shotgun carried to the next map');
         Check(Game.Armor >= 35, 'the armor carried to the next map');
+        { as if the monster were hidden at spawn (shown by a trigger in
+          the saved game): its body must come back as a ragdoll all the
+          same (Mars City Underground's imps sank away after a load) }
+        Game.Monsters[0].Model.Hidden := True;
+        Game.Monsters[0].Model.Holder.Exists := False;
         Check(Game.RestoreState(Saved), 'restore the saved game');
         CheckEquals(61, Game.Health, 'restored health');
         Check(Game.Armor > 35, 'restored armor (the pickup''s and the given)');
@@ -8905,6 +8910,7 @@ begin
         Check(Game.God, 'god mode');
         Check(Game.Monsters[0].State = msDead, 'the monster stays dead');
         Check(Game.Monsters[0].Model.Holder.Exists and (Game.Monsters[0].Ragdoll <> nil), 'its body lies there as a ragdoll');
+        Check(not Game.Monsters[0].Model.Hidden, 'its body is shown (hidden at spawn, shown in the save)');
         { the script goes on: its variables, threads and clock }
         CheckNear(1, Game.Script.GlobalValue('trigger_calls').F, 'the script''s variable');
         CheckEquals(Threads, Game.Script.ThreadCount, 'the script''s threads');
@@ -8918,6 +8924,47 @@ begin
       FreeAndNil(Game);
       FreeAndNil(World);
     end;
+  end;
+end;
+
+{ A monster without a ragdoll sinks into the floor and disappears;
+  it must stop sinking then (corpses ended 22000 units down). }
+procedure TestDeadMonsterSinkStops;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Far: TVector3;
+  Mon: TD3Monster;
+  StartY: Single;
+  I: Integer;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for a sinking corpse');
+    Game := TD3Game.Create(Map);
+    Game.RagdollEnabled := False;
+    Game.Health := 100;
+    Game.Spawn;
+    Game.NoTarget := True;
+    Far := D3ToCge(Vector3(-200, -100, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Game.Update(0.05, Far);
+    Mon := Game.Monsters[0];
+    StartY := Mon.Model.Holder.Translation.Y;
+    Game.DamageMonster(Mon, 90, '', Vector3(1, 0, 0));
+    Check(Mon.State = msDead, 'the monster died');
+    for I := 1 to 200 do
+      Game.Update(0.05, Far);
+    Check(not Mon.Model.Holder.Exists, 'the sunk corpse is gone');
+    Check(Mon.Model.Holder.Translation.Y > StartY - 100,
+      Format('the corpse stopped sinking (%.0f below its floor after 10 s)',
+        [StartY - Mon.Model.Holder.Translation.Y]));
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
   end;
 end;
 
@@ -9052,6 +9099,7 @@ begin
   TestCameraBeamFlashlight;
   TestFight;
   TestSaveLoad;
+  TestDeadMonsterSinkStops;
   TestReloadMemory;
   TestBfg;
   TestBfgCompressedDds;
