@@ -618,6 +618,21 @@ begin
   end;
 end;
 
+{ The effect of an appearance whose normal map is a compressed copy
+  (CompressedNormalUrl): no uniforms, so all of them share their shader
+  programs (a node each: an Effect node must not be in two scenes). }
+function CompressedNormalEffect: TEffectNode;
+var
+  Part: TEffectPartNode;
+begin
+  Result := TEffectNode.Create;
+  Result.Language := slGLSL;
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := CompressedNormalDecodeCode;
+  Result.SetParts([Part]);
+end;
+
 function MakeTexture(const Url: String): TImageTextureNode;
 begin
   Result := TImageTextureNode.Create;
@@ -1786,9 +1801,23 @@ begin
       Mat.DiffuseColor := Vector3(0.5, 0.5, 0.5)
     else
       Mat.DiffuseTexture := MakeTexture(Url);
-    Url := ImageProgramUrl(M.BumpImage, ikNormal);
+    { Doom 3's compressed copy of the normal map (x in the alpha channel,
+      no z: an effect decodes it), else the image itself }
+    Url := CompressedNormalUrl(M.BumpImage);
     if Url <> '' then
+    begin
       Mat.NormalTexture := MakeTexture(Url);
+      Result.FdEffects.Add(CompressedNormalEffect);
+      Inc(NormalMapsCompressed);
+    end else
+    begin
+      Url := ImageProgramUrl(M.BumpImage, ikNormal);
+      if Url <> '' then
+      begin
+        Mat.NormalTexture := MakeTexture(Url);
+        Inc(NormalMapsPlain);
+      end;
+    end;
     Url := ImageProgramUrl(M.SpecularImage, ikColor);
     if Url <> '' then
     begin

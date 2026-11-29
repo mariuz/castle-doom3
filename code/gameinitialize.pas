@@ -43,7 +43,8 @@ begin
   if not AutoTest then
     Settings.FileName := InclPathDelim(GetAppConfigDir(False)) + 'settings.cfg';
   Settings.Load;
-  if AutoTest then
+  { an autotest keeps its window, unless it was given a settings file }
+  if AutoTest and (GetEnvironmentVariable('CD3_SETTINGS') = '') then
     Exit;
   Window.FullScreen := Settings.Bool('r_fullscreen', False);
   case Round(Settings.Float('r_multisamples', 0)) of

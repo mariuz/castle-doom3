@@ -29,7 +29,7 @@ interface
 
 uses
   SysUtils, Classes, Generics.Collections,
-  CastleVectors, CastleScene, CastleTransform, CastleRenderOptions, X3DNodes,
+  CastleVectors, CastleScene, CastleTransform, CastleRenderOptions, X3DNodes, X3DFields,
   Doom3Expressions;
 
 type
@@ -79,9 +79,16 @@ type
     PathParms: array [0..7] of Single;
     EntityColor, RandomDistribution: Boolean;
     BoundsExpansion: Single;
+    { "softeningRadius" (dhewm3's soft particles): the depth behind a
+      particle over which it fades where it meets the world; -2 (the
+      default): from the particle's size, 0: no fade }
+    SofteningRadius: Single;
     AnimationFrames: Integer;
     AnimationRate: Single;
     constructor Create;
+    { The radius to fade over: the key's, or 0.8 of the biggest size of a
+      view oriented particle (other orientations: 0, like dhewm3). }
+    function SoftRadius: Single;
     { Time + DeadTime (at least a millisecond). }
     function CycleTime: Single;
   end;
@@ -119,6 +126,9 @@ type
         Coords: TVector3List;
         UVs: TVector2List;
         ColorList: TVector4List;
+        { soft particles: the effect's radius uniform (nil: none) }
+        SoftField: TX3DField;
+        SoftOn: Boolean;
       end;
     var
       FDecl: TD3ParticleDecl;
@@ -218,6 +228,21 @@ function IdentityAxis: TD3Axis;
 var
   { Skip drawing particles (console r_skipParticles). }
   SkipParticles: Boolean = False;
+  { Particles fade where they meet the world (console r_useSoftParticles;
+    env CD3_SOFT_PARTICLES=0: off, and their shader effect isn't made). }
+  SoftParticles: Boolean = True;
+
+{ This CGE can give shaders the depth buffer (ScreenTexture.depth, CGE
+  change AG, doom3-port): soft particles work. }
+function SoftParticlesAvailable: Boolean;
+
+{ Make a blended appearance fade over Radius units where its fragments
+  meet the opaque shapes behind them (the shape needs Phong shading).
+  Returns the effect's radius field for SetSoftRadius, nil when it can't
+  (not blended, no radius, env CD3_SOFT_PARTICLES=0, no CGE support). }
+function SoftenAppearance(const App: TAppearanceNode; const Radius: Single): TX3DField;
+{ The fade's radius; 0 turns the fade off. }
+procedure SetSoftRadius(const Field: TX3DField; const Radius: Single);
 
 implementation
 
@@ -225,6 +250,106 @@ uses
   Math,
   CastleLog, CastleUtils,
   Doom3Lexer, Doom3Decls, Doom3Materials, Doom3MapFile, Doom3LightEffects;
+
+const
+  { The fade of a blended fragment by the depth of the opaque shapes behind
+    it (ScreenTexture.depth: the depth buffer, 0..1), like dhewm3's soft
+    particles: 0 where the fragment touches them, 1 from soft_radius behind.
+    What fades depends on the blending (soft_mode): the alpha (0: blend),
+    the color towards black (1: add, inverse filter) or towards white
+    (2: filter). }
+  SoftEffectCode =
+    'uniform sampler2D soft_depth;' + LineEnding +
+    'uniform float soft_radius;' + LineEnding +
+    'uniform float soft_mode;' + LineEnding +
+    '#ifdef GL_ES' + LineEnding +
+    'uniform highp mat4 castle_ProjectionMatrix;' + LineEnding +
+    '#else' + LineEnding +
+    'uniform mat4 castle_ProjectionMatrix;' + LineEnding +
+    'varying vec4 castle_vertex_eye;' + LineEnding +
+    '#endif' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  vec4 clip = castle_ProjectionMatrix * castle_vertex_eye;' + LineEnding +
+    '  vec2 screen = clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0);' + LineEnding +
+    '  float z_ndc = texture2D(soft_depth, screen).r * 2.0 - 1.0;' + LineEnding +
+    '  float scene = castle_ProjectionMatrix[3][2] / min(z_ndc + castle_ProjectionMatrix[2][2], -1e-6);' + LineEnding +
+    '  float fade = clamp((scene + castle_vertex_eye.z) / soft_radius, 0.0, 1.0);' + LineEnding +
+    '  if (soft_mode < 0.5) fragment_color.a *= fade;' + LineEnding +
+    '  else if (soft_mode < 1.5) fragment_color.rgb *= fade;' + LineEnding +
+    '  else fragment_color.rgb = mix(vec3(1.0), fragment_color.rgb, fade);' + LineEnding +
+    '}';
+
+var
+  SoftRadiusOverride: Single = -1;
+  FSoftAvailable: Integer = -1;
+  FSoftEnv: Integer = -1;
+
+function SoftParticlesAvailable: Boolean;
+var
+  Probe: TScreenTextureNode;
+begin
+  if FSoftAvailable < 0 then
+  begin
+    Probe := TScreenTextureNode.Create;
+    try
+      FSoftAvailable := Ord(Probe.Field('depth') <> nil);
+    finally
+      FreeAndNil(Probe);
+    end;
+  end;
+  Result := FSoftAvailable > 0;
+end;
+
+procedure SetSoftRadius(const Field: TX3DField; const Radius: Single);
+begin
+  { a radius near zero: every fragment in front of the world is whole }
+  if Field is TSFFloat then
+    TSFFloat(Field).Send(Max(1e-4, Radius));
+end;
+
+function SoftenAppearance(const App: TAppearanceNode; const Radius: Single): TX3DField;
+var
+  Effect: TEffectNode;
+  Part: TEffectPartNode;
+  Screen: TScreenTextureNode;
+  Mode: Single;
+begin
+  if FSoftEnv < 0 then
+  begin
+    FSoftEnv := Ord(GetEnvironmentVariable('CD3_SOFT_PARTICLES') <> '0');
+    if FSoftEnv = 0 then
+      SoftParticles := False;
+  end;
+  Result := nil;
+  if (FSoftEnv = 0) or (Radius <= 0) or (App.AlphaMode <> amBlend) or
+     not SoftParticlesAvailable then
+    Exit;
+  Mode := 0;
+  if App.BlendMode <> nil then
+  begin
+    if App.BlendMode.SrcFactor = bsDstColor then
+      Mode := 2
+    else
+    if App.BlendMode.SrcFactor <> bsSrcAlpha then
+      Mode := 1;
+  end;
+  Effect := TEffectNode.Create;
+  Effect.Language := slGLSL;
+  { one shader program for all soft particles (the values are per shape) }
+  Effect.SharedUniforms := True;
+  Screen := TScreenTextureNode.Create;
+  (Screen.Field('depth') as TSFBool).Value := True;
+  Effect.AddCustomField(TSFNode.Create(Effect, True, 'soft_depth', [TAbstractTextureNode], Screen));
+  Result := TSFFloat.Create(Effect, True, 'soft_radius', Radius);
+  Effect.AddCustomField(Result);
+  Effect.AddCustomField(TSFFloat.Create(Effect, True, 'soft_mode', Mode));
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := SoftEffectCode;
+  Effect.SetParts([Part]);
+  App.FdEffects.Add(Effect);
+end;
 
 { TD3ParticleParm }
 
@@ -244,6 +369,23 @@ begin
 end;
 
 { TD3ParticleStage }
+
+function TD3ParticleStage.SoftRadius: Single;
+begin
+  { env CD3_SOFT_RADIUS=<units>: every stage fades over that (to see the
+    fade when checking it) }
+  if SoftRadiusOverride < 0 then
+    SoftRadiusOverride := StrToFloatDef(GetEnvironmentVariable('CD3_SOFT_RADIUS'), 0);
+  if SoftRadiusOverride > 0 then
+    Exit(SoftRadiusOverride);
+  if SofteningRadius <> -2 then
+    Exit(Max(0, SofteningRadius));
+  { dhewm3's "auto": only view oriented particles, 0.8 of the biggest
+    size (the longer side when the aspect stretches it) }
+  if Orientation <> poView then
+    Exit(0);
+  Result := 0.8 * Max(Size.From, Size.To_) * Max(1, Max(Aspect.From, Aspect.To_));
+end;
 
 constructor TD3ParticleStage.Create;
 begin
@@ -269,6 +411,7 @@ begin
   Direction := pdirCone;
   DirParm := 90;
   Orientation := poView;
+  SofteningRadius := -2;
   AnimationFrames := 0;
   RandomDistribution := True;
   Gravity := 1;
@@ -384,6 +527,7 @@ begin
       'entitycolor': S.EntityColor := Lexer.ReadFloat <> 0;
       'randomdistribution': S.RandomDistribution := Lexer.ReadFloat <> 0;
       'boundsexpansion': S.BoundsExpansion := Lexer.ReadFloat;
+      'softeningradius': S.SofteningRadius := Lexer.ReadFloat;
       'animationframes': S.AnimationFrames := Lexer.ReadInt;
       'animationrate': S.AnimationRate := Lexer.ReadFloat;
       'distribution':
@@ -801,6 +945,11 @@ begin
     FStages[I].Shape := TShapeNode.Create;
     FStages[I].Shape.Geometry := Quads;
     FStages[I].Shape.Appearance := App;
+    { soft particles: the effect needs the fragment's eye position }
+    FStages[I].SoftField := SoftenAppearance(App, S.SoftRadius);
+    FStages[I].SoftOn := True;
+    if FStages[I].SoftField <> nil then
+      FStages[I].Shape.Shading := shPhong;
     Root.AddChildren(FStages[I].Shape);
   end;
   { lit particle materials need the light volumes' shader library, like
@@ -852,6 +1001,16 @@ begin
     Exit;
   end;
   FScene.Exists := True;
+  { console r_useSoftParticles }
+  for I := 0 to High(FStages) do
+    if (FStages[I].SoftField <> nil) and (FStages[I].SoftOn <> SoftParticles) then
+    begin
+      FStages[I].SoftOn := SoftParticles;
+      if SoftParticles then
+        SetSoftRadius(FStages[I].SoftField, FDecl.Stages[I].SoftRadius)
+      else
+        SetSoftRadius(FStages[I].SoftField, 0);
+    end;
   for I := 0 to FDecl.Stages.Count - 1 do
   begin
     S := FDecl.Stages[I];

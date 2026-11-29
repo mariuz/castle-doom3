@@ -1489,6 +1489,9 @@ type
     ProjectilesLaunched: Integer;
     { Script threads and the entities they move stand still (g_stopTime). }
     ScriptsPaused: Boolean;
+    { the game time the particles show while ScriptsPaused (g_stopTime;
+      -1: not paused) }
+    ParticlePauseTime: Single;
     { the inventory (idInventory): max health / armor of the player def,
       weapons by slot (def_weaponN) and each one's clip (-1: full when
       first used) }
@@ -2443,6 +2446,7 @@ begin
   FMap := AMap;
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
+  ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
   FBroadTime := -1;
   FMovers := specialize TObjectList<TD3Mover>.Create(True);
@@ -10765,6 +10769,15 @@ begin
         FEmitters.Delete(I);
       Continue;
     end;
+    { g_stopTime: the particles stand still too (they jump on after it) }
+    if ScriptsPaused then
+    begin
+      if ParticlePauseTime < 0 then
+        ParticlePauseTime := FTime;
+      Em.Update(ParticlePauseTime, ViewAxis);
+      Continue;
+    end;
+    ParticlePauseTime := -1;
     Em.Update(FTime, ViewAxis);
     if Em.Finished(FTime) and not Em.Persistent then
       FEmitters.Delete(I);

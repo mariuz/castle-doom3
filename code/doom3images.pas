@@ -51,6 +51,40 @@ var
     image_usePrecompressedTextures, env CD3_PRECOMPRESSED=0 turns it off);
     for the materials made after a change. }
   UsePrecompressedImages: Boolean = True;
+  { Normal maps from Doom 3's compressed copies too (its dds/ files of the
+    bump image programs: "RXGB", DXT5 with x in the alpha channel; console
+    image_useNormalCompression, env CD3_COMPRESSED_NORMALS=0 turns it off).
+    Needs a CGE whose bump mapping can decode them (CGE change AH). }
+  UseCompressedNormalMaps: Boolean = True;
+  { normal maps made as compressed copies and from their images (counted
+    by CompressedNormalUrl's callers) }
+  NormalMapsCompressed, NormalMapsPlain: Integer;
+
+{ This CGE's bump mapping can decode another channel layout (the
+  bump_mapping_normal plug, CGE change AH, doom3-port). }
+function CompressedNormalMapsAvailable: Boolean;
+
+{ The dds/ file name of an image program's compressed copy, like
+  idImage::ImageProgramStringToCompressedFileName (without "dds/" and
+  ".dds"): "addnormals(a/b_local.tga,heightmap(a/b_h.tga,3))" is
+  "addnormals/a/b_local heightmap  a b_h 3". }
+function CompressedImageName(const AProgram: String): String;
+
+{ The d3img: URL of a bump image program's compressed copy, '' when there
+  is none (no dds/ file, not RXGB / DXT5 with mipmaps, a "highquality"
+  image, off, no CGE support). Its texels are x in the alpha channel and
+  y in the green one (flipped like our other normal maps): the appearance
+  must decode them (CompressedNormalDecodeCode). }
+function CompressedNormalUrl(const AProgram: String): String;
+
+const
+  { the fragment shader code of an Effect that decodes such a normal map }
+  CompressedNormalDecodeCode =
+    'void PLUG_bump_mapping_normal(inout vec3 normal_tangent, const in vec4 normal_texel)' + LineEnding +
+    '{' + LineEnding +
+    '  vec2 xy = normal_texel.ag * 2.0 - vec2(1.0);' + LineEnding +
+    '  normal_tangent = vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));' + LineEnding +
+    '}';
 
 { Simple uncompressed TGA writer (bottom-up rows, matching CGE images). }
 procedure SaveTga(const Image: TCastleImage; const Stream: TStream);
@@ -59,7 +93,7 @@ implementation
 
 uses
   Math, MD5,
-  CastleDownload, CastleLog, CastleUriUtils, CastleTimeUtils,
+  CastleDownload, CastleLog, CastleUriUtils, CastleTimeUtils, CastleRenderOptions,
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls;
 
 { Disk cache ----------------------------------------------------------------- }
@@ -215,6 +249,167 @@ begin
       Exit(Base + '.dds');
   end;
   Result := '';
+end;
+
+function IsBuiltinImage(const S: String): Boolean; forward;
+
+function CompressedNormalMapsAvailable: Boolean;
+begin
+  Result := {$if declared(BumpMappingNormalPlug)} True {$else} False {$endif};
+end;
+
+function CompressedImageName(const AProgram: String): String;
+var
+  S: String;
+  I, Depth: Integer;
+  C: Char;
+begin
+  { Doom 3 builds the program's name from its tokens (names and numbers
+    after a space, "(" "," ")" without one) and takes ".tga" out; then
+    "/" and "(" are directories for the first 4, spaces after; a space
+    right after a "/" is left out, "," and ")" too; other characters a file
+    name can't have are "_" }
+  S := StringReplace(LowerCase(AProgram), '.tga', '', [rfReplaceAll]);
+  S := StringReplace(S, ' ', '', [rfReplaceAll]);
+  S := StringReplace(S, '\', '/', [rfReplaceAll]);
+  Result := '';
+  Depth := 0;
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    case C of
+      '/', '(':
+        begin
+          if Depth < 4 then
+          begin
+            Result := Result + '/';
+            Inc(Depth);
+          end else
+          begin
+            Result := Result + ' ';
+            { the space before the token after a "(" stays }
+            if C = '(' then
+              Result := Result + ' ';
+          end;
+        end;
+      ',': Result := Result + ' ';
+      ')': ;
+      '<', '>', ':', '|', '"', '.': Result := Result + '_';
+      else Result := Result + C;
+    end;
+  end;
+end;
+
+var
+  { CompressedNormalUrl's answers by program }
+  CompressedNormalCache: TStringList;
+  CompressedNormalEnv: Integer = -1;
+
+function CompressedNormalUrl(const AProgram: String): String;
+var
+  I: Integer;
+  FileName, Four: String;
+  Stream: TStream;
+  Header: array [0..127] of Byte;
+begin
+  Result := '';
+  if CompressedNormalEnv < 0 then
+  begin
+    CompressedNormalEnv := Ord(GetEnvironmentVariable('CD3_COMPRESSED_NORMALS') <> '0');
+    if CompressedNormalEnv = 0 then
+      UseCompressedNormalMaps := False;
+  end;
+  if (AProgram = '') or IsBuiltinImage(AProgram) or (not UseCompressedNormalMaps) or
+     (not UsePrecompressedImages) or D3Fs.IsBfg or (not CompressedNormalMapsAvailable) then
+    Exit;
+  if CompressedNormalCache = nil then
+  begin
+    CompressedNormalCache := TStringList.Create;
+    CompressedNormalCache.Sorted := True;
+    CompressedNormalCache.CaseSensitive := True;
+  end;
+  I := CompressedNormalCache.IndexOfName(AProgram);
+  if I >= 0 then
+    Exit(CompressedNormalCache.ValueFromIndex[I]);
+  if not Decls.IsHighQualityImage(AProgram) then
+  begin
+    FileName := 'dds/' + CompressedImageName(AProgram) + '.dds';
+    Stream := D3Fs.OpenFile(FileName);
+    if Stream <> nil then
+    try
+      if (Stream.Read(Header, SizeOf(Header)) = SizeOf(Header)) and
+         (Header[0] = Ord('D')) and (Header[1] = Ord('D')) and (Header[2] = Ord('S')) and
+         ((Header[80] and 4) <> 0) and (PCardinal(@Header[28])^ > 1) then
+      begin
+        SetString(Four, PChar(@Header[84]), 4);
+        if (Four = 'RXGB') or (Four = 'DXT5') then
+          { ending with .dds: CGE reads a composite image with mipmaps }
+          Result := 'd3img:/normaldds/' + AProgram + '.dds';
+      end;
+    finally
+      Stream.Free;
+    end;
+  end;
+  CompressedNormalCache.Add(AProgram + '=' + Result);
+end;
+
+{ A bump image's compressed copy for CGE: the RXGB file as DXT5 (the same
+  data), the green of every block's two colors flipped (y, like the green
+  flip of our other normal maps; the 4 colors of a block are between its
+  two, so they all flip). }
+function ReadNormalDds(const AProgram: String; out MimeType: String): TStream;
+var
+  Src: TStream;
+  Mem: TMemoryStream;
+  P: PByte;
+  W, H, Mips, Level, Blocks, B: Integer;
+  Offset: Int64;
+  C: PWord;
+begin
+  Src := D3Fs.OpenFile('dds/' + CompressedImageName(AProgram) + '.dds');
+  if Src = nil then
+    raise EFOpenError.Create('Cannot read Doom 3 compressed normal map: ' + AProgram);
+  Mem := TMemoryStream.Create;
+  try
+    try
+      Mem.CopyFrom(Src, 0);
+    finally
+      Src.Free;
+    end;
+    if Mem.Size < 128 + 16 then
+      raise EFOpenError.Create('Doom 3 compressed normal map too short: ' + AProgram);
+    P := Mem.Memory;
+    H := PCardinal(P + 12)^;
+    W := PCardinal(P + 16)^;
+    Mips := Max(1, PCardinal(P + 28)^);
+    { FourCC: DXT5 }
+    P[84] := Ord('D'); P[85] := Ord('X'); P[86] := Ord('T'); P[87] := Ord('5');
+    Offset := 128;
+    for Level := 0 to Mips - 1 do
+    begin
+      Blocks := Max(1, (W + 3) div 4) * Max(1, (H + 3) div 4);
+      if Offset + Int64(Blocks) * 16 > Mem.Size then
+        Break;
+      for B := 0 to Blocks - 1 do
+      begin
+        { a DXT5 block: 8 bytes of alpha, 2 colors (5:6:5), 4 bytes of indexes }
+        C := PWord(P + Offset + B * 16 + 8);
+        C^ := C^ xor $07E0;
+        Inc(C);
+        C^ := C^ xor $07E0;
+      end;
+      Inc(Offset, Int64(Blocks) * 16);
+      W := Max(1, W div 2);
+      H := Max(1, H div 2);
+    end;
+    Mem.Position := 0;
+    MimeType := 'image/x-dds';
+    Inc(ProfileDdsCount);
+    Result := Mem;
+  except
+    Mem.Free;
+    raise;
+  end;
 end;
 
 function IsBuiltinImage(const S: String): Boolean;
@@ -958,6 +1153,12 @@ begin
   if Copy(Path, 1, 4) = 'dds/' then
   begin
     Result := ReadDds(StripExt(Copy(Path, 5, MaxInt)), MimeType);
+    ImageRead(Path, Start);
+    Exit;
+  end;
+  if Copy(Path, 1, 10) = 'normaldds/' then
+  begin
+    Result := ReadNormalDds(StripExt(Copy(Path, 11, MaxInt)), MimeType);
     ImageRead(Path, Start);
     Exit;
   end;

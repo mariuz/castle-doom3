@@ -15,7 +15,7 @@ uses
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
   Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, CastleFilesUtils,
-  CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes;
+  CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
   Passed, Failed: Integer;
@@ -93,7 +93,7 @@ var
   S: TStream;
   Maps: TStringList;
 begin
-  CheckEquals(123, D3Fs.FileCount, 'PK4 file count');
+  CheckEquals(124, D3Fs.FileCount, 'PK4 file count');
   Check(D3Fs.FileExists('maps/testmap.proc'), 'maps/testmap.proc exists');
   Check(D3Fs.FileExists('MAPS\TestMap.PROC'), 'lookups are case-insensitive, accept backslashes');
   Check(not D3Fs.FileExists('maps/mars_city1.proc'), 'no Doom 3 data in the test PK4');
@@ -786,6 +786,81 @@ begin
   end;
 end;
 
+{ Doom 3's compressed copies of normal maps (dds/, "RXGB"): the file names
+  of image programs, the copy read for CGE (DXT5, green flipped) and the
+  appearance's effect that decodes it. }
+procedure TestCompressedNormalMaps;
+var
+  Url: String;
+  Src, Got: TStream;
+  A, B: array [0..127 + 16] of Byte;
+  App: TAppearanceNode;
+  Mime: String;
+begin
+  { idImage::ImageProgramStringToCompressedFileName (names of the retail data) }
+  CheckEquals('textures/test/metal_local', CompressedImageName('textures/test/metal_local.tga'),
+    'a plain image''s compressed name');
+  CheckEquals('addnormals/models/characters/betruger/betruger_local heightmap  models characters betruger betruger_h 3',
+    CompressedImageName('addnormals(models/characters/betruger/betruger_local.tga,heightmap(models/characters/betruger/betruger_h.tga,3))'),
+    'an image program''s compressed name: 4 directories, then spaces');
+  CheckEquals('addnormals/models/characters/betruger/betruger_local heightmap  models characters betruger betruger_h 3',
+    CompressedImageName('addnormals( models/characters/betruger/betruger_local.tga, heightmap( models/characters/betruger/betruger_h.tga, 3 ) )'),
+    'the spaces of the material text don''t matter');
+  CheckEquals('models/a/b/c/d e_local', CompressedImageName('models/a/b/c/d/e_local.tga'),
+    'a deep plain name: spaces after 4 directories');
+  CheckEquals('heightmap/textures/a_h_jpg 4_5', CompressedImageName('heightmap(textures/a_h.jpg,4.5)'),
+    'dots become underscores, only .tga is taken out');
+  if not CompressedNormalMapsAvailable then
+  begin
+    CheckEquals('', CompressedNormalUrl('textures/test/metal_local.tga'), 'without the CGE plug no compressed normal maps');
+    Exit;
+  end;
+  Url := CompressedNormalUrl('textures/test/metal_local.tga');
+  CheckEquals('d3img:/normaldds/textures/test/metal_local.tga.dds', Url, 'the metal normal map has a compressed copy');
+  CheckEquals('', CompressedNormalUrl('textures/test/wall_local.tga'), 'the wall normal map has none');
+  CheckEquals('', CompressedNormalUrl('_flat'), 'builtin images have none');
+  UseCompressedNormalMaps := False;
+  CheckEquals('', CompressedNormalUrl('textures/test/metal_local.tga'), 'image_useNormalCompression 0');
+  UseCompressedNormalMaps := True;
+  { the copy as CGE gets it: DXT5, every block's two colors with their green flipped }
+  Src := D3Fs.OpenFile('dds/textures/test/metal_local.dds');
+  Got := Download(Url, [], Mime);
+  try
+    Check((Src <> nil) and (Got <> nil), 'the compressed copy opens');
+    if (Src <> nil) and (Got <> nil) then
+    begin
+      CheckEquals(Src.Size, Got.Size, 'the same size');
+      Src.ReadBuffer(A, SizeOf(A));
+      Got.ReadBuffer(B, SizeOf(B));
+      Check((A[84] = Ord('R')) and (A[85] = Ord('X')), 'the file is RXGB');
+      Check((B[84] = Ord('D')) and (B[85] = Ord('X')) and (B[86] = Ord('T')) and (B[87] = Ord('5')), 'CGE gets DXT5');
+      Check(CompareMem(@A[128], @B[128], 8), 'the alpha block (x) is the same');
+      CheckEquals(PWord(@A[136])^ xor $07E0, PWord(@B[136])^, 'the first color''s green is flipped');
+      CheckEquals(PWord(@A[138])^ xor $07E0, PWord(@B[138])^, 'the second color''s green is flipped');
+      Check(CompareMem(@A[140], @B[140], 4), 'the color indexes are the same');
+    end;
+  finally
+    Src.Free;
+    Got.Free;
+  end;
+  { the appearance: the compressed texture and the effect that decodes it }
+  App := MaterialAppearance('textures/test/door');
+  try
+    Check(App.Material is TMaterialNode, 'the door is lit');
+    if App.Material is TMaterialNode then
+      Check((TMaterialNode(App.Material).NormalTexture is TImageTextureNode) and
+        (TImageTextureNode(TMaterialNode(App.Material).NormalTexture).FdUrl.Items[0] = Url),
+        'the door''s normal map is the compressed copy');
+    CheckEquals(1, App.FdEffects.Count, 'the door has the decoding effect');
+    if App.FdEffects.Count = 1 then
+      Check(Pos('PLUG_bump_mapping_normal',
+        (TEffectNode(App.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
+        'the effect decodes the normal map''s texel');
+  finally
+    App.Free;
+  end;
+end;
+
 procedure TestImages;
 var
   Img: TCastleImage;
@@ -797,6 +872,7 @@ begin
   CheckEquals('d3fs:/textures/test/wall_d.tga', ImageProgramUrl('textures/test/wall_d.tga', ikColor),
     'plain image URL');
   CheckEquals('', ImageProgramUrl('_flat', ikNormal), '_flat means no normal map');
+  TestCompressedNormalMaps;
 
   Img := EvaluateImageProgram('heightmap(textures/test/floor_bmp.tga,6)', ikNormal);
   try
@@ -1516,11 +1592,38 @@ begin
       Check(A.FdEffects[0] <> C.FdEffects[0], 'projected and point lights have different effects');
     end;
 
+    { "nospecular" lights: the specular scale of the shared code is a
+      per-light uniform (CGE change AF's light_specular_scale plug) }
+    if SharedLightEffectsAvailable and LightSpecularScaleAvailable then
+    begin
+      Field := A.Field('d3_light_spec_');
+      Check((Field is TSFFloat) and (TSFFloat(Field).Value = 1), 'light A has highlights');
+      FreeAndNil(B);
+      B := TPointLightNode.Create;
+      SetLightVolume(B, Shared, 1, M, PointProfile, True);
+      Field := B.Field('d3_light_spec_');
+      Check((Field is TSFFloat) and (TSFFloat(Field).Value = 0), 'a nospecular light: specular scale 0');
+      Check(A.FdEffects[0] = B.FdEffects[0], 'lights with and without highlights share their effect');
+      Check(Pos('PLUG_light_specular_scale',
+        (TEffectNode(A.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
+        'the shared code scales the specular term');
+    end;
+
     { r_sharedLightEffects 0 }
     SharedLightEffects := False;
     try
       SetLightVolume(B, Shared, 1, M, PointProfile);
       Check(A.FdEffects[0] <> B.FdEffects[0], 'r_sharedLightEffects 0: an effect each');
+      if LightSpecularScaleAvailable then
+      begin
+        Check(Pos('PLUG_light_specular_scale',
+          (TEffectNode(B.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) = 0,
+          'an own effect with highlights has no specular plug');
+        SetLightVolume(C, Shared, 2, M, PointProfile, True);
+        Check(Pos('specular_scale = 0.0',
+          (TEffectNode(C.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
+          'an own effect of a nospecular light turns the specular term off');
+      end;
     finally
       SharedLightEffects := True;
     end;
@@ -1951,6 +2054,8 @@ begin
         (Map.ShadowLights[1] <> Map.ShadowLights[2]) and
         (Map.ShadowLights[0] <> Map.ShadowLights[2]), 'three different lights');
     end;
+    Check(Map.LightNoSpecular('light_5'), 'light_5 has "nospecular"');
+    Check(not Map.LightNoSpecular('light_1'), 'light_1 has highlights');
     Casting := 0;
     for I := 0 to Map.LightCount - 1 do
     begin
@@ -7795,6 +7900,8 @@ var
   Holder: TCastleTransform;
   Box: TBox3D;
   Axis: TD3Axis;
+  SoftApp: TAppearanceNode;
+  SoftField: TX3DField;
 begin
   CheckEquals(7, Decls.DeclCount(dtParticle), 'particle decls indexed (particles/*.prt)');
   CheckEquals(1, Decls.DeclCount(dtFx), 'fx decls indexed (fx/*.fx)');
@@ -7870,6 +7977,51 @@ begin
     CheckNear(0.3, Fx.Actions[3].Delay, 'model delay');
     CheckNear(2, Fx.Actions[3].Duration, 'model duration');
     CheckNear(8, Fx.Actions[3].Offset.Z, 'model offset');
+  end;
+
+  { soft particles (dhewm3's): the radius a stage fades over where it
+    meets the world, and the appearance's effect }
+  CheckNear(-2, ParticleDecl('test_steam').Stages[0].SofteningRadius, 'softeningRadius defaults to -2 (from the size)');
+  CheckNear(0.8 * 16, ParticleDecl('test_steam').Stages[0].SoftRadius,
+    'a view oriented stage fades over 0.8 of its biggest size');
+  CheckNear(0, ParticleDecl('test_steam').Stages[1].SoftRadius, 'an aimed stage does not fade by itself');
+  Decl := TD3ParticleDecl.Create;
+  try
+    Decl.Parse('{ count 1 time 1 size "4" to "10" aspect "2" orientation view material "textures/particles/test_smoke" } ' +
+      '{ count 1 time 1 size "4" orientation z softeningRadius 5 material "textures/particles/test_smoke" } ' +
+      '{ count 1 time 1 size "4" orientation view softeningRadius 0 material "textures/particles/test_smoke" }');
+    CheckEquals(3, Decl.Stages.Count, 'three stages for the soft radius');
+    CheckNear(0.8 * 10 * 2, Decl.Stages[0].SoftRadius, 'the aspect stretches the radius');
+    CheckNear(5, Decl.Stages[1].SoftRadius, 'the softeningRadius key, whatever the orientation');
+    CheckNear(0, Decl.Stages[2].SoftRadius, 'softeningRadius 0: no fade');
+  finally
+    Decl.Free;
+  end;
+  SoftApp := MaterialAppearance('textures/particles/test_smoke');
+  try
+    Check(SoftApp.AlphaMode = amBlend, 'the smoke material blends');
+    SoftField := SoftenAppearance(SoftApp, 12);
+    if SoftParticlesAvailable then
+    begin
+      Check(SoftField is TSFFloat, 'a blended appearance gets the fade''s radius field');
+      if SoftField is TSFFloat then
+      begin
+        CheckNear(12, TSFFloat(SoftField).Value, 'the radius in the field');
+        SetSoftRadius(SoftField, 0);
+        Check(TSFFloat(SoftField).Value < 0.001, 'radius 0 turns the fade off (a tiny radius)');
+      end;
+      CheckEquals(1, SoftApp.FdEffects.Count, 'the fade is an effect of the appearance');
+      Check(SoftenAppearance(SoftApp, 0) = nil, 'no radius: no effect');
+    end else
+      Check(SoftField = nil, 'without ScreenTexture.depth no effect');
+  finally
+    SoftApp.Free;
+  end;
+  SoftApp := MaterialAppearance('textures/test/wall');
+  try
+    Check(SoftenAppearance(SoftApp, 12) = nil, 'an opaque appearance does not fade');
+  finally
+    SoftApp.Free;
   end;
 
   { evaluation: a stage made here, one particle at a time }
