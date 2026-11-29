@@ -217,10 +217,10 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(56, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(80, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(60, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(81, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
-  CheckEquals(5, Decls.DeclCount(dtSkin), 'skin count');
+  CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
   CheckEquals('models/test/player_berserk', Decls.Skin('skins/test/player_berserk').Remap('models/test/player'),
     'the berserk skin remaps the body');
@@ -1042,7 +1042,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(111, MapFile.Entities.Count, 'entity count');
+    CheckEquals(113, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -3015,7 +3015,7 @@ begin
     Check(Blob <> nil, 'animated_blob_1 built');
     if Blob = nil then
       Exit;
-    CheckEquals(1, Game.Animated.Count, 'one idAnimated entity');
+    CheckEquals(2, Game.Animated.Count, 'two idAnimated entities (the cinematic''s, the x-ray window''s)');
     Check(not Blob.Holder.Exists, 'the idAnimated blob is hidden until triggered');
     { def_head: a head model at the "head" joint (Doom 3 z 76 = CGE y) }
     Check(Blob.HeadInstance <> nil, 'def_head built a head');
@@ -9072,6 +9072,84 @@ begin
   end;
 end;
 
+{ X-ray windows (xrayRenderMap) and spectrums: the stage and "spectrum"
+  parsed, the map's window surface, the x-ray copy of the entity with a
+  skin_xray (posed and placed like its owner), the spectrum's light left
+  out. The view itself (a render) is checked by screenshots. }
+procedure TestXray;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  M: TD3Material;
+  ME, Owner: TD3ModelEntity;
+  Ctx: TD3ExprContext;
+begin
+  M := Decls.Material('textures/test/xray_window');
+  Check(M.HasXray, 'xrayRenderMap stage parsed');
+  CheckEquals(256, M.XrayWidth, 'x-ray render width');
+  CheckEquals(256, M.XrayHeight, 'x-ray render height');
+  Check(M.XrayBlend = bmBlend, 'the x-ray stage blends');
+  Check(M.DrawAsGlass, 'a material of only an x-ray stage is drawn by GlassAppearance');
+  Check(not M.HasMirror, 'an x-ray stage is no mirror');
+  Ctx := DefaultExprContext;
+  Check((M.XrayColorExpr[0] <> nil) and (M.XrayColorExpr[1] <> nil), 'the x-ray stage''s color parsed');
+  if (M.XrayColorExpr[0] <> nil) and (M.XrayColorExpr[1] <> nil) then
+  begin
+    CheckNear(0, M.XrayColorExpr[0].Eval(Ctx), 'x-ray stage red');
+    CheckNear(1, M.XrayColorExpr[1].Eval(Ctx), 'x-ray stage green');
+  end;
+  CheckEquals(21, Decls.Material('models/test/blob_xray').Spectrum, 'spectrum of a surface material');
+  CheckEquals(21, Decls.Material('lights/test_spectrum').Spectrum, 'spectrum of a light shader');
+  CheckEquals(0, Decls.Material('textures/test/mirror').Spectrum, 'no spectrum by default');
+  Check(not Decls.Material('textures/test/mirror').HasXray, 'a mirror is no x-ray window');
+
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for the x-ray window');
+    CheckEquals(1, XraySurfaceCount, 'one x-ray window surface');
+    CheckEquals(1, Map.XrayCopyCount, 'one entity with an x-ray skin');
+    CheckEquals(-1, Map.FindLight('light_xray'), 'a light of a spectrum lights nothing here');
+    Check(Map.FindLight('light_5') >= 0, 'other lights are there');
+    Owner := nil;
+    for ME in Map.Models do
+      if ME.Entity.Name = 'xray_blob_1' then
+        Owner := ME;
+    Check(Owner <> nil, 'xray_blob_1 is a model entity');
+    CheckEquals(1, Map.XrayRoot.Count, 'the copy is in the x-ray world');
+    Check(not Map.XrayRoot[0].Exists, 'the copy is not shown before the first update');
+    CheckEquals(1, Map.UpdateXrayCopies, 'the copy shows with its owner');
+    Check(Map.XrayRoot[0].Exists, 'the copy exists');
+    if Owner <> nil then
+    begin
+      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[0].Translation, 'the copy is at its owner''s place');
+      Check(Map.XrayRoot[0].Parent <> Owner.Holder.Parent, 'the copy is not in the map''s world');
+      Owner.Holder.Translation := Owner.Holder.Translation + Vector3(10, 0, 0);
+      Map.UpdateXrayCopies;
+      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[0].Translation, 'the copy follows its owner');
+      Owner.Holder.Exists := False;
+      CheckEquals(0, Map.UpdateXrayCopies, 'a hidden owner''s copy is not shown');
+      Check(not Map.XrayRoot[0].Exists, 'the copy is hidden with its owner');
+    end;
+    { the stages' textures: one size and one URL (one GL texture, which
+      the game renders the x-ray view into) }
+    Check(XrayTexture(0).IsTextureImage, 'the window''s texture has an image');
+    if XrayTexture(0).IsTextureImage then
+      CheckEquals(XrayTextureSize, XrayTexture(0).TextureImage.Width, 'the x-ray texture''s size');
+    SetXrayScale(0.75);
+    Check(True, 'the frustum''s scale set');
+    { another load makes the window and the copy again, once }
+    Check(Map.LoadMap('testmap'), 'load testmap again');
+    CheckEquals(1, XraySurfaceCount, 'one x-ray window surface after a second load');
+    CheckEquals(1, Map.XrayCopyCount, 'one x-ray copy after a second load');
+    CheckEquals(1, Map.XrayRoot.Count, 'the old copy left the x-ray world');
+  finally
+    FreeAndNil(World);
+  end;
+  CheckEquals(0, XraySurfaceCount, 'the windows are forgotten with their map');
+end;
+
 { Loading a map again and again (a saved game's load does it) must not
   grow the heap: what a load makes, the next one frees. }
 procedure TestReloadMemory;
@@ -9205,6 +9283,7 @@ begin
   TestFight;
   TestSaveLoad;
   TestDeadMonsterSinkStops;
+  TestXray;
   TestReloadMemory;
   TestBfg;
   TestBfgCompressedDds;

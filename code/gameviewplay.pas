@@ -64,6 +64,16 @@ type
     FSkyCamera: TCastleCamera;
     FPortalSkyOn, FPortalSkyActive: Boolean;
     FRemoteTime: Single;
+    { the x-ray view (xrayRenderMap windows): a viewport of the map's
+      x-ray copies, rendered from the player's view into the windows'
+      texture; FXrayBlank: the texture is black and nothing shows }
+    FXrayViewport: TCastleViewport;
+    FXrayCamera: TCastleCamera;
+    FXrayBlank: Boolean;
+    { the x-ray view's render target and the GL texture it renders into }
+    FXrayTarget: TGLRenderToTexture;
+    FXrayTargetTexture: TGLTextureId;
+    FXrayTargetGeneration: Integer;
     FEnvProbesOn: Boolean;
     { don't prepare the map's rendering resources at load (console
       r_prepareResources 0, env CD3_PREPARE_RESOURCES=0): they are then
@@ -448,6 +458,7 @@ type
     { the HUD's tunnel vision and blood blobs from the game's damage }
     procedure UpdateDamageView;
     procedure UpdateRemoteViews(const SecondsPassed: Single);
+    procedure UpdateXrayView;
     { walk navigation falls at Doom 3's speed (TD3Game.FallSpeed) }
     procedure UpdateFallSpeed(const SecondsPassed: Single);
     { knockback moves the camera (with collisions) }
@@ -515,7 +526,7 @@ function GuiKey(const Gui: TD3Gui; const Event: TInputPressRelease): Boolean;
 implementation
 
 uses
-  Math, TypInfo,
+  Math, TypInfo, Doom3Materials, CastleProjection,
   CastleWindow, CastleLog, CastleImages, CastleUtils, CastleStringUtils, CastleRenderOptions,
   CastleInternalRenderer,
   CastleSoundEngine, CastleInternalOpenAL, CastleInternalEFX, CastleGLUtils, CastleGL,
@@ -682,6 +693,8 @@ begin
   MainViewport.OcclusionSort := sort3D;
   FPortalSkyOn := GetEnvironmentVariable('CD3_PORTAL_SKY') <> '0';
   FSkyViewport := nil;
+  FXrayViewport := nil;
+  FXrayBlank := False;
   FSkyCamera := nil;
   FPortalSkyActive := False;
   { the shadow light's lit pass adds only its light to the shapes it
@@ -1090,6 +1103,7 @@ procedure TViewPlay.Stop;
 begin
   WaitScreenshotSaved;
   FreeAndNil(FMenuShot);
+  FreeAndNil(FXrayTarget);
   { freed with FreeAtStop }
   FEnviroLight := nil;
   FPaused := False;
@@ -2506,6 +2520,121 @@ begin
   FSkyCamera.Perspective.FieldOfView := Camera.Perspective.FieldOfView;
   FSkyCamera.ProjectionNear := Camera.ProjectionNear;
   FSkyCamera.ProjectionFar := Camera.ProjectionFar;
+end;
+
+{ Doom 3's x-ray subview (R_XrayRender): the player's view again, with
+  only the entities that have an x-ray skin, into the image the
+  xrayRenderMap stages show at each fragment's place in the view. Here: the
+  map's x-ray copies in a viewport of their own (no world: black, like the
+  unlit world of Doom 3's x-ray view), rendered every frame one of them
+  shows with a square frustum that covers the view. }
+procedure TViewPlay.UpdateXrayView;
+var
+  Shown, I, K: Integer;
+  Fov: Single;
+  Effective: TVector2;
+  Resource: TTextureResource;
+  Names: array of TGLTextureId;
+  GLTex: TGLTextureId;
+  Known: Boolean;
+  Target: TGLRenderToTexture;
+  Dump: TRGBImage;
+begin
+  if (XraySurfaceCount = 0) or (GetEnvironmentVariable('CD3_XRAY') = '0') then
+    Exit;
+  Shown := Map.UpdateXrayCopies;
+  if (Shown = 0) and FXrayBlank then
+    Exit;
+  { the GL textures of the stages' texture nodes (one: they share their
+    URL), once the renderer made them }
+  Names := nil;
+  for I := 0 to XraySurfaceCount - 1 do
+  begin
+    Resource := TTextureResources.Get(XrayTexture(I));
+    if Resource = nil then
+      Continue;
+    if not (Resource is T2DTextureResource) then
+      Continue;
+    GLTex := T2DTextureResource(Resource).GLName;
+    if GLTex = GLObjectNone then
+      Continue;
+    Known := False;
+    for K := 0 to High(Names) do
+      if Names[K] = GLTex then
+        Known := True;
+    if not Known then
+      Names := Concat(Names, [GLTex]);
+  end;
+  if Length(Names) = 0 then
+    Exit;
+  if FXrayViewport = nil then
+  begin
+    FXrayViewport := TCastleViewport.Create(FreeAtStop);
+    FXrayViewport.FullSize := False;
+    FXrayCamera := TCastleCamera.Create(FreeAtStop);
+    FXrayViewport.Items.Add(FXrayCamera);
+    FXrayViewport.Camera := FXrayCamera;
+    FXrayViewport.BackgroundColor := Black;
+    FXrayViewport.Items.Add(Map.XrayRoot);
+  end;
+  { a square frustum that covers the view }
+  Effective := Camera.Perspective.EffectiveFieldOfView;
+  Fov := Max(Effective.X, Effective.Y) * 1.02;
+  if Fov < 0.1 then
+    Fov := 2;
+  Fov := Min(Fov, 2.9);
+  FXrayViewport.Width := XrayTextureSize;
+  FXrayViewport.Height := XrayTextureSize;
+  FXrayCamera.ProjectionNear := Camera.ProjectionNear;
+  FXrayCamera.ProjectionType := ptPerspective;
+  FXrayCamera.Perspective.FieldOfView := Fov;
+  FXrayCamera.Perspective.FieldOfViewAxis := faVertical;
+  FXrayCamera.SetView(Camera.Translation, Camera.Direction, Camera.Up);
+  SetXrayScale(1 / Tan(Fov / 2));
+  for K := 0 to High(Names) do
+  begin
+    { the first texture's target is kept between frames (there is one
+      texture, unless the renderer didn't share them) }
+    if (K = 0) and (FXrayTarget <> nil) and (FXrayTargetTexture = Names[K]) and
+       (FXrayTargetGeneration = XrayGeneration) then
+      Target := FXrayTarget
+    else
+    begin
+      Target := TGLRenderToTexture.Create(XrayTextureSize, XrayTextureSize);
+      Target.Buffer := tbColor;
+      Target.SetTexture(Names[K], GL_TEXTURE_2D);
+      Target.GLContextOpen;
+      if K = 0 then
+      begin
+        FreeAndNil(FXrayTarget);
+        FXrayTarget := Target;
+        FXrayTargetTexture := Names[K];
+        FXrayTargetGeneration := XrayGeneration;
+      end;
+    end;
+    try
+      Target.RenderBegin;
+      Container.RenderControl(FXrayViewport, Rectangle(0, 0, XrayTextureSize, XrayTextureSize));
+      Target.RenderEnd;
+    finally
+      if Target <> FXrayTarget then
+        FreeAndNil(Target);
+    end;
+  end;
+  { env CD3_REMOTE_DUMP=<dir>: the x-ray view as a PNG (debugging) }
+  if GetEnvironmentVariable('CD3_REMOTE_DUMP') <> '' then
+  begin
+    Dump := CaptureView(Container, FXrayViewport, Camera.Translation, Camera.Direction, Camera.Up, Fov,
+      XrayTextureSize, XrayTextureSize);
+    try
+      SaveImage(Dump, InclPathDelim(GetEnvironmentVariable('CD3_REMOTE_DUMP')) + 'xray.png');
+    finally
+      Dump.Free;
+    end;
+  end;
+  if (Shown = 0) <> FXrayBlank then
+    WritelnLog('GameViewPlay', 'X-ray view: %d entities show', [Shown]);
+  FXrayBlank := Shown = 0;
 end;
 
 procedure TViewPlay.UpdateRemoteViews(const SecondsPassed: Single);
@@ -6973,6 +7102,7 @@ begin
   Hud.Dead := FGame.PlayerDead;
   UpdateDamageView;
   UpdateRemoteViews(SecondsPassed);
+  UpdateXrayView;
   if FGame.MountedFlashlight then
   begin
     Hud.FlashlightOn := FGame.MountedFlashlightOn;

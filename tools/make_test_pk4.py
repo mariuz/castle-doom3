@@ -1360,6 +1360,7 @@ CRATEGLOW = 'textures/test/crateglow'
 MIRROR = 'textures/test/mirror'
 BEAM = 'textures/test/beam'
 EYE = 'textures/test/eyeball'
+XRAY = 'textures/test/xray_window'
 EXPAND = 'textures/test/expand'
 MOVE = 'textures/test/move'
 
@@ -1447,6 +1448,9 @@ wall_rect(area1, HAZEWALL, 'x', 273, 1, 200, 300, 8, 100)
 wall_rect(area1, POOL, 'z', 0.5, 1, 300, 380, 120, 200)
 # a flare (deform flare 24) under light_5
 wall_rect(area1, FLARE2, 'z', 196, -1, 816, 824, -4, 4)
+# an x-ray window on the balcony (xrayRenderMap; two sided, not in the .cm):
+# xray_blob_1 behind it shows in its x-ray skin
+wall_rect(area1, XRAY, 'x', 850, -1, -200, -120, 104, 184)
 # a vertical beam 16 wide (deform tube: it turns to face the viewer)
 wall_rect(area1, BEAM, 'y', 100, -1, 552, 568, 20, 200)
 for (cx, cy) in ((448, -192), (448, 192), (640, 250)):
@@ -1697,7 +1701,7 @@ def cm_model(name, polygons, brushes=()):
 def cm_text():
     # (the mirror, the eye and the beam are decorations in front of the walls,
     # not in the collision model; the eye isn't made of quads)
-    world = list(quads_of(area0, skip=(GLOW, MIRROR, EYE))) + list(quads_of(area1, skip=(GLOW, BEAM)))
+    world = list(quads_of(area0, skip=(GLOW, MIRROR, EYE))) + list(quads_of(area1, skip=(GLOW, BEAM, XRAY)))
     # an invisible playerclip wall across the west of room A (y = 0, x -256..-120)
     clip_box = ((-256, -4, 0), (-120, 4, 192))
     world += box_quads(clip_box[0], clip_box[1], CLIP)
@@ -2019,6 +2023,11 @@ def map_text():
         # the smaller entity classes (code/doom3world_entities.inc), on the
         # balcony: two exploding barrels (one sets the other off), a pane
         # that shatters, a damagable that fires its target twice
+        # behind the x-ray window (x = 850, y -200..-120), with a light of
+        # the x-ray skin's spectrum that must light nothing else
+        {'classname': 'test_xray_blob', 'name': 'xray_blob_1', 'origin': '885 -160 96', 'angle': '180'},
+        {'classname': 'light', 'name': 'light_xray', 'origin': '880 -160 150',
+         'light_radius': '120 120 100', '_color': '1 0 0', 'texture': 'lights/test_spectrum'},
         {'classname': 'moveable_test_explodingbarrel', 'name': 'barrel_exp_1', 'origin': '880 -60 96'},
         {'classname': 'moveable_test_explodingbarrel', 'name': 'barrel_exp_2', 'origin': '880 -20 96'},
         {'classname': 'func_fracture', 'name': 'glass_1',
@@ -2401,6 +2410,56 @@ textures/test/mirror
 		mirrorRenderMap 256 256
 		translate 0.5 , 0.5
 		scale 0.5 , 0.5
+	}
+}
+
+/* an x-ray window (Resurrection of Evil's textures/smf/window): the x-ray
+   view (the entities with a skin_xray, in that skin, on black) at the
+   fragment's place on the screen, tinted green */
+textures/test/xray_window
+{
+	qer_editorimage textures/test/metal_d.tga
+	translucent
+	noshadows
+	nonsolid
+	twoSided
+	{
+		xrayRenderMap 256 256
+		blend	blend
+		red		0
+		green	1
+		blue	0
+		alpha	1
+		translate 0.5 , 0.5
+		scale 0.5 , 0.5
+	}
+}
+
+/* Doom 3's material for surfaces that aren't drawn (skins hide meshes
+   with it) */
+textures/common/nodraw
+{
+	nonsolid
+	noshadows
+}
+
+/* what the x-ray skin shows: lit only by lights of its spectrum in
+   Doom 3, drawn unlit in the x-ray view here */
+models/test/blob_xray
+{
+	spectrum 21
+	noshadows
+	diffusemap	models/test/blob_bmp.tga
+}
+
+/* a light of that spectrum: lights nothing else */
+lights/test_spectrum
+{
+	spectrum 21
+	{
+		map lights/round.tga
+		colored
+		zeroClamp
 	}
 }
 
@@ -2830,6 +2889,12 @@ skin skins/test/beam {
 	_default	textures/test/beamglow
 }
 
+// the x-ray view's skin of the blob (skin_xray): another material, no eye
+skin skins/test/blob_xray {
+	models/test/blob		models/test/blob_xray
+	models/test/blob_eye	textures/common/nodraw
+}
+
 skin skins/test/player {
 	models/test/player		models/test/player_armor
 }
@@ -2943,6 +3008,17 @@ entityDef test_animated_blob {
 	"remove"				"1"
 	"def_head"				"test_blob_head"
 	"head_joint"			"head"
+}
+
+entityDef test_xray_blob {
+	"editor_usage"			"A blob standing behind the x-ray window: its skin_xray shows in the x-ray view."
+	"spawnclass"			"idAnimated"
+	"model"					"test_blob"
+	"anim"					"idle"
+	"def_head"				"test_blob_head"
+	"head_joint"			"head"
+	"skin_xray"				"skins/test/blob_xray"
+	"skin_head_xray"		"skins/test/blob_xray"
 }
 
 entityDef char_test_walker {
