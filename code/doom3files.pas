@@ -154,7 +154,7 @@ var
 implementation
 
 uses
-  ZStream, CastleFilesUtils, CastleFindFiles, CastleStringUtils, CastleTimeUtils, CastleInternalZLib
+  Doom3Inflate, CastleFilesUtils, CastleFindFiles, CastleStringUtils, CastleTimeUtils
   {$ifdef MSWINDOWS}, Windows{$endif}
   {$ifdef UNIX}, BaseUnix{$endif};
 
@@ -327,95 +327,15 @@ begin
   inherited Destroy;
 end;
 
-type
-  { A read-only stream over memory it doesn't own. }
-  TPointerStream = class(TCustomMemoryStream)
-  public
-    constructor Create(const P: Pointer; const ASize: PtrInt);
-  end;
-
-constructor TPointerStream.Create(const P: Pointer; const ASize: PtrInt);
-begin
-  inherited Create;
-  SetPointer(P, ASize);
-end;
-
-{$ifdef MSWINDOWS}
-type
-  { C's z_stream on Win64 is 88 bytes: CGE's TZStream (84) misses the
-    trailing padding, and zlib refuses a stream of the wrong size.
-    CGE PR 744 fixes TZStream (88), so the size passed to zlib
-    is TZStream's rounded up to the pointer size (CZStreamSize). }
-  TPaddedZStream = record
-    Z: TZStream;
-    Pad: LongWord;
-  end;
-
-const
-  CZStreamSize = (SizeOf(TZStream) + SizeOf(Pointer) - 1) and not (SizeOf(Pointer) - 1);
-
-var
-  { the C zlib can't be used (no library, or it refused our stream) }
-  CZLibFailed: Boolean;
-
-{ Inflate with the C zlib; False when it can't be used. }
-function InflateRawC(const Src: PByte; const SrcSize: PtrInt; const Dest: PByte; const DestSize: PtrInt): Boolean;
-var
-  S: TPaddedZStream;
-  Res: Integer;
-begin
-  Result := False;
-  if CZLibFailed or not CastleZLibInitialized then
-    Exit;
-  FillChar(S, SizeOf(S), 0);
-  S.Z.next_in := Src;
-  S.Z.avail_in := SrcSize;
-  S.Z.next_out := Dest;
-  S.Z.avail_out := DestSize;
-  { negative window bits: raw deflate }
-  if inflateInit2_(S.Z, -15, ZLIB_VERSION, CZStreamSize) <> Z_OK then
-  begin
-    CZLibFailed := True;
-    WritelnLog('Doom3Files', 'The C zlib refused the stream, inflating with FPC''s');
-    Exit;
-  end;
-  try
-    Res := inflate(S.Z, Z_FINISH);
-    if (Res <> Z_STREAM_END) and not ((Res = Z_BUF_ERROR) and (S.Z.avail_out = 0)) then
-      raise Exception.CreateFmt('zlib inflate failed (%d)', [Res]);
-  finally
-    inflateEnd(S.Z);
-  end;
-  Result := True;
-end;
-{$endif}
-
 { Inflate raw deflate data (no zlib header) into Dest (DestSize bytes, the
-  known uncompressed size): with the C zlib CGE loaded on Windows (several
-  times faster), else FPC's. }
+  known uncompressed size) with the port's own decoder (Doom3Inflate):
+  no C zlib, whose CGE binding has the wrong z_stream layout on 64-bit,
+  and faster than FPC's paszlib. }
 procedure InflateRaw(const Src: PByte; const SrcSize: PtrInt; const Dest: PByte; const DestSize: PtrInt);
-var
-  SrcStream: TPointerStream;
-  Inflater: TDecompressionStream;
 begin
   if DestSize = 0 then
     Exit;
-  {$ifdef MSWINDOWS}
-  if InflateRawC(Src, SrcSize, Dest, DestSize) then
-    Exit;
-  {$endif}
-  SrcStream := TPointerStream.Create(Src, SrcSize);
-  try
-    { True: raw deflate data, without a zlib header }
-    Inflater := TDecompressionStream.Create(SrcStream, True);
-    try
-      Inflater.ReadBuffer(Dest^, DestSize);
-    finally
-      Inflater.Free;
-    end;
-  finally
-    SrcStream.Free;
-  end;
+  InflateRawData(Src, SrcSize, Dest, DestSize);
 end;
 
 { TDoom3FileSystem }
