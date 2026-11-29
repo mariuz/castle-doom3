@@ -5746,8 +5746,6 @@ end;
 function BurnEffect(const App: TAppearanceNode; out Cutoff: TSFFloat): TEffectNode;
 var
   Frag: TEffectPartNode;
-  Effects: array of TEffectNode;
-  I: Integer;
 begin
   Result := TEffectNode.Create;
   Result.Language := slGLSL;
@@ -5764,11 +5762,12 @@ begin
     '    discard;' + LineEnding +
     '}' + LineEnding;
   Result.SetParts([Frag]);
-  Effects := nil;
-  for I := 0 to App.FdEffects.Count - 1 do
-    if App.FdEffects[I] is TEffectNode then
-      Effects := Concat(Effects, [TEffectNode(App.FdEffects[I])]);
-  App.SetEffects(Concat(Effects, [Result]));
+  { added to the effects the appearance has (e.g. CompressedNormalEffect):
+    sending them again with SetEffects would first clear the field, and that
+    frees the nodes it was their last parent of (an access violation when
+    an imp burned with a compressed normal map) }
+  App.FdEffects.Add(Result);
+  App.FdEffects.Changed;
 end;
 
 procedure TD3Game.ActorBurn(const A: TD3Actor);
