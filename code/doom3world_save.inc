@@ -1186,6 +1186,13 @@ begin
                 Mon.State := msDead;
                 Mon.StateTime := 1000;
                 Mon.Dormant := False;
+                { hidden at spawn (shown by a trigger) but not in the save:
+                  its body is there (else no ragdoll, and it sank away) }
+                if Mon.Model.Hidden and (L.IndexOf('hidden'#9 + Name) < 0) then
+                begin
+                  Mon.Model.Hidden := False;
+                  Mon.Model.Holder.Exists := True;
+                end;
                 if not Mon.Model.Hidden and Mon.Model.Holder.Exists then
                 begin
                   if RagdollEnabled then
