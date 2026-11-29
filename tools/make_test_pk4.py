@@ -110,6 +110,78 @@ def tga(width, height, pixels, alpha=False):
     return bytes(out)
 
 
+def rxgb_dds(size, pixels):
+    """A normal map as Doom 3's compressed copy (dds/ directory): FourCC
+    "RXGB", DXT5 blocks with x in the alpha channel, y in green and z in
+    blue, with all its mipmaps. pixels[y][x] = (x, y, z) floats 0..1, size a
+    power of two."""
+    def block(px):
+        # px: 16 (x, y, z) values 0..255, row by row
+        a = [p[0] for p in px]
+        a0, a1 = max(a), min(a)
+        if a0 == a1:
+            alpha = bytes((a0, a1)) + bytes(6)
+        else:
+            # 8 levels: a0, a1, then 6 between them
+            levels = [a0, a1] + [((7 - k) * a0 + k * a1) / 7.0 for k in range(1, 7)]
+            bits = 0
+            for i, v in enumerate(a):
+                idx = min(range(8), key=lambda k: abs(levels[k] - v))
+                bits |= idx << (3 * i)
+            alpha = bytes((a0, a1)) + bits.to_bytes(6, 'little')
+        g = [p[1] for p in px]
+        b = [p[2] for p in px]
+        hi = (0, max(g), max(b))
+        lo = (0, min(g), min(b))
+
+        def to565(c):
+            return ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3)
+
+        def from565(v):
+            r5, g6, b5 = v >> 11, (v >> 5) & 63, v & 31
+            return ((r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2))
+
+        c0, c1 = to565(hi), to565(lo)
+        e0, e1 = from565(c0), from565(c1)
+        pal = [e0, e1,
+               tuple((2 * e0[k] + e1[k]) / 3.0 for k in range(3)),
+               tuple((e0[k] + 2 * e1[k]) / 3.0 for k in range(3))]
+        bits = 0
+        for i in range(16):
+            idx = min(range(4), key=lambda k: (pal[k][1] - g[i]) ** 2 + (pal[k][2] - b[i]) ** 2)
+            bits |= idx << (2 * i)
+        return alpha + struct.pack('<HHI', c0, c1, bits)
+
+    levels = []
+    cur = [[tuple(v for v in p[:3]) for p in row] for row in pixels]
+    n = size
+    while True:
+        data = bytearray()
+        for by in range(0, max(n, 4), 4):
+            for bx in range(0, max(n, 4), 4):
+                px = []
+                for y in range(4):
+                    for x in range(4):
+                        p = cur[min(by + y, n - 1)][min(bx + x, n - 1)]
+                        px.append(tuple(max(0, min(255, int(round(v * 255)))) for v in p))
+                data += block(px)
+        levels.append(bytes(data))
+        if n == 1:
+            break
+        n //= 2
+        cur = [[tuple((cur[2 * y][2 * x][k] + cur[2 * y][2 * x + 1][k] +
+                       cur[2 * y + 1][2 * x][k] + cur[2 * y + 1][2 * x + 1][k]) / 4.0 for k in range(3))
+                for x in range(n)] for y in range(n)]
+    # DDS_HEADER: caps, height, width, linear size and mipmap count flags
+    header = struct.pack('<4sIIIIIII', b'DDS ', 124, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000,
+                         size, size, len(levels[0]), 0, len(levels))
+    header += bytes(44)
+    header += struct.pack('<II4sIIIII', 32, 0x4, b'RXGB', 0, 0, 0, 0, 0)
+    header += struct.pack('<IIIII', 0x1000 | 0x8 | 0x400000, 0, 0, 0, 0)
+    assert len(header) == 128
+    return header + b''.join(levels)
+
+
 def noise_grid(n, cells, seed):
     rnd = random.Random(seed)
     g = [[rnd.random() for _ in range(cells + 1)] for _ in range(cells + 1)]
@@ -257,6 +329,8 @@ def metal_textures():
         spec.append(sr)
     add('textures/test/metal_d.tga', tga(N, N, diff))
     add('textures/test/metal_local.tga', tga(N, N, normal_from_height(height, 3.0)))
+    # Doom 3's compressed copy of it (the port's compressed normal maps)
+    add('dds/textures/test/metal_local.dds', rxgb_dds(N, normal_from_height(height, 3.0)))
     add('textures/test/metal_s.tga', tga(N, N, spec))
     # waves for the heat haze pane's distortion
     haze = [[0.5 + 0.5 * math.sin(x * 2 * math.pi / 32) * math.sin(y * 2 * math.pi / 21)

@@ -1224,6 +1224,11 @@ begin
     [ProfileReadCount, ProfileReadSeconds, ProfileImageCount, ProfileImageSeconds]);
   if ProfileImageCacheHits > 0 then
     S := S + Format(' (%d from the cache of slow image programs)', [ProfileImageCacheHits]);
+  { the appearances' normal maps so far: Doom 3's compressed copies, and
+    those made from their images }
+  if NormalMapsCompressed + NormalMapsPlain > 0 then
+    S := S + Format(', normal maps of %d appearances compressed (dds), %d from images',
+      [NormalMapsCompressed, NormalMapsPlain]);
   if TextureMemoryProfiler.Enabled then
     S := S + ', ' + Copy(TextureMemoryProfiler.Summary, 1, Pos(#10, TextureMemoryProfiler.Summary + #10) - 1);
   WritelnLog('Memory', S);
@@ -1285,6 +1290,8 @@ begin
     Camera.Perspective.FieldOfViewAxis := FPlayerFovAxis;
     Camera.Perspective.FieldOfView := FPlayerFov;
   end;
+  NormalMapsCompressed := 0;
+  NormalMapsPlain := 0;
   if not Map.LoadMap(AMapName) then
   begin
     Hud.ShowMessage('Cannot load map ' + AMapName, 6);
@@ -3624,6 +3631,17 @@ begin
       FUsePdaGui := StrToIntDef(Args, 0) <> 0;
     Console.Print('g_pdaGui ' + Iff(FUsePdaGui, '1', '0') + ' (guis/pda.gui when the data has it, else the text panel)');
   end else
+  if Cmd = 'image_usenormalcompression' then
+  begin
+    { normal maps from Doom 3's compressed dds/ copies (RXGB) }
+    if Args <> '' then
+      UseCompressedNormalMaps := StrToIntDef(Args, 1) <> 0;
+    if CompressedNormalMapsAvailable then
+      S := ' (used by the next map loaded)'
+    else
+      S := ' (not supported by this CGE: no bump_mapping_normal plug)';
+    Console.Print('image_useNormalCompression ' + Iff(UseCompressedNormalMaps, '1', '0') + S);
+  end else
   if Cmd = 'image_useprecompressedtextures' then
   begin
     { plain color images from Doom 3's compressed dds/ copies }
@@ -3813,6 +3831,18 @@ begin
     end else
       Console.Print(Format('r_md5ShadowTris %d (bigger md5 meshes cast with joint boxes, unless closed and r_md5ShadowClosed)',
         [MaxShadowCastingTriangles]));
+  end else
+  if Cmd = 'r_usesoftparticles' then
+  begin
+    { particles fade where they meet the world }
+    if Args <> '' then
+      SoftParticles := Args <> '0';
+    if not SoftParticlesAvailable then
+      S := ' (not supported by this CGE: no ScreenTexture.depth)'
+    else
+      S := '';
+    Console.Print('r_useSoftParticles ' + BoolToStr(SoftParticles, '1', '0') + S);
+    WritelnLog('GameViewPlay', 'r_useSoftParticles %s%s', [BoolToStr(SoftParticles, '1', '0'), S]);
   end else
   if Cmd = 'r_nospecular' then
   begin
