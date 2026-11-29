@@ -2028,6 +2028,12 @@ def map_text():
         {'classname': 'test_xray_blob', 'name': 'xray_blob_1', 'origin': '885 -160 96', 'angle': '180'},
         {'classname': 'light', 'name': 'light_xray', 'origin': '880 -160 150',
          'light_radius': '120 120 100', '_color': '1 0 0', 'texture': 'lights/test_spectrum'},
+        # a map's own monster def (hidden until activated) and a
+        # func_phantom_objects that throws moveable_barrel_1 at the player
+        {'classname': 'testmap_blob', 'name': 'mapdef_blob_1', 'origin': '760 220 96', 'angle': '180',
+         'hide': '1'},
+        {'classname': 'func_test_phantom', 'name': 'phantom_1', 'origin': '470 40 150',
+         'target': 'moveable_barrel_1'},
         {'classname': 'moveable_test_explodingbarrel', 'name': 'barrel_exp_1', 'origin': '880 -60 96'},
         {'classname': 'moveable_test_explodingbarrel', 'name': 'barrel_exp_2', 'origin': '880 -20 96'},
         {'classname': 'func_fracture', 'name': 'glass_1',
@@ -3019,6 +3025,27 @@ entityDef test_xray_blob {
 	"head_joint"			"head"
 	"skin_xray"				"skins/test/blob_xray"
 	"skin_head_xray"		"skins/test/blob_xray"
+}
+
+entityDef test_spawn_emitter {
+	"editor_usage"			"A particle emitter scripts spawn (like Doom 3's wraith_spawneffect)."
+	"spawnclass"			"idSpawnableEntity"
+	"model"					"test_steam.prt"
+}
+
+entityDef testmap_blob {
+	"editor_usage"			"A map's own monster def: not named monster_*, a monster by its script object."
+	"inherit"				"monster_test_scripted"
+}
+
+entityDef func_test_phantom {
+	"editor_usage"			"Throws its target moveables at the player when triggered (idPhantomObjects)."
+	"spawnclass"			"idPhantomObjects"
+	"time"					"1"
+	"speed"					"700"
+	"shake_time"			"0.2"
+	"min_wait"				"0.2"
+	"max_wait"				"0.4"
 }
 
 entityDef char_test_walker {
@@ -4871,6 +4898,9 @@ scriptEvent entity  spawn( string classname );
 scriptEvent void    setOrigin( vector origin );
 scriptEvent void    setModel( string modelName );
 scriptEvent void    remove();
+scriptEvent void    show();
+scriptEvent void    hide();
+scriptEvent void    setShaderParm( float parm, float value );
 scriptEvent void    projectileCreateProjectile( entity owner, vector start, vector dir );
 scriptEvent void    projectileLaunchProjectile( vector start, vector dir, vector pushVelocity );
 scriptEvent float   getTime();
@@ -5225,6 +5255,24 @@ void test_spawn_mover() {
     sys.waitFor( m );
     sys.wait( 0.2 );
     m.remove();
+}
+
+// what scripts spawn besides monsters, lights and movers: a particle
+// emitter (the wraith's wraith_spawneffect: placed, shown, its time offset
+// set) and a static model (the guardian's seekers' light beams)
+void test_spawn_effect() {
+    entity fx;
+    entity beam;
+    sys.setSpawnArg( "name", "emitter_spawned_1" );
+    fx = sys.spawn( "test_spawn_emitter" );
+    fx.setOrigin( '420 -100 40' );
+    fx.show();
+    fx.setShaderParm( 4, -sys.getTime() );
+    sys.setSpawnArg( "name", "static_spawned_1" );
+    sys.setSpawnArg( "model", "models/mapobjects/test/barrel.lwo" );
+    sys.setSpawnArg( "noclipmodel", "1" );
+    beam = sys.spawn( "func_static" );
+    beam.setOrigin( '460 -100 0' );
 }
 
 void test_trigger_called() {

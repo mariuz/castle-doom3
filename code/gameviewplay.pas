@@ -70,6 +70,9 @@ type
     FXrayViewport: TCastleViewport;
     FXrayCamera: TCastleCamera;
     FXrayBlank: Boolean;
+    { how many x-ray copies show (placed and posed in Update; the view is
+      rendered in Render, with the view's bob like the main view) }
+    FXrayShown: Integer;
     { the x-ray view's render target and the GL texture it renders into }
     FXrayTarget: TGLRenderToTexture;
     FXrayTargetTexture: TGLTextureId;
@@ -2331,6 +2334,8 @@ begin
   end;
   { before the children: the viewport renders with the bob }
   ApplyViewBob;
+  { the x-ray view, from the same (bobbed) eye }
+  UpdateXrayView;
   { console "perf": the GPU time of the view (GL_TIME_ELAPSED, OpenGL 3.3) }
   FGpuQueryActive := False;
   if (FPerfLeft > 0) and Assigned(glGenQueries) and Assigned(glGetQueryObjectui64v) then
@@ -2542,7 +2547,7 @@ var
 begin
   if (XraySurfaceCount = 0) or (GetEnvironmentVariable('CD3_XRAY') = '0') then
     Exit;
-  Shown := Map.UpdateXrayCopies;
+  Shown := FXrayShown;
   if (Shown = 0) and FXrayBlank then
     Exit;
   { the GL textures of the stages' texture nodes (one: they share their
@@ -7102,7 +7107,10 @@ begin
   Hud.Dead := FGame.PlayerDead;
   UpdateDamageView;
   UpdateRemoteViews(SecondsPassed);
-  UpdateXrayView;
+  if (XraySurfaceCount > 0) and (GetEnvironmentVariable('CD3_XRAY') <> '0') then
+    FXrayShown := Map.UpdateXrayCopies
+  else
+    FXrayShown := 0;
   if FGame.MountedFlashlight then
   begin
     Hud.FlashlightOn := FGame.MountedFlashlightOn;

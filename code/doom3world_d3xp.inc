@@ -648,7 +648,7 @@ begin
             ME := FMap.SpawnModelEntity(Other);
             if (ME <> nil) and (Other.Value('spawnclass') = 'idAI') then
             begin
-              if Copy(LowerCase(Other.ClassName_), 1, 8) = 'monster_' then
+              if D3IsMonster(Other) then
                 SpawnMonster(ME);
               if SpawnActor(ME) <> nil then
                 WritelnLog('Doom3World', 'Script spawned %s (%s) with its AI', [Other.Name, Other.ClassName_])
@@ -666,7 +666,33 @@ begin
               if FSpawnedMovers = 1 then
                 WritelnLog('Doom3World', 'Script spawned the mover %s (%s)', [Other.Name, Other.ClassName_]);
             end else
-            if Other.Value('spawnclass') <> 'idProjectile' then
+            if (ME = nil) and SameText(ExtractFileExt(Other.Value('model')), '.prt') then
+            begin
+              { a particle emitter (wraith_spawneffect): the script places
+                it, shows it and sets its time offset }
+              if SpawnEmitterEntity(Other, Other.Value('model')) <> nil then
+              begin
+                Inc(FSpawnedEmitters);
+                if FSpawnedEmitters = 1 then
+                  WritelnLog('Doom3World', 'Script spawned the emitter %s (%s, %s)',
+                    [Other.Name, Other.ClassName_, Other.Value('model')]);
+              end;
+            end else
+            if (ME = nil) and (FMap.SpawnStaticModelEntity(Other) <> nil) then
+            begin
+              { a static model (a func_static's .lwo: the guardian's
+                seekers' light beams); an idAI with one (the guardian's
+                spawner) only shows: its script doesn't run }
+              Inc(FSpawnedStatics);
+              if FSpawnedStatics = 1 then
+                WritelnLog('Doom3World', 'Script spawned the static model %s (%s, %s)',
+                  [Other.Name, Other.ClassName_, Other.Value('model')]);
+              if Other.Value('spawnclass') = 'idAI' then
+                Unsupported('sys.spawn of ' + ArgStr(0) + ' (an idAI with a static model: it shows, its script object does not run)');
+            end else
+            { a target_null is only a place and a name (idTarget) }
+            if (Other.Value('spawnclass') <> 'idProjectile') and (Other.Value('spawnclass') <> 'idTarget') and
+               not SameText(Other.ClassName_, 'target_null') then
               Unsupported('sys.spawn of ' + ArgStr(0) + ' (the entity exists for scripts; no light or behavior is made)');
           end;
         end;

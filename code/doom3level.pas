@@ -280,6 +280,12 @@ type
     FXrayCopies: specialize TObjectList<TD3XrayCopy>;
     FXrayRoot: TCastleTransform;
     FSpectrumLights: Integer;
+    { the lights of a spectrum: where (CGE), how far, their color; and
+      the x-ray view's lights made of them }
+    FSpectrumLightPlaces: array of TVector3;
+    FSpectrumLightRadii: array of Single;
+    FSpectrumLightColors: array of TVector3;
+    FXrayLights: specialize TObjectList<TCastlePointLight>;
     FGuiTextures: TX3DNodeList;
     { live GUIs (one per scene and GUI texture), updated every frame }
     FGuiSurfaces: specialize TObjectList<TD3GuiSurface>;
@@ -568,6 +574,10 @@ type
       scene at the entity's origin, that move events move and setModel
       fills (SetBrushModel). Areas are left empty: always drawn. }
     function SpawnBrushEntity(const E: TD3MapEntity): TD3BrushEntity;
+    { A script spawned entity with a static model (.lwo / .ase / .ma: a
+      func_static's "model"): built like the map's, never merged; nil when
+      it has no such model. }
+    function SpawnStaticModelEntity(const E: TD3MapEntity): TD3BrushEntity;
     { idEntity::SetModel on a brush entity: the .proc model of that name
       (comm1's pipes: "pipe1"...) replaces its surfaces; like Doom 3 the
       clip model stays (a spawned mover has none). False if the .proc has
@@ -877,6 +887,7 @@ begin
   FRemoteViews := specialize TObjectList<TD3RemoteView>.Create(True);
   FModels := specialize TObjectList<TD3ModelEntity>.Create(True);
   FXrayCopies := specialize TObjectList<TD3XrayCopy>.Create(True);
+  FXrayLights := specialize TObjectList<TCastlePointLight>.Create(True);
   FXrayRoot := TCastleTransform.Create(nil);
   FBrushByName := specialize TDictionary<String, TD3BrushEntity>.Create;
   FModelByName := specialize TDictionary<String, TD3ModelEntity>.Create;
@@ -891,6 +902,7 @@ begin
   FreeAndNil(FGuiSurfaces);
   FreeAndNil(FRemoteViews);
   FreeAndNil(FXrayCopies);
+  FreeAndNil(FXrayLights);
   FreeAndNil(FXrayRoot);
   FreeAndNil(FModels);
   FreeAndNil(FBrushByName);
@@ -942,7 +954,11 @@ begin
   FShadowLights := nil;
   FStaticModelCount := 0;
   FXrayCopies.Clear;
+  FXrayLights.Clear;
   FSpectrumLights := 0;
+  FSpectrumLightPlaces := nil;
+  FSpectrumLightRadii := nil;
+  FSpectrumLightColors := nil;
   FModels.Clear;
   FModelByName.Clear;
   FHeadCount := 0;
@@ -1576,6 +1592,15 @@ begin
     if (Shader <> nil) and (Shader.Spectrum <> 0) then
     begin
       Inc(FSpectrumLights);
+      SetLength(FSpectrumLightPlaces, FSpectrumLights);
+      SetLength(FSpectrumLightRadii, FSpectrumLights);
+      SetLength(FSpectrumLightColors, FSpectrumLights);
+      Rot := E.LightRotation;
+      FSpectrumLightPlaces[FSpectrumLights - 1] := D3ToCge(E.LightOrigin) +
+        D3RotateCge(Rot, D3ToCge(E.VectorValue('light_center', TVector3.Zero)));
+      LightRadius := E.VectorValue('light_radius', Vector3(300, 300, 300));
+      FSpectrumLightRadii[FSpectrumLights - 1] := Max(LightRadius.X, Max(LightRadius.Y, LightRadius.Z));
+      FSpectrumLightColors[FSpectrumLights - 1] := E.VectorValue('_color', Vector3(1, 1, 1));
       Continue;
     end;
     LightColor := E.VectorValue('_color', Vector3(1, 1, 1));
@@ -4181,9 +4206,27 @@ var
   ME: TD3ModelEntity;
   XC: TD3XrayCopy;
   Skin, HeadSkin: String;
+  XLight: TCastlePointLight;
+  I: Integer;
 begin
   if XraySurfaceCount = 0 then
     Exit;
+  { the x-ray view's lights: the map's lights of a spectrum (the copies'
+    surfaces of a spectrum are lit by them, all by all: the maps have one
+    spectrum), spheres fading to zero at the light's size }
+  for I := 0 to FSpectrumLights - 1 do
+  begin
+    XLight := TCastlePointLight.Create(nil);
+    XLight.Translation := FSpectrumLightPlaces[I];
+    XLight.Color := FSpectrumLightColors[I];
+    XLight.Radius := Max(1, FSpectrumLightRadii[I]);
+    XLight.RadiusFalloff := True;
+    XLight.Attenuation := Vector3(1, 0, 2 / Sqr(XLight.Radius));
+    XLight.Intensity := 1.5 * EffectiveLightScale;
+    XLight.Shadows := False;
+    FXrayRoot.Add(XLight);
+    FXrayLights.Add(XLight);
+  end;
   for ME in FModels do
   begin
     Skin := ME.Entity.Value('skin_xray');
@@ -4238,7 +4281,11 @@ begin
   for C in FXrayCopies do
   begin
     ME := C.Owner;
-    C.Holder.Exists := ME.Holder.Exists and ME.Holder.Visible and not ME.Hidden;
+    { a hidden owner's copy shows all the same (Doom 3's Hide frees the
+      entity's render entity, not its x-ray one: erebus3's zombies that
+      wait hidden for their trigger show as skeletons); not one that is
+      gone (removed, burnt away) }
+    C.Holder.Exists := (ME.Holder.Exists or ME.Hidden) and ME.Holder.Visible;
     if not C.Holder.Exists then
       Continue;
     Inc(Result);
@@ -5000,6 +5047,52 @@ begin
   { a "model" key naming a .proc model }
   if (E.Value('model') <> '') and (ExtractFileExt(E.Value('model')) = '') then
     SetBrushModel(Result, E.Value('model'));
+end;
+
+function TDoom3Map.SpawnStaticModelEntity(const E: TD3MapEntity): TD3BrushEntity;
+var
+  Def: TStringList;
+  Decl: TD3ModelDecl;
+  Path, SkinName: String;
+  Model: TD3StaticModel;
+  Root: TX3DRootNode;
+  Rot: TMatrix3;
+begin
+  Result := nil;
+  Def := Decls.EntityDef(E.ClassName_);
+  Path := EntityModelPath(E, Def, Decl);
+  if not IsStaticModelPath(Path) then
+    Exit;
+  Model := StaticModels.Model(Path);
+  if Model = nil then
+    Exit;
+  SkinName := E.Value('skin');
+  if (SkinName = '') and (Def <> nil) then
+    SkinName := Def.Values['skin'];
+  if (SkinName = '') and (Decl <> nil) then
+    SkinName := Decl.Skin;
+  Result := TD3BrushEntity.Create;
+  Result.Entity := E;
+  Result.Spawned := True;
+  Result.LocalMin := Model.BoundsMin;
+  Result.LocalMax := Model.BoundsMax;
+  Result.Parms := TD3EntityParms.Create;
+  Result.Parms.FromKeys(E.Pairs);
+  Root := Model.BuildNode(SkinName, E.Pairs, Result.Parms);
+  Result.Scene := TD3Scene.Create(nil);
+  Result.Scene.Load(Root, True);
+  Result.Scene.SetTransient;
+  Result.Scene.Name := 'Static_' + SReplaceChars(E.Name, AllChars - ['a'..'z', 'A'..'Z', '0'..'9'], '_');
+  { the script moves it: no collisions (the ones it spawns are effects) }
+  Result.Scene.Collides := False;
+  Result.Scene.Pickable := False;
+  Result.Scene.CastShadows := False;
+  Result.Scene.Translation := D3ToCge(E.Origin);
+  Rot := E.Rotation;
+  SetD3Rotation(Result.Scene, Rot);
+  Add(Result.Scene);
+  FBrushes.Add(Result);
+  FBrushByName.AddOrSetValue(LowerCase(E.Name), Result);
 end;
 
 function TDoom3Map.SetBrushModel(const B: TD3BrushEntity; const ModelName: String): Boolean;

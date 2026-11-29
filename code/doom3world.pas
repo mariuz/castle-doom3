@@ -668,7 +668,7 @@ type
   end;
 
   TD3MiscKind = (ekBarrel, ekFracture, ekDamagable, ekForceField, ekShaking,
-    ekEarthQuake, ekActivator, ekShockwave, ekHarvest, ekSecurityCamera);
+    ekEarthQuake, ekActivator, ekShockwave, ekHarvest, ekSecurityCamera, ekPhantom);
 
   { One of the smaller entity classes (doom3world_entities.inc):
     idExplodingBarrel, idBrittleFracture, idDamagable, idForceField,
@@ -682,6 +682,10 @@ type
     Shaken: TCastleTransform;
     Kind: TD3MiscKind;
     Health, Count: Integer;
+    { idPhantomObjects: the moveables it throws and the game time of each
+      throw (0: thrown) }
+    PhantomTargets: array of TObject; { TD3Moveable }
+    PhantomTimes: array of Single;
     { Dead: exploded / shattered / used up. On: the force field, the
       shaking, the activator, the shockwave or the random earthquake runs;
       a fracture can break. }
@@ -1076,6 +1080,7 @@ type
     FPortalSky: TD3MapEntity;
     { movers scripts spawned (comm1's pipes), for the log }
     FSpawnedMovers: Integer;
+    FSpawnedEmitters, FSpawnedStatics: Integer;
     { the grabber (idGrabber): on, what it holds, since when, the last throw }
     FGrabEnabled: Boolean;
     FGrabbed: TD3Moveable;
@@ -1179,6 +1184,9 @@ type
     function AddEmitter(const DeclName: String; const Origin: TVector3; const Axis: TD3Axis;
       const OneShot: Boolean; const Who: String): TD3ParticleEmitter;
     function EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
+    function SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
+    procedure ActivatePhantom(const M: TD3MiscEntity);
+    procedure UpdatePhantom(const M: TD3MiscEntity);
     procedure UpdateParticles;
     procedure StartFxAction(const Fx: TD3Fx; const Index: Integer);
     procedure EndFxAction(const Fx: TD3Fx; const Index: Integer);
@@ -2173,6 +2181,11 @@ var
     game's simple AI): the object or one it derives from. }
   ScriptedMonsterObjects: array of String;
 
+{ A monster: a class named monster_*, or an idAI of another name whose
+  script object is a monster's (the maps' own defs that inherit a monster:
+  delta2a_imp, delta2a_fatty, alphalabs1_maggot3). }
+function D3IsMonster(const E: TD3MapEntity): Boolean;
+
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates. }
 function D3DirPitch(const D: TVector3): Single;
 function D3DirYaw(const D: TVector3): Single;
@@ -2609,6 +2622,8 @@ begin
   FSpawnArgs.Clear;
   SetLength(FSpawnedFx, 0);
   FSpawnedMovers := 0;
+  FSpawnedEmitters := 0;
+  FSpawnedStatics := 0;
   FPortalSky := nil;
   FBrass.Clear;
   FShatters.Clear;
@@ -7093,8 +7108,7 @@ begin
       SpawnAnimated(ME);
       Continue;
     end;
-    Cls := LowerCase(ME.Entity.ClassName_);
-    if (Copy(Cls, 1, 8) <> 'monster_') or ME.Hidden then
+    if (not D3IsMonster(ME.Entity)) or ME.Hidden then
       Continue;
     SpawnMonster(ME);
   end;
@@ -7146,7 +7160,7 @@ begin
   Hidden := 0;
   Dormant := 0;
   for ME in FMap.Models do
-    if ME.Hidden and (Copy(LowerCase(ME.Entity.ClassName_), 1, 8) = 'monster_') then
+    if ME.Hidden and D3IsMonster(ME.Entity) then
       Inc(Hidden);
   for Mon in FMonsters do
     if Mon.Dormant then
@@ -7624,7 +7638,7 @@ begin
   ME := FMap.FindModelEntity(E.Name);
   { a cinematic character (idAI with "cinematic"): shows up and plays its
     "anim" once, holding the last frame (its AI script's cinematic state) }
-  if (ME <> nil) and E.BoolValue('cinematic') and (Copy(Cls, 1, 8) <> 'monster_') then
+  if (ME <> nil) and E.BoolValue('cinematic') and not D3IsMonster(E) then
   begin
     ME.Hidden := False;
     ME.Holder.Exists := True;
@@ -7637,7 +7651,7 @@ begin
     end;
     Exit;
   end;
-  if (ME <> nil) and (Copy(Cls, 1, 8) = 'monster_') then
+  if (ME <> nil) and D3IsMonster(E) then
   begin
     if ME.Hidden then
     begin
@@ -9074,7 +9088,7 @@ begin
   T := FScript.FindType(E.Value('scriptobject'));
   if T = nil then
     Exit;
-  IsMonster := Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_';
+  IsMonster := D3IsMonster(E);
   if IsMonster then
   begin
     Supported := False;
@@ -9084,7 +9098,11 @@ begin
     if not Supported then
       Exit;
   end else
-  if (Character = nil) or not T.IsA(Character) then
+  { characters, and the other AI objects that aren't monsters
+    (ai_character_prone: cpu's wounded Campbell) }
+  if ((Character = nil) or not T.IsA(Character)) and
+     ((FScript.FindType('ai') = nil) or not T.IsA(FScript.FindType('ai')) or
+      ((FScript.FindType('monster_base') <> nil) and T.IsA(FScript.FindType('monster_base')))) then
     Exit;
   A := TD3Actor.Create;
   A.Model := ME;
@@ -10274,6 +10292,30 @@ begin
   Result := AddEmitter(DeclName, CgeToD3(Position), Axis, True, Who);
 end;
 
+function D3IsMonster(const E: TD3MapEntity): Boolean;
+begin
+  Result := (Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_') or
+    ((E.Value('spawnclass') = 'idAI') and (Copy(LowerCase(E.Value('scriptobject')), 1, 8) = 'monster_'));
+end;
+
+function TD3Game.SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
+begin
+  Result := TD3EmitterEntity.Create;
+  Result.Entity := E;
+  Result.Emitter := AddEmitter(ModelName, E.Origin, E.Rotation, False, E.Name);
+  if Result.Emitter = nil then
+  begin
+    FreeAndNil(Result);
+    Exit;
+  end;
+  Result.Emitter.Persistent := True;
+  Result.Emitter.EntityColor := Vector4(E.VectorValue('_color', Vector3(1, 1, 1)), 1);
+  { idFuncEmitter: start_off, or hidden until shown }
+  Result.On := not E.BoolValue('start_off') and not E.BoolValue('hide');
+  Result.Emitter.Enabled := Result.On;
+  FEmitterEntities.Add(Result);
+end;
+
 function TD3Game.EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
 begin
   for Result in FEmitterEntities do
@@ -10511,22 +10553,11 @@ begin
     { an explosion shows its particles when it goes off }
     if E.Value('spawnclass') = 'idExplodable' then
       Continue;
-    Em := TD3EmitterEntity.Create;
-    Em.Entity := E;
-    Em.Emitter := AddEmitter(ModelName, E.Origin, E.Rotation, False, E.Name);
-    if Em.Emitter = nil then
-    begin
-      Em.Free;
+    Em := SpawnEmitterEntity(E, ModelName);
+    if Em = nil then
       Continue;
-    end;
-    Em.Emitter.Persistent := True;
-    Em.Emitter.EntityColor := Vector4(E.VectorValue('_color', Vector3(1, 1, 1)), 1);
-    { idFuncEmitter: start_off, or hidden until shown }
-    Em.On := not E.BoolValue('start_off') and not E.BoolValue('hide');
-    Em.Emitter.Enabled := Em.On;
     if Em.On then
       Inc(OnCount);
-    FEmitterEntities.Add(Em);
   end;
   WritelnLog('Doom3World', 'Particles: %d emitter entities (%d on), %d fx entities (%d started)',
     [FEmitterEntities.Count, OnCount, FxCount, FxStarted]);
@@ -14703,6 +14734,29 @@ begin
     Exit(False);
   if (FindActor(Target) <> nil) and ActorEvent(FindActor(Target), Thread, N, Args, EventResult) then
     Exit(True);
+  if (EmitterEntityOf(E) <> nil) and ((N = 'setOrigin') or (N = 'setWorldOrigin') or
+     (N = 'getOrigin') or (N = 'getWorldOrigin') or (N = 'setShaderParm')) then
+  begin
+    { a particle emitter entity (a script spawns the wraith's
+      wraith_spawneffect): where it is, and SHADERPARM_TIMEOFFSET (4) is
+      minus the time its particles count from (it plays again) }
+    case N of
+      'setOrigin', 'setWorldOrigin':
+        begin
+          EmitterEntityOf(E).Emitter.Origin := Args[0].V;
+          E.SetValue('origin', Format('%g %g %g', [Args[0].V.X, Args[0].V.Y, Args[0].V.Z], DefaultFormatSettings));
+        end;
+      'getOrigin', 'getWorldOrigin':
+        EventResult := D3VectorValue(EmitterEntityOf(E).Emitter.Origin);
+      else
+        if Round(ArgF(0)) = 4 then
+        begin
+          EmitterEntityOf(E).Emitter.StartTime := -ArgF(1);
+          EmitterEntityOf(E).Emitter.Stopped := False;
+        end;
+    end;
+    Exit(True);
+  end;
   if MoveableOf(E) <> nil then
   begin
     { idMoveable / idEntity physics events }
