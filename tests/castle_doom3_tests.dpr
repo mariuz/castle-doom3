@@ -14,7 +14,7 @@ uses
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
-  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, CastleFilesUtils,
+  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
@@ -86,6 +86,103 @@ begin
   finally
     L.Free;
   end;
+end;
+
+{ The PK4 reader's own deflate decoder against FPC's compressor: stored,
+  fixed and dynamic blocks, long matches, and damaged data. }
+procedure TestInflate;
+
+  function RoundTrip(const Data: TBytes; const Level: TCompressionLevel): Boolean;
+  var
+    Deflated: TMemoryStream;
+    C: TCompressionStream;
+    Back: TBytes;
+  begin
+    Deflated := TMemoryStream.Create;
+    try
+      { True: raw deflate, like a ZIP entry }
+      C := TCompressionStream.Create(Level, Deflated, True);
+      try
+        C.WriteBuffer(Data[0], Length(Data));
+      finally
+        C.Free;
+      end;
+      SetLength(Back, Length(Data));
+      InflateRawData(Deflated.Memory, Deflated.Size, @Back[0], Length(Back));
+      Result := CompareMem(@Data[0], @Back[0], Length(Data));
+    finally
+      Deflated.Free;
+    end;
+  end;
+
+  function Fails(const Src: array of Byte; const DestSize: Integer): Boolean;
+  var
+    Back: TBytes;
+  begin
+    SetLength(Back, DestSize + 1);
+    try
+      InflateRawData(@Src[0], Length(Src), @Back[0], DestSize);
+      Result := False;
+    except
+      on EDoom3Inflate do
+        Result := True;
+    end;
+  end;
+
+const
+  { "a" in a fixed codes block }
+  FixedA: array [0..2] of Byte = ($4B, $04, $00);
+  { "abc" in a stored block }
+  StoredAbc: array [0..7] of Byte = ($01, $03, $00, $FC, $FF, $61, $62, $63);
+var
+  Text, Noise, Runs, Mixed: TBytes;
+  I, Seed: Integer;
+  Level: TCompressionLevel;
+  One: array [0..3] of Byte;
+begin
+  { text like the decls (dynamic codes, short matches) }
+  SetLength(Text, 200000);
+  for I := 0 to High(Text) do
+    Text[I] := Ord('a') + (I * 7 + (I div 13) * (I mod 5)) mod 23;
+  { noise (stored blocks, or codes of nearly 8 bits) }
+  SetLength(Noise, 70000);
+  Seed := 12345;
+  for I := 0 to High(Noise) do
+  begin
+    Seed := (Seed * 1103515245 + 12345) and $7FFFFFFF;
+    Noise[I] := (Seed shr 16) and 255;
+  end;
+  { long runs (matches of 258 at distance 1) and far matches }
+  SetLength(Runs, 150000);
+  for I := 0 to High(Runs) do
+    if I < 40000 then
+      Runs[I] := 7
+    else
+      Runs[I] := Noise[I mod 30000];
+  SetLength(Mixed, 3);
+  Mixed[0] := 1; Mixed[1] := 2; Mixed[2] := 3;
+
+  for Level := Low(TCompressionLevel) to High(TCompressionLevel) do
+  begin
+    Check(RoundTrip(Text, Level), Format('inflate text (level %d)', [Ord(Level)]));
+    Check(RoundTrip(Noise, Level), Format('inflate noise (level %d)', [Ord(Level)]));
+    Check(RoundTrip(Runs, Level), Format('inflate runs and far matches (level %d)', [Ord(Level)]));
+    Check(RoundTrip(Mixed, Level), Format('inflate 3 bytes (level %d)', [Ord(Level)]));
+  end;
+
+  FillChar(One, SizeOf(One), 0);
+  InflateRawData(@FixedA[0], Length(FixedA), @One[0], 1);
+  CheckEquals(Ord('a'), One[0], 'a fixed codes block');
+  InflateRawData(@StoredAbc[0], Length(StoredAbc), @One[0], 3);
+  Check((One[0] = Ord('a')) and (One[1] = Ord('b')) and (One[2] = Ord('c')) and (One[3] = 0), 'a stored block');
+
+  Check(Fails(FixedA, 2), 'data shorter than the entry''s size raises');
+  Check(Fails(StoredAbc, 2), 'data longer than the entry''s size raises');
+  Check(Fails([$4B], 1), 'cut off data raises');
+  Check(Fails([$01, $03, $00, $FC, $FE, $61, $62, $63], 3), 'a stored block''s bad length check raises');
+  Check(Fails([$07, $00], 1), 'a bad block type raises');
+  { a match before the start of the output: fixed codes, length 3, distance 1 }
+  Check(Fails([$03, $02, $00], 3), 'a distance before the output''s start raises');
 end;
 
 procedure TestFiles;
@@ -9039,6 +9136,7 @@ begin
   Decls.LoadAll;
   TestLexer;
   TestFiles;
+  TestInflate;
   TestDecls;
   TestStringsAndSoundFiles;
   TestGuiLists;
