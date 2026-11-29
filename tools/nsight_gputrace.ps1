@@ -6,7 +6,7 @@
 # Don't pass ngfx's --platform: Qt takes it as its own option and aborts.
 #
 # Example (Mars City Underground, tracing 1 s from 70 s after the start):
-#   .\tools\nsight_gputrace.ps1 -BasePath F:\work\doom3-demo -Map game/demo_mc_underground -StartMs 70000 -Demo 'W:90,Q'
+#   .\tools\nsight_gputrace.ps1 -BasePath E:\Work\doom3-demo -Map game/demo_mc_underground -StartMs 70000 -Demo 'W:90,Q'
 # The trace (.ngfx-gputrace, open it in Nsight Graphics for per-draw data)
 # and exported metrics (BASE\*.xls, tab separated) go to -Out.
 param(
