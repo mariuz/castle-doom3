@@ -53,14 +53,17 @@ castle-engine compile --mode=release      # or --mode=debug
 .\castle-doom3.exe
 ```
 
-CI (`.github/workflows/build.yml`) builds with the **`doom3-port`** branch of https://github.com/mariuz/castle-engine: CGE master with our CGE changes merged in (roadmap changes A, B, C, D, E, F, G, H, I, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, AB, AC, AD, AE, AF, AG, AH; J, Y, Z and AA are merged upstream). It uses the `cge-none` Docker image plus `tools/ci_cge.sh` (clones the branch, builds its build tool; `CGE_REPO` / `CGE_BRANCH` override it). Locally that branch is checked out in the fork `E:\Work\castle-engine`; when a PR branch gets new commits, merge it into `doom3-port` again (don't rebase, it's pushed), and merge `upstream/master` when PRs land. The master worktree `E:\Work\cge-master` (keep it; refresh with `git fetch upstream` in `E:\Work\castle-engine`, then `git -C E:\Work\cge-master checkout --detach upstream/master` and rebuild its tool with `castle-engine compile` in `tools/build-tool` under `CASTLE_ENGINE_PATH=E:\Work\cge-master`) has a build tool from master, also for `generate-program`. To build locally like CI:
+CI (`.github/workflows/build.yml`) builds with the **`doom3-port`** branch of https://github.com/mariuz/castle-engine: CGE master with our CGE changes merged in (roadmap changes A, B, C, D, E, F, G, H, I, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, AB, AC, AD, AE, AF, AG, AH; J, Y, Z and AA are merged upstream). It uses the `cge-none` Docker image plus `tools/ci_cge.sh` (clones the branch, builds its build tool; `CGE_REPO` / `CGE_BRANCH` override it). Locally that branch is checked out in the fork `F:\work\castle-engine-doom3-port` (origin mariuz/castle-engine); when a PR branch gets new commits, merge it into `doom3-port` again (don't rebase, it's pushed), and merge `upstream/master` when PRs land. Each PR branch has a worktree of the fork, `F:\work\cge-pr-<topic>` (`git -C F:\work\castle-engine-doom3-port worktree list`): make an engine change there on a branch from `upstream/master` (or from the branch it builds on), commit, then merge the branch into `doom3-port`. An engine change with a generated shader include needs both files changed (`src/scene/glsl/source/*.fs` and `generated-pascal/*.inc`). To build locally like CI (the installed build tool with the fork's sources; an `Internal error 200611031` line can show, the tool tries again and links):
 
 ```powershell
-$env:CASTLE_ENGINE_PATH = 'E:\Work\castle-engine'   # with doom3-port checked out
-E:\Work\cge-master\tools\build-tool\castle-engine.exe compile --mode=release
+$env:PATH = "C:\castle-engine\bin;C:\castle-engine\tools\contrib\fpc\bin;" + $env:PATH
+$env:CASTLE_ENGINE_PATH = 'F:\work\castle-engine-doom3-port'   # with doom3-port checked out
+castle-engine compile --mode=release --compiler-option=-Xm
 ```
 
-Keep the project at a short path (`E:\Work\castle-doom3`): long paths break FPC builds. Audio needs `OpenAL32.dll` next to the exe (gitignored). The log goes to `%LOCALAPPDATA%\castle-doom3\castle-doom3.log`.
+The port must build and pass its tests with the `doom3-port` that is on GitHub too, so a feature that needs a new engine change probes for it and stays off without it: a constant the change adds (`{$if declared(LightSpecularScalePlug)}`, `BumpMappingNormalPlug`), or a node field (`TScreenTextureNode.Field('depth') <> nil`). Push the engine branches before the game. Never `git add -A docs`: `docs/cge-prs/` (PR drafts) stays untracked.
+
+Keep the project at a short path (`F:\work\castle-doom3`): long paths break FPC builds. Audio needs `OpenAL32.dll` next to the exe (gitignored). The log goes to `%LOCALAPPDATA%\castle-doom3\castle-doom3.log`.
 
 ## Testing without watching the window
 
