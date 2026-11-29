@@ -696,7 +696,7 @@ begin
       if Mon.Model <> nil then
         Add(['monster', Mon.Model.Entity.Name, IntToStr(Mon.Health), IntToStr(Ord(Mon.State = msDead)),
           SaveVec(CgeToD3(Mon.Model.Holder.Translation)), SaveFloat(Mon.Yaw), IntToStr(Ord(Mon.Dormant)),
-          IntToStr(Ord(Mon.State))]);
+          IntToStr(Ord(Mon.State)), IntToStr(Ord(Mon.Gibbed))]);
     { the monster review's numbers (TrackMonsters) go on after a load }
     for Mon in FMonsters do
       if (Mon.Model <> nil) and Mon.Appeared then
@@ -1186,6 +1186,15 @@ begin
                 Mon.State := msDead;
                 Mon.StateTime := 1000;
                 Mon.Dormant := False;
+                { gibbed: its body shrivelled away (saves before this field
+                  have no gibbed flag) }
+                if (Length(P) > 8) and (FieldInt(8) <> 0) then
+                begin
+                  Mon.Gibbed := True;
+                  Mon.GibTime := -1000;
+                  Mon.Model.Holder.Exists := False;
+                  Break;
+                end;
                 { hidden at spawn (shown by a trigger) but not in the save:
                   its body is there (else no ragdoll, and it sank away) }
                 if Mon.Model.Hidden and (L.IndexOf('hidden'#9 + Name) < 0) then

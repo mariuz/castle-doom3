@@ -8870,7 +8870,11 @@ begin
         { a light's color, a projectile in flight, a monster's body, god }
         Map.SetLightParm(Map.FindLight('light_1'), 0, 0.25);
         Game.SpawnProjectile('projectile_test', 'blob_1', D3ToCge(Vector3(-100, -100, 60)), D3ToCge(Vector3(0, 1, 0)));
-        Game.DamageMonster(Game.Monsters[0], 1000, '', Vector3(1, 0, 0));
+        { a plain kill (blob_1 has 80 health; past -20 it gibs) and a gib }
+        Game.DamageMonster(Game.Monsters[0], 90, '', Vector3(1, 0, 0));
+        Check(not Game.Monsters[0].Gibbed, 'a plain kill doesn''t gib');
+        Game.DamageMonster(Game.Monsters[1], 1000, '', Vector3(1, 0, 0));
+        Check(Game.Monsters[1].Gibbed, 'a big hit gibs');
         Game.God := True;
         Game.Update(0.05, D3ToCge(Vector3(330, 0, 0)) + Vector3(0, PlayerEyeHeight, 0));
         Check(Game.Projectiles.Count > 0, 'a projectile flies before saving');
@@ -8911,6 +8915,9 @@ begin
         Check(Game.Monsters[0].State = msDead, 'the monster stays dead');
         Check(Game.Monsters[0].Model.Holder.Exists and (Game.Monsters[0].Ragdoll <> nil), 'its body lies there as a ragdoll');
         Check(not Game.Monsters[0].Model.Hidden, 'its body is shown (hidden at spawn, shown in the save)');
+        Check(Game.Monsters[1].State = msDead, 'the gibbed monster stays dead');
+        Check(Game.Monsters[1].Gibbed and not Game.Monsters[1].Model.Holder.Exists and
+          (Game.Monsters[1].Ragdoll = nil), 'the gibbed body stays gone (no ragdoll)');
         { the script goes on: its variables, threads and clock }
         CheckNear(1, Game.Script.GlobalValue('trigger_calls').F, 'the script''s variable');
         CheckEquals(Threads, Game.Script.ThreadCount, 'the script''s threads');
