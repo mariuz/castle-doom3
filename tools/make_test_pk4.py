@@ -1807,7 +1807,7 @@ def map_text():
          'texture': 'lights/test_pulse'},
         {'classname': 'light', 'name': 'light_5', 'origin': '820 0 200',
          'light_radius': '200 260 180', '_color': '0.25 0.8 0.35',
-         'texture': 'lights/test_strobe'},
+         'texture': 'lights/test_strobe', 'nospecular': '1'},
         {'classname': 'light', 'name': 'light_spot', 'origin': '880 -300 260',
          'light_target': '-200 220 -260', 'light_up': '0 0 120', 'light_right': '120 0 0',
          '_color': '1 1 0.8'},

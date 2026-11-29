@@ -94,7 +94,7 @@ function ProjectionTint(const ImageName: String): TVector3;
   for point lights (a box fading at both ends) and projected lights
   (fading towards light_end). }
 function CreateLightEffect(const Index: Integer; const M: TMatrix4;
-  const Profile: TD3LightProfile): TEffectNode;
+  const Profile: TD3LightProfile; const NoSpecular: Boolean = False): TEffectNode;
 
 type
   { One shared Effect per light shape and kind (point / projected), for a
@@ -107,7 +107,15 @@ type
   CGE change K): lights of the same kind then share shader programs.
   Otherwise its own Effect (CreateLightEffect, Index names the uniform). }
 procedure SetLightVolume(const Light: TAbstractLightNode; var Shared: TD3SharedLightEffects;
-  const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile);
+  const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile;
+  const NoSpecular: Boolean = False);
+{ Lights can be without highlights (Doom 3's "nospecular" key): this CGE
+  has the light_specular_scale plug (CGE change AF, doom3-port). }
+function LightSpecularScaleAvailable: Boolean;
+
+{ The specular scale of a light of the shared effect (False: it has none). }
+function SetLightSpecularScale(const Light: TAbstractLightNode; const Scale: Single): Boolean;
+
 { Move a light's volume (SetLightVolume's matrix) when the light moves. }
 procedure SetLightVolumeMatrix(const Light: TAbstractLightNode; const M: TMatrix4);
 
@@ -462,11 +470,46 @@ end;
   programs for the first view and 200 to 500 more after most loads of a
   save, when other lights were on). Without Uniforms the profile is in the
   code (an effect per light). }
-function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
-  const Uniforms: Boolean): String;
+function SetLightSpecularScale(const Light: TAbstractLightNode; const Scale: Single): Boolean;
 var
-  Decl, ProjM, FallM, NormV: String;
+  F: TX3DField;
 begin
+  F := Light.Field('d3_light_spec_');
+  Result := F is TSFFloat;
+  if Result then
+    TSFFloat(F).Send(Scale);
+end;
+
+function LightSpecularScaleAvailable: Boolean;
+begin
+  Result := {$if declared(LightSpecularScalePlug)} True {$else} False {$endif};
+end;
+
+function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
+  const Uniforms: Boolean; const NoSpecular: Boolean = False): String;
+var
+  Decl, ProjM, FallM, NormV, Spec: String;
+begin
+  { renderLight_t::noSpecular: the light adds no highlights (the specular
+    scale of the shared code is a per-light uniform, d3_light_spec_<N>) }
+  Spec := '';
+  if LightSpecularScaleAvailable then
+  begin
+    if Uniforms then
+      Spec :=
+        'uniform float d3_light_spec_' + N + ';' + LineEnding +
+        'void PLUG_light_specular_scale(inout float specular_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
+        '{' + LineEnding +
+        '  specular_scale *= d3_light_spec_' + N + ';' + LineEnding +
+        '}' + LineEnding
+    else
+    if NoSpecular then
+      Spec :=
+        'void PLUG_light_specular_scale(inout float specular_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
+        '{' + LineEnding +
+        '  specular_scale = 0.0;' + LineEnding +
+        '}' + LineEnding;
+  end;
   if Uniforms then
   begin
     Decl :=
@@ -524,11 +567,12 @@ begin
     '  float projection = D3_PROFILE(' + ProjM + ', dist);' + LineEnding +
     '  float falloff = D3_PROFILE(' + FallM + ', p.z);' + LineEnding +
     '  scale *= projection * falloff;' + LineEnding +
-    '}' + LineEnding;
+    '}' + LineEnding +
+    Spec;
 end;
 
 function CreateLightEffect(const Index: Integer; const M: TMatrix4;
-  const Profile: TD3LightProfile): TEffectNode;
+  const Profile: TD3LightProfile; const NoSpecular: Boolean = False): TEffectNode;
 var
   N: String;
   Part: TEffectPartNode;
@@ -540,7 +584,7 @@ begin
   Result.AddCustomField(TSFMatrix4f.Create(Result, True, 'd3_light_matrix_' + N, M));
   Part := TEffectPartNode.Create;
   Part.ShaderType := stFragment;
-  Part.Contents := LightEffectCodeProfile(N, Profile, False);
+  Part.Contents := LightEffectCodeProfile(N, Profile, False, NoSpecular);
   Result.SetParts([Part]);
 end;
 
@@ -587,13 +631,14 @@ begin
 end;
 
 procedure SetLightVolume(const Light: TAbstractLightNode; var Shared: TD3SharedLightEffects;
-  const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile);
+  const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile;
+  const NoSpecular: Boolean = False);
 var
   Part: TEffectPartNode;
 begin
   if not (SharedLightEffects and SharedLightEffectsAvailable) then
   begin
-    Light.SetEffects([CreateLightEffect(Index, M, Profile)]);
+    Light.SetEffects([CreateLightEffect(Index, M, Profile, NoSpecular)]);
     Exit;
   end;
   { one effect for all lights (kept in the first slot) }
@@ -614,6 +659,8 @@ begin
   Light.AddCustomField(TSFMatrix3f.Create(Light, True, 'd3_light_fall_',
     ProfileMatrix(Profile.Falloff)));
   Light.AddCustomField(TSFFloat.Create(Light, True, 'd3_light_norm_', Profile.Norm));
+  if LightSpecularScaleAvailable then
+    Light.AddCustomField(TSFFloat.Create(Light, True, 'd3_light_spec_', 1 - Ord(NoSpecular)));
   Light.SetEffects([Shared[lsRound, False]]);
 end;
 

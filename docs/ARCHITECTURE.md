@@ -143,7 +143,8 @@ Castle Doom 3 reads Doom 3 (id Tech 4) data at runtime and turns it into Castle 
 - A light's parameters: `parm0..2` = `_color`, `parm3` = 1, `shaderParm0..11` override. No `texture`, or an undeclared one, behaves like Doom 3's default `colored` light. A declared shader without color registers is white, as in Doom 3.
 - `TDoom3Map.Update` advances `Time` and re-evaluates lights whose registers use time (`UsesTime`) while they are on. Colors above 1 become intensity (X3D colors are 0..1); ambient lights scale `AmbientIntensity`.
 - `shaderParm4` is the time offset (`SHADERPARM_TIMEOFFSET`): the light's `time` is the map time minus it.
-- Not yet: `nodiffuse` / `nospecular`, the exact projection / falloff images (see Light volumes).
+- `nospecular` lights add no highlights: the shared light effect scales the light's specular term by the per-light uniform `d3_light_spec_` (CGE's `light_specular_scale` plug, change AF; an own effect, `r_sharedLightEffects 0`, has the plug only for such a light). `nodiffuse` is only an editor key.
+- Not yet: the exact projection / falloff images (see Light volumes).
 
 ## Portal visibility
 

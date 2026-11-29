@@ -1516,11 +1516,38 @@ begin
       Check(A.FdEffects[0] <> C.FdEffects[0], 'projected and point lights have different effects');
     end;
 
+    { "nospecular" lights: the specular scale of the shared code is a
+      per-light uniform (CGE change AF's light_specular_scale plug) }
+    if SharedLightEffectsAvailable and LightSpecularScaleAvailable then
+    begin
+      Field := A.Field('d3_light_spec_');
+      Check((Field is TSFFloat) and (TSFFloat(Field).Value = 1), 'light A has highlights');
+      FreeAndNil(B);
+      B := TPointLightNode.Create;
+      SetLightVolume(B, Shared, 1, M, PointProfile, True);
+      Field := B.Field('d3_light_spec_');
+      Check((Field is TSFFloat) and (TSFFloat(Field).Value = 0), 'a nospecular light: specular scale 0');
+      Check(A.FdEffects[0] = B.FdEffects[0], 'lights with and without highlights share their effect');
+      Check(Pos('PLUG_light_specular_scale',
+        (TEffectNode(A.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
+        'the shared code scales the specular term');
+    end;
+
     { r_sharedLightEffects 0 }
     SharedLightEffects := False;
     try
       SetLightVolume(B, Shared, 1, M, PointProfile);
       Check(A.FdEffects[0] <> B.FdEffects[0], 'r_sharedLightEffects 0: an effect each');
+      if LightSpecularScaleAvailable then
+      begin
+        Check(Pos('PLUG_light_specular_scale',
+          (TEffectNode(B.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) = 0,
+          'an own effect with highlights has no specular plug');
+        SetLightVolume(C, Shared, 2, M, PointProfile, True);
+        Check(Pos('specular_scale = 0.0',
+          (TEffectNode(C.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
+          'an own effect of a nospecular light turns the specular term off');
+      end;
     finally
       SharedLightEffects := True;
     end;
@@ -1951,6 +1978,8 @@ begin
         (Map.ShadowLights[1] <> Map.ShadowLights[2]) and
         (Map.ShadowLights[0] <> Map.ShadowLights[2]), 'three different lights');
     end;
+    Check(Map.LightNoSpecular('light_5'), 'light_5 has "nospecular"');
+    Check(not Map.LightNoSpecular('light_1'), 'light_1 has highlights');
     Casting := 0;
     for I := 0 to Map.LightCount - 1 do
     begin

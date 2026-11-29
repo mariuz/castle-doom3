@@ -132,6 +132,8 @@ type
     VolumeMin, VolumeMax: TVector3;
     { "noshadows": never the shadow casting light }
     NoShadows: Boolean;
+    { "nospecular": no highlights from this light }
+    NoSpecular: Boolean;
     { Color scale of idLight::FadeIn / FadeOut (1 = full). }
     Fade: Single;
   end;
@@ -640,6 +642,11 @@ type
     property EntityCount: Integer read GetEntityCount;
     property TriangleCount: Integer read GetTriangleCount;
     property LightCount: Integer read GetLightCount;
+    { the light has "nospecular" (no highlights from it) }
+    function LightNoSpecular(const AName: String): Boolean;
+    { console r_noSpecular: "nospecular" lights honoured (the default) or
+      with highlights like the others; returns how many lights changed }
+    function SetNoSpecularLights(const Honoured: Boolean): Integer;
     property StaticModelCount: Integer read FStaticModelCount;
   end;
 
@@ -1493,7 +1500,7 @@ var
   ProjectionImage, FalloffImage: String;
   Profile: TD3LightProfile;
   Shape: TD3LightShape;
-  SharedCount: Integer;
+  SharedCount, NoSpecularCount: Integer;
 begin
   N := 0;
   { the lights' shared effects (all lights are in LightScene) }
@@ -1573,7 +1580,8 @@ begin
         Point.Location := D3ToCge(LOrigin) + D3RotateCge(Rot, D3ToCge(LightCenter));
         Point.Radius := LightRadius.Length + LightCenter.Length + 1;
       end;
-      SetLightVolume(Point, FSharedLightEffects, N, LightMatrix, Profile);
+      SetLightVolume(Point, FSharedLightEffects, N, LightMatrix, Profile,
+        E.BoolValue('nospecular'));
       Node := Point;
     end else
     if Projected then
@@ -1655,6 +1663,7 @@ begin
     FLights[N].Tint := ProjectionTint(ProjectionImage);
     FLights[N].NoShadows := E.BoolValue('noshadows') or
       ((Shader <> nil) and Shader.NoShadows);
+    FLights[N].NoSpecular := E.BoolValue('nospecular');
     FLights[N].Animated := (Shader <> nil) and Shader.StageColorAnimated;
     ApplyLightColor(N, LightShaderColor(N));
     Inc(N);
@@ -1664,6 +1673,18 @@ begin
     for Projected := False to True do
       if FSharedLightEffects[Shape, Projected] <> nil then
         Inc(SharedCount);
+  NoSpecularCount := 0;
+  for I := 0 to N - 1 do
+    if FLights[I].NoSpecular then
+      Inc(NoSpecularCount);
+  if NoSpecularCount > 0 then
+  begin
+    if LightVolumes and LightSpecularScaleAvailable then
+      WritelnLog('Doom3Level', 'Lights without highlights ("nospecular"): %d', [NoSpecularCount])
+    else
+      WritelnLog('Doom3Level', 'Lights without highlights ("nospecular"): %d, not supported by this CGE or without light volumes',
+        [NoSpecularCount]);
+  end;
   if SharedCount > 0 then
     WritelnLog('Doom3Level', 'Light volumes: %d lights share %d effects (per-light uniforms)', [N, SharedCount])
   else
@@ -4372,6 +4393,27 @@ begin
   if FProc <> nil then
     for I := 0 to FProc.ModelCount - 1 do
       Inc(Result, FProc.Model(I).TriangleCount);
+end;
+
+function TDoom3Map.LightNoSpecular(const AName: String): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FLights) do
+    if (FLights[I].Entity <> nil) and SameText(FLights[I].Entity.Name, AName) then
+      Exit(FLights[I].NoSpecular);
+  Result := False;
+end;
+
+function TDoom3Map.SetNoSpecularLights(const Honoured: Boolean): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(FLights) do
+    if FLights[I].NoSpecular and (FLights[I].Node <> nil) and
+       SetLightSpecularScale(FLights[I].Node, 1 - Ord(Honoured)) then
+      Inc(Result);
 end;
 
 function TDoom3Map.GetLightCount: Integer;

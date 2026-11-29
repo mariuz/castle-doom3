@@ -3814,6 +3814,13 @@ begin
       Console.Print(Format('r_md5ShadowTris %d (bigger md5 meshes cast with joint boxes, unless closed and r_md5ShadowClosed)',
         [MaxShadowCastingTriangles]));
   end else
+  if Cmd = 'r_nospecular' then
+  begin
+    { "nospecular" lights with (0) or without (1, the default) highlights }
+    I := Map.SetNoSpecularLights(Args <> '0');
+    Console.Print(Format('r_noSpecular %s: %d lights', [BoolToStr(Args <> '0', '1', '0'), I]));
+    WritelnLog('GameViewPlay', 'r_noSpecular %s: %d lights', [BoolToStr(Args <> '0', '1', '0'), I]);
+  end else
   if Cmd = 'r_prelightshadows' then
   begin
     if Args <> '' then
