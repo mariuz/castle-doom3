@@ -149,9 +149,12 @@ procedure SetXrayScale(const Scale: Single);
   "map _scratch2" stage? Merged: it is drawn by the one before it (no
   shape of its own). Set up its shape with SetupSpecialShape(ssXray). }
 function XrayOverlayStage(const M: TD3Material; const Index: Integer; out Merged: Boolean): Boolean;
-{ The appearance of a mesh in the x-ray view: the material's diffuse map,
-  unlit (Doom 3 lights the x-ray skins with the lights of their
-  "spectrum" only; the window's stage color tints the result). }
+{ The appearance of a mesh in the x-ray view: a material with a "spectrum"
+  as it is (lit by the x-ray view's lights: the map's lights of a
+  spectrum, TDoom3Map.BuildXrayCopies), any other black (Doom 3 gives
+  light interactions only to surfaces of the light's spectrum, and draws no
+  unlit stages of other entities in the x-ray view): it still hides what
+  is behind it. }
 function XrayModelAppearance(const MaterialName: String): TAppearanceNode;
 function MirrorCount: Integer;
 
@@ -1982,22 +1985,17 @@ function XrayModelAppearance(const MaterialName: String): TAppearanceNode;
 var
   M: TD3Material;
   Unlit: TUnlitMaterialNode;
-  Image, Url: String;
 begin
   M := Decls.Material(MaterialName);
-  Result := TAppearanceNode.Create;
-  Unlit := TUnlitMaterialNode.Create;
-  Unlit.EmissiveColor := Vector3(1, 1, 1);
-  Image := M.DiffuseImage;
-  if Image = '' then
-    Image := M.StageImage;
-  if Image <> '' then
+  if M.Spectrum <> 0 then
+    Result := MaterialAppearance(MaterialName, nil)
+  else
   begin
-    Url := ImageProgramUrl(Image, ikColor);
-    if Url <> '' then
-      Unlit.EmissiveTexture := MakeTexture(Url);
+    Result := TAppearanceNode.Create;
+    Unlit := TUnlitMaterialNode.Create;
+    Unlit.EmissiveColor := Vector3(0, 0, 0);
+    Result.Material := Unlit;
   end;
-  Result.Material := Unlit;
   Result.ShadowCaster := False;
 end;
 

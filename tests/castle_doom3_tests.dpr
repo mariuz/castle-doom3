@@ -218,7 +218,7 @@ var
   Snd: TD3SoundShader;
 begin
   CheckEquals(60, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(81, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(84, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
@@ -1042,7 +1042,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(113, MapFile.Entities.Count, 'entity count');
+    CheckEquals(115, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -2909,7 +2909,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(49, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(50, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -3084,7 +3084,7 @@ begin
     Check(Map.LoadMap('testmap'), 'load testmap for actors');
     Game := TD3Game.Create(Map);
     Game.Spawn;
-    CheckEquals(7, Game.Actors.Count, 'seven actors (blob_scripted_1, test_walker_1, blob_ranged_1, blob_flyer_1, blob_dodger_1, blob_thrower_1, test_stepper_1)');
+    CheckEquals(8, Game.Actors.Count, 'eight actors (mapdef_blob_1, blob_scripted_1, test_walker_1, blob_ranged_1, blob_flyer_1, blob_dodger_1, blob_thrower_1, test_stepper_1)');
     A := nil;
     for I := 0 to Game.Actors.Count - 1 do
       if Game.Actors[I].Model.Entity.Name = 'test_walker_1' then
@@ -6689,11 +6689,12 @@ begin
     Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
     M := nil;
     for I := 0 to Game.Monsters.Count - 1 do
-      if (Game.Monsters[I].State <> msDead) and (Game.Monsters[I].Actor = nil) then
+      if (Game.Monsters[I].State <> msDead) and (Game.Monsters[I].Actor = nil) and
+         not Game.Monsters[I].Model.Hidden then
         M := Game.Monsters[I];
     if M = nil then
       for I := 0 to Game.Monsters.Count - 1 do
-        if Game.Monsters[I].State <> msDead then
+        if (Game.Monsters[I].State <> msDead) and not Game.Monsters[I].Model.Hidden then
           M := Game.Monsters[I];
     Check(M <> nil, 'a live monster');
     if M <> nil then
@@ -8669,6 +8670,108 @@ begin
   end;
 end;
 
+{ What the route playthroughs logged as not supported: a map's own monster
+  def (not named monster_*) activated, idPhantomObjects, and sys.spawn of
+  a particle emitter and of a static model. }
+procedure TestActivationsAndSpawns;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Eye, Before: TVector3;
+  I, Monsters, Emitters: Integer;
+  E: TD3MapEntity;
+  Mov: TD3Moveable;
+  Em: TD3EmitterEntity;
+  B: TD3BrushEntity;
+  Found: Boolean;
+  Mon: TD3Monster;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for activations and spawns');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    Game.God := True;
+    Eye := D3ToCge(Vector3(300, -300, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Game.Update(0.05, Eye);
+
+    { a monster by its script object }
+    E := Game.FindEntity('mapdef_blob_1');
+    Check(E <> nil, 'mapdef_blob_1 is in the map');
+    if E <> nil then
+    begin
+      Check(D3IsMonster(E), 'an idAI with a monster''s script object is a monster');
+      Check(not D3IsMonster(Game.FindEntity('test_walker_1')), 'a character is not');
+      Check(D3IsMonster(Game.FindEntity('blob_1')), 'a monster_* class is');
+      Check(Map.FindModelEntity('mapdef_blob_1').Hidden, 'it is hidden until its script shows it');
+      { its AI script runs (a monster's script object): it is one of the
+        game's monsters, with its actor }
+      Found := False;
+      for Mon in Game.Monsters do
+        if (Mon.Model.Entity = E) and (Mon.Actor <> nil) then
+          Found := True;
+      Check(Found, 'mapdef_blob_1 is a monster with its AI script');
+      Monsters := Game.Monsters.Count;
+      Game.Activate(E);
+      CheckEquals(Monsters, Game.Monsters.Count, 'activating it makes no second monster');
+    end;
+
+    { idPhantomObjects throws its target at the player }
+    E := Game.FindEntity('phantom_1');
+    Mov := Game.MoveableOf(Game.FindEntity('moveable_barrel_1'));
+    Check((E <> nil) and (Mov <> nil), 'phantom_1 and its moveable');
+    if (E <> nil) and (Mov <> nil) then
+    begin
+      Check(Game.MiscOf(E) <> nil, 'idPhantomObjects is spawned');
+      Before := Mov.Origin;
+      Game.Activate(E);
+      Check(Game.MiscOf(E).On, 'activated, it runs');
+      Game.Update(0.05, Eye);
+      Check(Mov.Velocity.Length < 1, 'not thrown before shake_time');
+      for I := 1 to 6 do
+        Game.Update(0.05, Eye);
+      Check(Mov.Velocity.Length > 300, 'thrown at its speed');
+      Check(TVector3.DotProduct(Mov.Velocity, CgeToD3(Eye) - Before) > 0, 'towards the player');
+      Check(Mov.CanDamage, 'it can hurt (idMoveable::EnableDamage)');
+      Check(not Game.MiscOf(E).On, 'all thrown: done');
+    end;
+
+    { sys.spawn of a particle emitter and of a static model }
+    Emitters := Game.EmitterEntities.Count;
+    Game.RunScriptFunction('test_spawn_effect');
+    Game.Update(0.05, Eye);
+    CheckEquals(Emitters + 1, Game.EmitterEntities.Count, 'the script spawned an emitter entity');
+    Em := nil;
+    for I := 0 to Game.EmitterEntities.Count - 1 do
+      if Game.EmitterEntities[I].Entity = Game.FindEntity('emitter_spawned_1') then
+        Em := Game.EmitterEntities[I];
+    Check(Em <> nil, 'emitter_spawned_1 has its emitter');
+    if Em <> nil then
+    begin
+      CheckVectorNear(Vector3(420, -100, 40), Em.Emitter.Origin, 'setOrigin placed the emitter');
+      Check(Em.On and Em.Emitter.Enabled, 'show turned it on');
+      CheckNear(Game.Time, Em.Emitter.StartTime, 'its time offset is minus the time it starts from', 0.11);
+    end;
+    B := Map.FindBrush('static_spawned_1');
+    Check(B <> nil, 'the script spawned a static model');
+    if B <> nil then
+    begin
+      Check(B.Spawned, 'it is marked spawned');
+      Check(not B.Scene.BoundingBox.IsEmpty, 'it has the barrel''s surfaces');
+      Check(not B.Scene.Collides, 'it doesn''t collide');
+      CheckNear(460, CgeToD3(B.Scene.Translation).X, 'setOrigin placed it', 1);
+    end;
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 { func_securitycamera, func_beam and trigger_flashlight in the test map. }
 procedure TestCameraBeamFlashlight;
 var
@@ -9117,20 +9220,24 @@ begin
       if ME.Entity.Name = 'xray_blob_1' then
         Owner := ME;
     Check(Owner <> nil, 'xray_blob_1 is a model entity');
-    CheckEquals(1, Map.XrayRoot.Count, 'the copy is in the x-ray world');
-    Check(not Map.XrayRoot[0].Exists, 'the copy is not shown before the first update');
+    CheckEquals(2, Map.XrayRoot.Count, 'the spectrum''s light and the copy are in the x-ray world');
+    Check(Map.XrayRoot[0] is TCastlePointLight, 'the x-ray view''s light (the map''s light of a spectrum)');
+    Check(not Map.XrayRoot[1].Exists, 'the copy is not shown before the first update');
     CheckEquals(1, Map.UpdateXrayCopies, 'the copy shows with its owner');
-    Check(Map.XrayRoot[0].Exists, 'the copy exists');
+    Check(Map.XrayRoot[1].Exists, 'the copy exists');
     if Owner <> nil then
     begin
-      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[0].Translation, 'the copy is at its owner''s place');
-      Check(Map.XrayRoot[0].Parent <> Owner.Holder.Parent, 'the copy is not in the map''s world');
+      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[1].Translation, 'the copy is at its owner''s place');
+      Check(Map.XrayRoot[1].Parent <> Owner.Holder.Parent, 'the copy is not in the map''s world');
       Owner.Holder.Translation := Owner.Holder.Translation + Vector3(10, 0, 0);
       Map.UpdateXrayCopies;
-      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[0].Translation, 'the copy follows its owner');
+      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[1].Translation, 'the copy follows its owner');
       Owner.Holder.Exists := False;
-      CheckEquals(0, Map.UpdateXrayCopies, 'a hidden owner''s copy is not shown');
-      Check(not Map.XrayRoot[0].Exists, 'the copy is hidden with its owner');
+      CheckEquals(0, Map.UpdateXrayCopies, 'the copy of an owner that is gone is not shown');
+      Check(not Map.XrayRoot[1].Exists, 'the copy of an owner that is gone is not shown');
+      { hidden until a trigger shows it: its x-ray copy shows all the same }
+      Owner.Hidden := True;
+      CheckEquals(1, Map.UpdateXrayCopies, 'a hidden owner''s copy shows (like Doom 3)');
     end;
     { the stages' textures: one size and one URL (one GL texture, which
       the game renders the x-ray view into) }
@@ -9143,7 +9250,7 @@ begin
     Check(Map.LoadMap('testmap'), 'load testmap again');
     CheckEquals(1, XraySurfaceCount, 'one x-ray window surface after a second load');
     CheckEquals(1, Map.XrayCopyCount, 'one x-ray copy after a second load');
-    CheckEquals(1, Map.XrayRoot.Count, 'the old copy left the x-ray world');
+    CheckEquals(2, Map.XrayRoot.Count, 'the old light and copy left the x-ray world');
   finally
     FreeAndNil(World);
   end;
@@ -9284,6 +9391,7 @@ begin
   TestSaveLoad;
   TestDeadMonsterSinkStops;
   TestXray;
+  TestActivationsAndSpawns;
   TestReloadMemory;
   TestBfg;
   TestBfgCompressedDds;

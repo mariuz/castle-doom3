@@ -42,6 +42,88 @@ begin
   Result := True;
 end;
 
+{ idPhantomObjects::Event_Activate: its moveables are thrown one after
+  another within "time" seconds, after "shake_time"; again and again for
+  "end_time" seconds when that is set. }
+procedure TD3Game.ActivatePhantom(const M: TD3MiscEntity);
+var
+  E, Other: TD3MapEntity;
+  I: Integer;
+  S, MinWait, MaxWait: Single;
+begin
+  E := M.Entity;
+  MinWait := E.FloatValue('min_wait', 1);
+  MaxWait := E.FloatValue('max_wait', 3);
+  M.PhantomTargets := nil;
+  for Other in TargetsOf(E) do
+    if MoveableOf(Other) <> nil then
+    begin
+      SetLength(M.PhantomTargets, Length(M.PhantomTargets) + 1);
+      M.PhantomTargets[High(M.PhantomTargets)] := MoveableOf(Other);
+    end;
+  SetLength(M.PhantomTimes, Length(M.PhantomTargets));
+  S := 0;
+  for I := 0 to High(M.PhantomTimes) do
+  begin
+    M.PhantomTimes[I] := S;
+    S := S + (1 + Random) * 0.5 * (1 - I / Length(M.PhantomTimes)) * (MaxWait - MinWait) + MinWait;
+  end;
+  for I := 0 to High(M.PhantomTimes) do
+  begin
+    { scaled to fit within "time" }
+    if S > 0 then
+      M.PhantomTimes[I] := M.PhantomTimes[I] * E.FloatValue('time', 5) / S;
+    M.PhantomTimes[I] := FTime + E.FloatValue('shake_time', 1) + M.PhantomTimes[I] + 0.001;
+  end;
+  M.OffTime := 0;
+  if E.FloatValue('end_time', 0) > 0 then
+    M.OffTime := FTime + E.FloatValue('end_time', 0);
+  M.On := Length(M.PhantomTargets) > 0;
+  WritelnLog('Doom3World', 'Phantom objects %s: %d moveables to throw', [E.Name, Length(M.PhantomTargets)]);
+end;
+
+{ idPhantomObjects::Think: each moveable is thrown at the player's eye when
+  its time comes (a ballistic throw at "speed"), not the hidden ones; done
+  when all are thrown, the player is dead or "end_time" has passed. The
+  shaking before a throw (shake_ang) isn't done: moveables don't spin here. }
+procedure TD3Game.UpdatePhantom(const M: TD3MiscEntity);
+var
+  E: TD3MapEntity;
+  Mov: TD3Moveable;
+  I, Left: Integer;
+  Dir: TVector3;
+  Speed: Single;
+begin
+  E := M.Entity;
+  if (Health <= 0) or ((M.OffTime > 0) and (FTime > M.OffTime)) then
+  begin
+    M.On := False;
+    Exit;
+  end;
+  Speed := E.FloatValue('speed', 1200);
+  Left := 0;
+  for I := 0 to High(M.PhantomTargets) do
+  begin
+    Mov := TD3Moveable(M.PhantomTargets[I]);
+    if (FMoveables.IndexOf(Mov) < 0) or Mov.Brush.Hidden or (M.PhantomTimes[I] = 0) then
+      Continue;
+    Inc(Left);
+    if FTime < M.PhantomTimes[I] then
+      Continue;
+    if not BallisticDir(Mov.Origin, CgeToD3(FPlayerEye), Speed, 1066, Dir) then
+      Dir := (CgeToD3(FPlayerEye) - Mov.Origin).Normalize;
+    ThrowMoveable(Mov, Dir * Speed);
+    WritelnLog('Doom3World', 'Phantom objects %s throws %s', [E.Name, Mov.Brush.Entity.Name]);
+    if M.OffTime > 0 then
+      M.PhantomTimes[I] := FTime + E.FloatValue('min_wait', 1) +
+        Random * (E.FloatValue('max_wait', 3) - E.FloatValue('min_wait', 1))
+    else
+      M.PhantomTimes[I] := 0;
+  end;
+  if Left = 0 then
+    M.On := False;
+end;
+
 function TD3Game.MiscOf(const E: TD3MapEntity): TD3MiscEntity;
 begin
   for Result in FMisc do
@@ -163,6 +245,10 @@ begin
     M.Phase := Random * 1000;
     M.On := not E.BoolValue('start_off');
   end else
+  if SC = 'idPhantomObjects' then
+    { its targets are thrown at the player once it is activated }
+    M := NewMisc(ekPhantom)
+  else
   if SC = 'idEarthQuake' then
   begin
     M := NewMisc(ekEarthQuake);
@@ -1167,6 +1253,9 @@ begin
           R := Q.ToAxisAngle;
           M.Shaken.Rotation := R;
         end;
+      ekPhantom:
+        if M.On then
+          UpdatePhantom(M);
       ekEarthQuake:
         begin
           if M.On and not M.Disabled and (M.NextTime > 0) and (FTime >= M.NextTime) then
@@ -1297,6 +1386,8 @@ begin
         end;
       ekEarthQuake:
         QuakeMisc(M, False);
+      ekPhantom:
+        ActivatePhantom(M);
       ekActivator:
         M.On := not M.On;
       ekShockwave:
