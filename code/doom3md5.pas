@@ -294,8 +294,10 @@ type
       idAnimator::TotalMovementDelta. }
     function AnimMovementDelta(const AName: String): TVector3;
     { Anims: anim name -> md5anim path (from a model decl). }
+    { Xray: a copy for the x-ray view (TDoom3Map.BuildXrayCopies): unlit
+      appearances (XrayModelAppearance), no shadows. }
     constructor Create(const AModel: TD3Md5Model; const AAnims: TStrings;
-      const SkinName: String = '');
+      const SkinName: String = ''; const Xray: Boolean = False);
     destructor Destroy; override;
     { Start an animation by name (from the model decl) or path. False when
       it doesn't exist. }
@@ -1369,7 +1371,7 @@ end;
 { TD3Md5Instance }
 
 constructor TD3Md5Instance.Create(const AModel: TD3Md5Model; const AAnims: TStrings;
-  const SkinName: String);
+  const SkinName: String; const Xray: Boolean);
 var
   Root: TX3DRootNode;
   I, J: Integer;
@@ -1454,7 +1456,10 @@ begin
     Geometry.NormalPerVertex := True;
     Shape := TShapeNode.Create;
     Shape.Geometry := Geometry;
-    Shape.Appearance := MaterialAppearance(MaterialName, Parms);
+    if Xray then
+      Shape.Appearance := XrayModelAppearance(MaterialName)
+    else
+      Shape.Appearance := MaterialAppearance(MaterialName, Parms);
     MeshShapes := Concat(MeshShapes, [Shape]);
     MeshMaterials := Concat(MeshMaterials, [MaterialName]);
     FAppearanceMaterials := Concat(FAppearanceMaterials, [MaterialName]);
@@ -1466,7 +1471,7 @@ begin
   end;
   { big meshes that aren't closed cast with joint boxes: the open shapes
     wouldn't cast at all (CGE skips them) }
-  UseHulls := (TriangleCount > MaxShadowCastingTriangles) and
+  UseHulls := (not Xray) and (TriangleCount > MaxShadowCastingTriangles) and
     not (ClosedMeshesCastShadows and AllClosed);
   FUseHulls := UseHulls;
   if UseHulls then
@@ -1475,14 +1480,14 @@ begin
       Shape.Appearance.ShadowCaster := False;
     BuildShadowHulls(Root);
   end else
-  if TriangleCount > MaxShadowCastingTriangles then
+  if (not Xray) and (TriangleCount > MaxShadowCastingTriangles) then
     WritelnLog('Doom3Md5', 'Shadows: "%s" has %d triangles, closed: casts with its triangles',
       [FModel.Name, TriangleCount]);
 
   AddLightLibrary(Root);
   FScene := TD3Scene.Create(nil);
   FScene.Load(Root, True);
-  FScene.CastShadows := (not UseHulls) or (ShadowHullCount > 0);
+  FScene.CastShadows := (not Xray) and ((not UseHulls) or (ShadowHullCount > 0));
   ApplyPose;
   { prefer an idle animation, as the game does }
   if not PlayAnim('idle') then

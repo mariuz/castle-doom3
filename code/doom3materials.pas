@@ -19,7 +19,7 @@ unit Doom3Materials;
 interface
 
 uses
-  SysUtils, Classes, CastleVectors, CastleUtils, X3DNodes, Doom3Decls, Doom3Expressions;
+  SysUtils, Classes, CastleVectors, CastleUtils, CastleImages, X3DNodes, Doom3Decls, Doom3Expressions;
 
 type
   { An entity's shader parameters (its _color, shaderParm0..11): the stage
@@ -76,6 +76,9 @@ type
     ssNone,
     { heat haze: the effect needs Phong shading (castle_vertex_eye) }
     ssHaze,
+    { an x-ray window: Phong shading too (its effect reads the x-ray view
+      at the fragment's place in the view) }
+    ssXray,
     { cube map reflection: texture coordinates from the reflection vector }
     ssReflection,
     { cube map reflection perturbed by the bump map: Phong shading, the
@@ -117,6 +120,39 @@ function MirrorAppearance(const MaterialName: String): TAppearanceNode;
   texture coordinates; nil without such a stage. }
 function RemoteAppearance(const MaterialName: String; out Viewpoint: TViewpointNode): TAppearanceNode;
 function RemoteViewCount: Integer;
+
+{ The x-ray view (Resurrection of Evil's x-ray windows): the player's view
+  of the entities with an x-ray skin, on black, rendered by the game into
+  one texture that every x-ray stage shows at the fragment's place in the
+  view (Doom 3's "screen" texgen), with the stage's color and blend:
+  - an "xrayRenderMap w h" stage (GlassAppearance makes it, kind ssXray):
+    in Doom 3 it renders the view into the image _scratch2 and draws it;
+  - stages with "map _scratch2" (OverlayAppearance; several one after
+    another with the same blend are one shape, their colors added): the
+    window_scratch panes that lie over the windows. A map with such
+    stages doesn't draw the xrayRenderMap stages themselves (Doom 3 draws
+    the panes over them; here blended shapes are sorted by distance).
+  The textures are XrayTextureSize square whatever the stage says, and
+  share one GL texture (the same URL), which the game renders into
+  (XrayTexture); the frustum is square around the view's direction,
+  SetXrayScale passes 1 / tan(half its angle). }
+const
+  XrayTextureSize = 512;
+
+function XraySurfaceCount: Integer;
+function XrayTexture(const Index: Integer): TImageTextureNode;
+{ Changes when the stages are made again (a map load): their GL texture
+  is another one then, maybe with the old one's name. }
+function XrayGeneration: Integer;
+procedure SetXrayScale(const Scale: Single);
+{ Is the overlay stage Index of a material (see OverlayAppearance) a
+  "map _scratch2" stage? Merged: it is drawn by the one before it (no
+  shape of its own). Set up its shape with SetupSpecialShape(ssXray). }
+function XrayOverlayStage(const M: TD3Material; const Index: Integer; out Merged: Boolean): Boolean;
+{ The appearance of a mesh in the x-ray view: the material's diffuse map,
+  unlit (Doom 3 lights the x-ray skins with the lights of their
+  "spectrum" only; the window's stage color tints the result). }
+function XrayModelAppearance(const MaterialName: String): TAppearanceNode;
 function MirrorCount: Integer;
 
 { Set up a shape for a special appearance: Phong shading for heat haze,
@@ -209,7 +245,7 @@ var
 implementation
 
 uses
-  Math, Generics.Collections, CastleLog, CastleRenderOptions, CastleImages, CastleTransform, X3DFields,
+  Math, Generics.Collections, CastleLog, CastleRenderOptions, CastleTransform, X3DFields,
   Doom3Images, Doom3Files;
 
 type
@@ -237,6 +273,18 @@ type
     Fields: array [0..2] of TSFFloat;
     Exprs: array [0..2] of TD3Expr; { owned by the material }
     Parms: TD3EntityParms;
+  end;
+
+  { An x-ray stage: its texture (the x-ray view), the frustum's scale and
+    the stage colors (not owned) added up into its color. }
+  TXrayColor = array [0..3] of TD3Expr;
+  TXraySurface = record
+    Texture: TImageTextureNode;
+    Scale: TSFFloat;
+    Color: TSFVec4f;
+    Colors: array of TXrayColor;
+    { an xrayRenderMap stage (not drawn when the map has _scratch2 stages) }
+    Window: Boolean;
   end;
 
   { A heat haze appearance whose scroll changes with time. }
@@ -275,6 +323,9 @@ type
 var
   AnimatedSurfaces: specialize TList<TAnimatedSurface>;
   HazeScrolls: specialize TList<THazeScroll>;
+  XraySurfaces: specialize TList<TXraySurface>;
+  XrayScale: Single = 1;
+  XrayGenerationNow: Integer;
   ConditionalShapes: specialize TList<TConditionalShape>;
   TurbulentSurfaces: specialize TList<TTurbulentSurface>;
   VertexDeformSurfaces: specialize TList<TVertexDeformSurface>;
@@ -341,6 +392,9 @@ begin
   for I := HazeScrolls.Count - 1 downto 0 do
     if HazeScrolls[I].Field.ParentNode = Node then
       HazeScrolls.Delete(I);
+  for I := XraySurfaces.Count - 1 downto 0 do
+    if XraySurfaces[I].Texture = Node then
+      XraySurfaces.Delete(I);
   for I := ConditionalShapes.Count - 1 downto 0 do
     if (ConditionalShapes[I].Shape = Node) or (ConditionalShapes[I].Switch = Node) then
       ConditionalShapes.Delete(I);
@@ -432,6 +486,44 @@ begin
       Result.Data[I] := Scroll[I].Eval(Ctx);
 end;
 
+function XrayStageColor(const Surface: TXraySurface; const Time: Single; const Hidden: Boolean): TVector4;
+var
+  Ctx: TD3ExprContext;
+  I, K: Integer;
+  V: Single;
+begin
+  Result := TVector4.Zero;
+  if Hidden then
+    Exit;
+  Ctx := SurfaceContext(Time);
+  for I := 0 to High(Surface.Colors) do
+    for K := 0 to 3 do
+    begin
+      if Surface.Colors[I][K] <> nil then
+        V := Surface.Colors[I][K].Eval(Ctx)
+      else
+        V := 1;
+      { the alpha of several stages isn't added: the first one's }
+      if (K < 3) or (I = 0) then
+        Result.Data[K] := Result.Data[K] + V;
+    end;
+end;
+
+procedure UpdateXrayColors(const Time: Single);
+var
+  I: Integer;
+  Panes: Boolean;
+begin
+  if XraySurfaces.Count = 0 then
+    Exit;
+  Panes := False;
+  for I := 0 to XraySurfaces.Count - 1 do
+    if not XraySurfaces[I].Window then
+      Panes := True;
+  for I := 0 to XraySurfaces.Count - 1 do
+    XraySurfaces[I].Color.Send(XrayStageColor(XraySurfaces[I], Time, Panes and XraySurfaces[I].Window));
+end;
+
 procedure UpdateAnimatedSurfaces(const Time: Single);
 var
   I, K: Integer;
@@ -443,6 +535,7 @@ var
   Visible: Boolean;
   M: TMatrix4;
 begin
+  UpdateXrayColors(Time);
   Ctx := SurfaceContext(Time);
   for I := 0 to AnimatedSurfaces.Count - 1 do
   begin
@@ -567,6 +660,8 @@ procedure ClearAnimatedSurfaces;
 begin
   AnimatedSurfaces.Clear;
   HazeScrolls.Clear;
+  XraySurfaces.Clear;
+  Inc(XrayGenerationNow);
   ConditionalShapes.Clear;
   TurbulentSurfaces.Clear;
   VertexDeformSurfaces.Clear;
@@ -1273,13 +1368,23 @@ begin
   end;
 end;
 
+function XrayOverlayAppearance(const M: TD3Material; const Index: Integer): TAppearanceNode; forward;
+
 function OverlayAppearance(const MaterialName: String; const Index: Integer;
   const Parms: TD3EntityParms): TAppearanceNode;
 var
   M: TD3Material;
   I: Integer;
+  Merged: Boolean;
 begin
   M := Decls.Material(MaterialName);
+  { a stage of the x-ray view }
+  if XrayOverlayStage(M, Index, Merged) then
+  begin
+    Result := XrayOverlayAppearance(M, Index);
+    StageDepthMode(Result, Index, M);
+    Exit;
+  end;
   Result := TAppearanceNode.Create;
   Result.ShadowCaster := False;
   I := Index;
@@ -1708,6 +1813,194 @@ begin
   Inc(RemoteViews);
 end;
 
+const
+  { An x-ray stage: the x-ray view (rendered by the game with a square
+    frustum around the view's direction, xray_scale = 1 / tan(half its
+    angle)) at the fragment's place in the view, times the stage's color. }
+  XrayEffectCode =
+    'uniform sampler2D xray_texture;' + LineEnding +
+    'uniform vec4 xray_color;' + LineEnding +
+    'uniform float xray_scale;' + LineEnding +
+    '#ifndef GL_ES' + LineEnding +
+    'varying vec4 castle_vertex_eye;' + LineEnding +
+    '#endif' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  vec2 at = castle_vertex_eye.xy / max(-castle_vertex_eye.z, 0.001) * xray_scale * 0.5 + 0.5;' + LineEnding +
+    '  fragment_color = vec4(texture2D(xray_texture, clamp(at, 0.0, 1.0)).rgb * xray_color.rgb, xray_color.a);' + LineEnding +
+    '}';
+  { every x-ray texture has this URL: CGE gives them one GL texture, which
+    the game renders the x-ray view into }
+  XrayTextureUrl = 'd3xray:/view.png';
+
+{ An x-ray stage's appearance; Colors: the stages' color registers. }
+function XrayStageAppearance(const Colors: array of TXrayColor; const Blend: TD3BlendMode;
+  const Window: Boolean): TAppearanceNode;
+var
+  Unlit: TUnlitMaterialNode;
+  Effect: TEffectNode;
+  Part: TEffectPartNode;
+  Surface: TXraySurface;
+  Props: TTexturePropertiesNode;
+  Black: TRGBImage;
+  I: Integer;
+begin
+  { black until the game renders the view into it }
+  Surface.Texture := TImageTextureNode.Create;
+  Surface.Texture.RepeatS := False;
+  Surface.Texture.RepeatT := False;
+  Props := TTexturePropertiesNode.Create;
+  Props.MinificationFilter := minLinear;
+  Props.MagnificationFilter := magLinear;
+  Props.GuiTexture := True;
+  Surface.Texture.TextureProperties := Props;
+  Black := TRGBImage.Create(XrayTextureSize, XrayTextureSize);
+  try
+    Black.Clear(Vector4Byte(0, 0, 0, 255));
+    Surface.Texture.LoadFromImage(Black, False, XrayTextureUrl);
+  finally
+    Black.Free;
+  end;
+  Surface.Window := Window;
+  SetLength(Surface.Colors, Length(Colors));
+  for I := 0 to High(Colors) do
+    Surface.Colors[I] := Colors[I];
+
+  Result := TAppearanceNode.Create;
+  Unlit := TUnlitMaterialNode.Create;
+  Unlit.EmissiveColor := Vector3(0, 0, 0);
+  Result.Material := Unlit;
+  ApplyBlendMode(Result, Blend, -1);
+  Result.ShadowCaster := False;
+
+  Effect := TEffectNode.Create;
+  Effect.Language := slGLSL;
+  Effect.SharedUniforms := True;
+  Effect.AddCustomField(TSFNode.Create(Effect, True, 'xray_texture',
+    [TAbstractTextureNode], Surface.Texture));
+  Surface.Color := TSFVec4f.Create(Effect, True, 'xray_color', XrayStageColor(Surface, 0, False));
+  Effect.AddCustomField(Surface.Color);
+  Surface.Scale := TSFFloat.Create(Effect, True, 'xray_scale', XrayScale);
+  Effect.AddCustomField(Surface.Scale);
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := XrayEffectCode;
+  Effect.SetParts([Part]);
+  Result.SetEffects([Effect]);
+
+  Surface.Texture.AddDestructionNotification({$ifdef FPC}@{$endif} NodeWatcher.NodeDestroyed);
+  XraySurfaces.Add(Surface);
+end;
+
+function XrayAppearance(const M: TD3Material): TAppearanceNode;
+var
+  Colors: array [0..0] of TXrayColor;
+  I: Integer;
+begin
+  Result := nil;
+  if not M.HasXray then
+    Exit;
+  for I := 0 to 3 do
+    Colors[0][I] := M.XrayColorExpr[I];
+  Result := XrayStageAppearance(Colors, M.XrayBlend, True);
+end;
+
+function IsXrayImage(const Image: String): Boolean;
+begin
+  Result := SameText(Image, '_scratch2');
+end;
+
+{ The ExtraStages index of an overlay stage (OverlayAppearance), -1: the
+  material's base stage or none. }
+function OverlayExtraIndex(const M: TD3Material; const Index: Integer): Integer;
+begin
+  Result := Index;
+  if (M.DiffuseImage <> '') and (M.StageImage <> '') then
+    Dec(Result);
+  if Result > High(M.ExtraStages) then
+    Result := -1;
+end;
+
+function XrayOverlayStage(const M: TD3Material; const Index: Integer; out Merged: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  Merged := False;
+  I := OverlayExtraIndex(M, Index);
+  Result := (I >= 0) and IsXrayImage(M.ExtraStages[I].Image);
+  if Result then
+    Merged := (I > 0) and IsXrayImage(M.ExtraStages[I - 1].Image) and
+      (M.ExtraStages[I - 1].Blend = M.ExtraStages[I].Blend);
+end;
+
+{ The "map _scratch2" overlay stage Index and the ones merged into it. }
+function XrayOverlayAppearance(const M: TD3Material; const Index: Integer): TAppearanceNode;
+var
+  Colors: array of TXrayColor;
+  I, J, K: Integer;
+begin
+  I := OverlayExtraIndex(M, Index);
+  J := I;
+  Colors := nil;
+  repeat
+    SetLength(Colors, Length(Colors) + 1);
+    for K := 0 to 3 do
+      Colors[High(Colors)][K] := M.ExtraStages[J].ColorExpr[K];
+    Inc(J);
+  until (J > High(M.ExtraStages)) or not IsXrayImage(M.ExtraStages[J].Image) or
+    (M.ExtraStages[J].Blend <> M.ExtraStages[I].Blend);
+  Result := XrayStageAppearance(Colors, M.ExtraStages[I].Blend, False);
+end;
+
+function XraySurfaceCount: Integer;
+begin
+  Result := XraySurfaces.Count;
+end;
+
+function XrayGeneration: Integer;
+begin
+  Result := XrayGenerationNow;
+end;
+
+function XrayTexture(const Index: Integer): TImageTextureNode;
+begin
+  Result := XraySurfaces[Index].Texture;
+end;
+
+procedure SetXrayScale(const Scale: Single);
+var
+  I: Integer;
+begin
+  if Scale = XrayScale then
+    Exit;
+  XrayScale := Scale;
+  for I := 0 to XraySurfaces.Count - 1 do
+    XraySurfaces[I].Scale.Send(Scale);
+end;
+
+function XrayModelAppearance(const MaterialName: String): TAppearanceNode;
+var
+  M: TD3Material;
+  Unlit: TUnlitMaterialNode;
+  Image, Url: String;
+begin
+  M := Decls.Material(MaterialName);
+  Result := TAppearanceNode.Create;
+  Unlit := TUnlitMaterialNode.Create;
+  Unlit.EmissiveColor := Vector3(1, 1, 1);
+  Image := M.DiffuseImage;
+  if Image = '' then
+    Image := M.StageImage;
+  if Image <> '' then
+  begin
+    Url := ImageProgramUrl(Image, ikColor);
+    if Url <> '' then
+      Unlit.EmissiveTexture := MakeTexture(Url);
+  end;
+  Result.Material := Unlit;
+  Result.ShadowCaster := False;
+end;
+
 function RemoteViewCount: Integer;
 begin
   Result := RemoteViews;
@@ -1718,7 +2011,7 @@ var
   Generator: TTextureCoordinateGeneratorNode;
 begin
   case Kind of
-    ssHaze, ssBumpyReflection:
+    ssHaze, ssBumpyReflection, ssXray:
       Shape.Shading := shPhong;
     ssReflection:
       begin
@@ -1752,6 +2045,12 @@ begin
   if Result <> nil then
   begin
     Kind := ReflectionKind(M);
+    Exit;
+  end;
+  Result := XrayAppearance(M);
+  if Result <> nil then
+  begin
+    Kind := ssXray;
     Exit;
   end;
   Result := MirrorAppearanceCore(M);
@@ -1857,6 +2156,7 @@ end;
 initialization
   AnimatedSurfaces := specialize TList<TAnimatedSurface>.Create;
   HazeScrolls := specialize TList<THazeScroll>.Create;
+  XraySurfaces := specialize TList<TXraySurface>.Create;
   ConditionalShapes := specialize TList<TConditionalShape>.Create;
   TurbulentSurfaces := specialize TList<TTurbulentSurface>.Create;
   VertexDeformSurfaces := specialize TList<TVertexDeformSurface>.Create;
@@ -1866,6 +2166,7 @@ initialization
 finalization
   FreeAndNil(AnimatedSurfaces);
   FreeAndNil(HazeScrolls);
+  FreeAndNil(XraySurfaces);
   FreeAndNil(ConditionalShapes);
   FreeAndNil(TurbulentSurfaces);
   FreeAndNil(VertexDeformSurfaces);
