@@ -136,6 +136,9 @@ type
     { waiting for a chaser out of sight (FightStep): its name, how long, the
       ones waited for long enough }
     FFightWaitFor, FFightWaitIgnore: String;
+    { the boss fight it stays for (TD3Game.FightBoss), and how long so far }
+    FFightBossName: String;
+    FFightBossTime: Single;
     FFightWait: Single;
     { hazards (TD3Game.HazardAt): the walk's way to the side of the route
       around them now and where it heads (Doom 3), the last one logged; the
@@ -4916,6 +4919,11 @@ const
   { faster ones (bullets, 2000 and more) can't be dodged: sidestepping them
     only jitters (fireballs 325 to 475, rockets 300 to 700) }
   FightDodgeMaxSpeed = 1000;
+  { a boss fight (TD3Game.FightBoss): within this distance, kept this far
+    away, for this long at most }
+  FightBossDist = 2500;
+  FightBossKeepAway = 500;
+  FightBossMax = 300;
 var
   Target, Dir, Side, NewEye, Back, Away, Close: TVector3;
   TargetName, What: String;
@@ -5267,6 +5275,41 @@ begin
   begin
     FFightWaitFor := '';
     FFightWait := 0;
+  end;
+
+  { a boss nothing hurts (hell1's guardian: its spawner, the thing to
+    shoot, shows only while it makes new seekers): stay for the fight,
+    facing it and keeping away from it, instead of walking on }
+  if FightTactics and (FFightBossTime < FightBossMax) and
+     FGame.FightBoss(Camera.Translation, FightBossDist, Target, TargetName) then
+  begin
+    if TargetName <> FFightBossName then
+    begin
+      FFightBossName := TargetName;
+      FFightBossTime := 0;
+      WritelnLog('GameViewPlay', 'Fight: staying for the fight with %s at %s (nothing hurts it: its part that shows now and then)',
+        [TargetName, CgeToD3(Target).ToString]);
+    end;
+    FFightBossTime := FFightBossTime + SecondsPassed;
+    if FFightBossTime >= FightBossMax then
+      WritelnLog('GameViewPlay', 'Fight: leaving the fight with %s after %.0f s', [TargetName, FFightBossTime]);
+    Dir := Target - Camera.Translation;
+    Dir.Y := 0;
+    TurnViewTo(Dir, SecondsPassed, 240, 'wait', 3);
+    FViewHoldPoint := Camera.Translation + Dir;
+    FViewHoldUntil := FViewClock + 0.8;
+    if (Dir.Length < FightBossKeepAway) and (Dir.Length > 1) then
+    begin
+      Back := -Dir.Normalize;
+      NewEye := Camera.Translation + Back * (FightDodgeSpeed * Min(SecondsPassed, 0.1));
+      if CanMoveTo(NewEye, Back) then
+      begin
+        Camera.Translation := NewEye;
+        FFightAnchor := NewEye;
+      end;
+    end;
+    FRouteLastEye := Camera.Translation;
+    Exit(True);
   end;
 
   { quiet: save now and then }

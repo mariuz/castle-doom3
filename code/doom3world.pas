@@ -1086,6 +1086,11 @@ type
     { movers scripts spawned (comm1's pipes), for the log }
     FSpawnedMovers: Integer;
     FSpawnedEmitters, FSpawnedStatics: Integer;
+    { what scripts spawned (sys.spawn; not owned: the map's entities), in
+      that order, and the names of those removed since (lowercase): saved
+      games make them again }
+    FScriptSpawned: specialize TList<TD3MapEntity>;
+    FRemovedSpawned: TStringList;
     { the grabber (idGrabber): on, what it holds, since when, the last throw }
     FGrabEnabled: Boolean;
     FGrabbed: TD3Moveable;
@@ -1190,6 +1195,8 @@ type
       const OneShot: Boolean; const Who: String): TD3ParticleEmitter;
     function EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
     function SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
+    procedure BuildSpawnedEntity(const Other: TD3MapEntity; const Restoring: Boolean);
+    function NameOfTransform(const T: TCastleTransform): String;
     procedure ActivatePhantom(const M: TD3MiscEntity);
     procedure UpdatePhantom(const M: TD3MiscEntity);
     procedure UpdateParticles;
@@ -1938,6 +1945,8 @@ type
     { The fight's chasers: the nearest monster after the player within
       MaxDist of Eye that it can't see (behind a corner, a wall); names in
       Ignore are left out. }
+    function FightBoss(const Eye: TVector3; const MaxDist: Single; out Target: TVector3;
+      out TargetName: String): Boolean;
     function FightThreat(const Eye: TVector3; const MaxDist: Single; const Ignore: String;
       out Target: TVector3; out TargetName: String): Boolean;
     { The fighting bot's hazards at the player's feet Feet (CGE): a
@@ -2514,6 +2523,8 @@ begin
   FEmitters := specialize TObjectList<TD3ParticleEmitter>.Create(True);
   FScriptLights := specialize TObjectList<TD3ScriptLight>.Create(True);
   FEmitterEntities := specialize TObjectList<TD3EmitterEntity>.Create(True);
+  FScriptSpawned := specialize TList<TD3MapEntity>.Create;
+  FRemovedSpawned := TStringList.Create;
   FFx := specialize TObjectList<TD3Fx>.Create(True);
   FDecals := TD3DecalSystem.Create(nil);
   FPdas := TStringList.Create;
@@ -2561,6 +2572,8 @@ begin
   FUnsupported.Free;
   FFx.Free;
   FEmitterEntities.Free;
+  FScriptSpawned.Free;
+  FRemovedSpawned.Free;
   FEmitters.Free;
   FreeAndNil(FDecals);
   FreeAndNil(FPdas);
@@ -2630,6 +2643,8 @@ begin
   FSpawnedMovers := 0;
   FSpawnedEmitters := 0;
   FSpawnedStatics := 0;
+  FScriptSpawned.Clear;
+  FRemovedSpawned.Clear;
   FPortalSky := nil;
   FBrass.Clear;
   FShatters.Clear;
@@ -7340,6 +7355,8 @@ var
   S: TD3Speaker;
   SL: TD3ScriptLight;
 begin
+  if (FScriptSpawned.IndexOf(E) >= 0) and (FRemovedSpawned.IndexOf(LowerCase(E.Name)) < 0) then
+    FRemovedSpawned.Add(LowerCase(E.Name));
   SL := ScriptLightOf(E.Name);
   if SL <> nil then
   begin

@@ -633,79 +633,9 @@ begin
           FEntities.AddOrSetValue(LowerCase(Other.Name), Other);
           FHandles.AddOrSetValue(LowerCase(Other.Name), FMap.MapFile.Entities.Count);
           EventResult := D3EntityValue(FMap.MapFile.Entities.Count);
-          if SameText(ArgStr(0), 'func_fx') then
-          begin
-            { idEntityFx with "start": it plays where the script puts it }
-            if Other.BoolValue('start') and (Other.Value('fx') <> '') then
-            begin
-              SetLength(FSpawnedFx, Length(FSpawnedFx) + 1);
-              FSpawnedFx[High(FSpawnedFx)] := Other;
-            end;
-          end else
-          begin
-            { its entityDef's keys and md5 model; a monster gets its AI
-              (idAI's spawn), the script places it afterwards }
-            ME := FMap.SpawnModelEntity(Other);
-            { an idAI with a static model (the guardian's spawner) }
-            if (ME = nil) and (Other.Value('spawnclass') = 'idAI') then
-              ME := FMap.SpawnStaticAiEntity(Other);
-            if (ME <> nil) and (Other.Value('spawnclass') = 'idAI') then
-            begin
-              if D3IsMonster(Other) then
-                SpawnMonster(ME);
-              if SpawnActor(ME) <> nil then
-                WritelnLog('Doom3World', 'Script spawned %s (%s) with its AI', [Other.Name, Other.ClassName_])
-              else
-                WritelnLog('Doom3World', 'Script spawned %s (%s)', [Other.Name, Other.ClassName_]);
-            end else
-            if (ME = nil) and (SameText(Other.ClassName_, 'light') or (Other.Value('spawnclass') = 'idLight')) then
-              SpawnScriptLight(Other)
-            else
-            if (ME = nil) and (SameText(Other.ClassName_, 'func_mover') or (Other.Value('spawnclass') = 'idMover')) then
-            begin
-              { idMover: the script gives it a model (setModel) and moves it;
-                or it has a static model (func_mover_amodel: the guardian's
-                spawner's lightning) }
-              if FMap.SpawnStaticModelEntity(Other) = nil then
-                FMap.SpawnBrushEntity(Other);
-              Inc(FSpawnedMovers);
-              if FSpawnedMovers = 1 then
-                WritelnLog('Doom3World', 'Script spawned the mover %s (%s)', [Other.Name, Other.ClassName_]);
-            end else
-            if (ME = nil) and (SameText(Other.ClassName_, 'func_beam') or (Other.Value('spawnclass') = 'idBeam')) then
-            begin
-              { idBeam: from where the script puts it to its target }
-              FMap.SpawnBeam(Other);
-              Inc(FSpawnedStatics);
-              if FSpawnedStatics = 1 then
-                WritelnLog('Doom3World', 'Script spawned the beam %s (target "%s")', [Other.Name, Other.Value('target')]);
-            end else
-            if (ME = nil) and SameText(ExtractFileExt(Other.Value('model')), '.prt') then
-            begin
-              { a particle emitter (wraith_spawneffect): the script places
-                it, shows it and sets its time offset }
-              if SpawnEmitterEntity(Other, Other.Value('model')) <> nil then
-              begin
-                Inc(FSpawnedEmitters);
-                if FSpawnedEmitters = 1 then
-                  WritelnLog('Doom3World', 'Script spawned the emitter %s (%s, %s)',
-                    [Other.Name, Other.ClassName_, Other.Value('model')]);
-              end;
-            end else
-            if (ME = nil) and (FMap.SpawnStaticModelEntity(Other) <> nil) then
-            begin
-              { a static model (a func_static's .lwo: the guardian's
-                seekers' light beams) }
-              Inc(FSpawnedStatics);
-              if FSpawnedStatics = 1 then
-                WritelnLog('Doom3World', 'Script spawned the static model %s (%s, %s)',
-                  [Other.Name, Other.ClassName_, Other.Value('model')]);
-            end else
-            { a target_null is only a place and a name (idTarget) }
-            if (Other.Value('spawnclass') <> 'idProjectile') and (Other.Value('spawnclass') <> 'idTarget') and
-               not SameText(Other.ClassName_, 'target_null') then
-              Unsupported('sys.spawn of ' + ArgStr(0) + ' (the entity exists for scripts; no light or behavior is made)');
-          end;
+          { kept in the saved games (a load makes them again) }
+          FScriptSpawned.Add(Other);
+          BuildSpawnedEntity(Other, False);
         end;
       'onSignal', 'clearSignalThread', 'clearSignal':
         { signals (a blocked mover...) aren't raised here: the threads
