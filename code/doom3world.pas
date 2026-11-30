@@ -265,6 +265,8 @@ type
       its feet's height over the floor below, checked once a second while
       it lives on its feet (FloorGapMin / Max over FloorChecks) }
     Appeared, Woke: Boolean;
+    { removed by the map or a script (func_remove, sys.remove) }
+    Removed: Boolean;
     TrackPos: TVector3;
     Travelled, Farthest, FloorCheckTime: Single;
     { seconds alive and after the player }
@@ -283,6 +285,8 @@ type
     { replaced by its demonic sound (SetSpeakerDemonic): it doesn't exist }
     DemonicOff: Boolean;
     Sound: TCastleSound;
+    { "s_global": heard everywhere, no position }
+    Global: Boolean;
     Looping: Boolean;
     { a looping speaker is on (triggers toggle it); it plays only while it
       can be heard (UpdateSoundOcclusion), so far speakers don't take the
@@ -3219,7 +3223,8 @@ var
   Pos: TVector3;
   Direct, Path, Near: Single;
 begin
-  if (Source = nil) or (Source.Parent = nil) or not Source.Spatial then
+  if (Source = nil) or (Source.Parent = nil) or
+     not (Source.Spatial or ((Sound <> nil) and (Sound.Channels > 1))) then
     Exit;
   { the volume by the path through the portals instead of the straight
     line (Doom 3 plays it from the portal it comes through) }
@@ -3263,6 +3268,9 @@ begin
   FSoundOcclusionTime := FTime + 0.1;
   for S in FSpeakers do
   begin
+    if S.Global then
+      { no falloff }
+    else
     if S.Sound <> nil then
       OccludeSoundSource(S.Source, S.Sound.MaxDistance, S.Sound)
     else
@@ -3766,7 +3774,10 @@ begin
   S.Transform.Name := 'Speaker_' + IntToStr(FSpeakers.Count);
   S.Transform.Translation := D3ToCge(E.Origin);
   S.Source := TCastleSoundSource.Create(S.Transform);
-  S.Source.Spatial := not E.BoolValue('s_global');
+  S.Global := E.BoolValue('s_global');
+  { a stereo file has no position in OpenAL (Doom 3 doesn't pan it
+    either): not spatial, its distance falloff is OccludeSoundSource's }
+  S.Source.Spatial := not S.Global and (Snd.Channels <= 1);
   S.Transform.AddBehavior(S.Source);
   FMap.Add(S.Transform);
   Shader := Decls.SoundShader(E.Value('s_shader'));
@@ -7395,6 +7406,7 @@ begin
     for Mon in FMonsters do
       if Mon.Model = ME then
       begin
+        Mon.Removed := True;
         Mon.State := msDead;
         Mon.StateTime := 1000;
       end;

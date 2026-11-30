@@ -423,6 +423,8 @@ type
     { a deadly hurt volume under the eye or under one of 8 points Radius
       around it }
     function LavaNear(const Eye: TVector3; const Radius: Single): Boolean;
+  private
+    FFightNoSaveWhy: String;
     function FightHazard(const Eye: TVector3; const Margin: Single; out What: String): Boolean;
     { the route's point P (Doom 3 feet) moved aside around hazards }
     function RouteAroundHazards(const P, Dir: TVector3; const Step: Single): TVector3;
@@ -5343,7 +5345,7 @@ end;
 
 function TViewPlay.FightSafeToSave: Boolean;
 var
-  What: String;
+  What, Why: String;
   D: Single;
   N: TVector3;
 begin
@@ -5352,16 +5354,39 @@ begin
   { nor beside one (le_hellpost: a save on the boat at the dock, by the
     lava, walked back to the route through it after every load), nor while
     a mover carries the player }
-  Result := not FGame.HazardAt(Camera.Translation - Vector3(0, FGame.EyeHeight, 0), 48, What) and
-    (FRideHold <= 0) and (FRideCarried = 0) and
-    (not FRouteWalkMode or FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 24, D, N)) and
-    { inside the map's areas (cpuboss: a save on top of a wall, outside
-      them, fell 6000 units into the void on every load) }
-    (Map.AreaAt(Camera.Translation) >= 0) and
-    { nor at a ledge over lava (le_hell_post: a save at its edge, a big hit
-      after the load knocked the player in, and at 50 health or less the
-      first touch kills) }
-    not LavaNear(Camera.Translation, 96);
+  Why := '';
+  if FGame.HazardAt(Camera.Translation - Vector3(0, FGame.EyeHeight, 0), 48, What) then
+    Why := 'by the hazard ' + What
+  else
+  { on foot only: a noclip route doesn't wait out a ride, the hold never
+    ran out (caverns1, caverns2 and hellhole start on a lift: no save in
+    the whole run, the first death ended the fight) }
+  if FRouteWalkMode and ((FRideHold > 0) or (FRideCarried <> 0)) then
+    Why := 'on a mover'
+  else
+  if FRouteWalkMode and not FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 24, D, N) then
+    Why := 'no floor under the feet'
+  else
+  { inside the map's areas (cpuboss: a save on top of a wall, outside
+    them, fell 6000 units into the void on every load) }
+  if Map.AreaAt(Camera.Translation) < 0 then
+    Why := 'outside the map''s areas'
+  else
+  { nor at a ledge over lava (le_hell_post: a save at its edge, a big hit
+    after the load knocked the player in, and at 50 health or less the
+    first touch kills). Only on foot: a noclip route flies over the lava
+    (caverns1, caverns2 and hellhole are over lava nearly everywhere: such
+    a run never saved, and its first death ended the fight) }
+  if FRouteWalkMode and LavaNear(Camera.Translation, 96) then
+    Why := 'by lava';
+  Result := Why = '';
+  { a run that can't save for long says why (once a reason) }
+  if (not Result) and (FFightSinceSave >= 60) and (Why <> FFightNoSaveWhy) then
+  begin
+    FFightNoSaveWhy := Why;
+    WritelnLog('GameViewPlay', 'Fight: no save for %.0f s at %s: %s',
+      [FFightSinceSave, CgeToD3(Camera.Translation).ToString, Why]);
+  end;
 end;
 
 function TViewPlay.LavaNear(const Eye: TVector3; const Radius: Single): Boolean;
