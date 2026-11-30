@@ -9,8 +9,10 @@
 
 { Ogg Vorbis decoder for Doom 3's sounds (its .ogg files), in Pascal: no
   libvorbis / libogg / vorbisfile libraries (without them no .ogg loaded
-  and the game was mostly silent). A whole file is decoded at once into 16
-  bit PCM, from memory, and served as a WAV file (OggVorbisToWav).
+  and the game was mostly silent). TVorbisStream decodes on demand, a
+  packet at a time (music and long loops are streamed: Doom3VorbisSound
+  gives it to the engine's sound streaming); DecodeOggVorbis reads a whole
+  file into 16 bit PCM, OggVorbisToWav makes a WAV file of it.
 
   Vorbis I (xiph.org's specification): the Ogg pages' packets of the first
   logical stream, the identification and setup headers (codebooks with
@@ -31,6 +33,36 @@ uses
 type
   EDoom3Vorbis = class(Exception);
   TVorbisPcm = array of SmallInt;
+
+  { An Ogg Vorbis file being decoded: Read gives the next samples, as far
+    as asked (only the packets needed are decoded: a few thousand samples
+    are kept, whatever the file's length). Its own copy of the file's
+    data; no shared state, so each stream can be read by a thread of its
+    own. Create raises EDoom3Vorbis when the data isn't a Vorbis stream
+    this decoder reads. }
+  TVorbisStream = class
+  strict private
+    FData: array of Byte;
+    FDecoder: TObject;
+    FReader: Pointer;
+    FChannels, FRate: Integer;
+    FTotal, FEmitted: Int64;
+    FEnded: Boolean;
+    procedure Start;
+  public
+    constructor Create(const Data: PByte; const Size: PtrInt);
+    destructor Destroy; override;
+    property Channels: Integer read FChannels;
+    property Rate: Integer read FRate;
+    { The stream's samples a channel (the last Ogg page says), 0 when
+      unknown. }
+    property TotalSamples: Int64 read FTotal;
+    { The next samples, interleaved 16 bit: up to Frames of every channel
+      into Dest; how many it gave, 0 at the end. }
+    function Read(const Dest: PSmallInt; const Frames: Integer): Integer;
+    { Back to the start (a loop). }
+    procedure Rewind;
+  end;
 
 { Decode an Ogg Vorbis file in memory to interleaved 16 bit samples. Raises
   EDoom3Vorbis when the data isn't a Vorbis stream this decoder reads. }
@@ -141,6 +173,13 @@ type
     HasBlock: Boolean;
     PrevSize: Integer;
     Center: PtrInt;
+    { how far Output is written (the samples past OutputCount wait for
+      the next block) }
+    Filled: PtrInt;
+    { The first Count samples were taken: the rest moves to the front. }
+    procedure Consume(const Count: PtrInt);
+    { Before the first audio packet again. }
+    procedure ResetOutput;
 
     function Bits(const N: Integer): Cardinal;
     function Bit: Cardinal;
@@ -1110,6 +1149,41 @@ begin
         Vectors[J][I] := Vectors[J][I] + Inter[I * Count + J];
 end;
 
+procedure TDecoder.Consume(const Count: PtrInt);
+var
+  Ch: Integer;
+  I, Rest: PtrInt;
+begin
+  if Count <= 0 then
+    Exit;
+  Rest := Filled - Count;
+  for Ch := 0 to Channels - 1 do
+  begin
+    if Rest > 0 then
+      Move(Output[Ch][Count], Output[Ch][0], Rest * SizeOf(Single));
+    for I := Max(Rest, 0) to Filled - 1 do
+      Output[Ch][I] := 0;
+  end;
+  Filled := Max(Rest, 0);
+  Dec(OutputCount, Count);
+  Dec(Center, Count);
+end;
+
+procedure TDecoder.ResetOutput;
+var
+  Ch: Integer;
+  I: PtrInt;
+begin
+  for Ch := 0 to Channels - 1 do
+    for I := 0 to High(Output[Ch]) do
+      Output[Ch][I] := 0;
+  HasBlock := False;
+  PrevSize := 0;
+  Center := 0;
+  OutputCount := 0;
+  Filled := 0;
+end;
+
 procedure TDecoder.DecodeAudio;
 var
   ModeNumber, N, N2, I, J, K, Ch, SubCount: Integer;
@@ -1246,6 +1320,8 @@ begin
     NewCenter := 0;
   Start := NewCenter - N2;
   Needed := Start + N;
+  if Needed > Filled then
+    Filled := Needed;
   if Needed > 0 then
     for Ch := 0 to Channels - 1 do
       if Length(Output[Ch]) < Needed then
@@ -1385,61 +1461,166 @@ begin
   Result := (O.PacketSize >= 7) and (O.Packet[0] = Kind) and CompareMem(@O.Packet[1], @Name[0], 6);
 end;
 
-procedure DecodeOggVorbis(const Data: PByte; const Size: PtrInt;
-  out Channels, Rate: Integer; out Pcm: TVorbisPcm);
+{ The granule position of the stream's last page: its samples. }
+function OggLastGranule(const Data: PByte; const Size: PtrInt): Int64;
 var
   O: TOggReader;
-  D: TDecoder;
-  Total, I: PtrInt;
-  Ch: Integer;
-  V: Integer;
-  S: Single;
 begin
-  Channels := 0;
-  Rate := 0;
-  Pcm := nil;
   O := Default(TOggReader);
   O.Data := Data;
   O.Size := Size;
-  D := TDecoder.Create;
-  try
-    if not OggNextPacket(O) or not IsHeader(O, 1) then
-      Fail('not an Ogg Vorbis file');
-    D.StartPacket(@O.Packet[7], O.PacketSize - 7);
+  while OggNextPage(O) do
+    ;
+  Result := O.Granule;
+end;
+
+type
+  POggReader = ^TOggReader;
+
+{ TVorbisStream }
+
+constructor TVorbisStream.Create(const Data: PByte; const Size: PtrInt);
+begin
+  inherited Create;
+  SetLength(FData, Max(Size, 0));
+  if Size > 0 then
+    Move(Data^, FData[0], Size);
+  New(POggReader(FReader));
+  POggReader(FReader)^ := Default(TOggReader);
+  FDecoder := TDecoder.Create;
+  FTotal := OggLastGranule(PByte(FData), Length(FData));
+  Start;
+end;
+
+destructor TVorbisStream.Destroy;
+begin
+  FreeAndNil(FDecoder);
+  if FReader <> nil then
+    Dispose(POggReader(FReader));
+  inherited Destroy;
+end;
+
+{ The three headers; the audio packets follow. }
+procedure TVorbisStream.Start;
+var
+  O: POggReader;
+  D: TDecoder;
+  First: Boolean;
+begin
+  O := POggReader(FReader);
+  D := TDecoder(FDecoder);
+  First := D.Channels = 0;
+  O^ := Default(TOggReader);
+  O^.Data := PByte(FData);
+  O^.Size := Length(FData);
+  if not OggNextPacket(O^) or not IsHeader(O^, 1) then
+    Fail('not an Ogg Vorbis file');
+  if First then
+  begin
+    D.StartPacket(@O^.Packet[7], O^.PacketSize - 7);
     D.ReadIdentification;
-    if not OggNextPacket(O) or not IsHeader(O, 3) then
-      Fail('no comment header');
-    if not OggNextPacket(O) or not IsHeader(O, 5) then
-      Fail('no setup header');
-    D.StartPacket(@O.Packet[7], O.PacketSize - 7);
+  end;
+  if not OggNextPacket(O^) or not IsHeader(O^, 3) then
+    Fail('no comment header');
+  if not OggNextPacket(O^) or not IsHeader(O^, 5) then
+    Fail('no setup header');
+  if First then
+  begin
+    D.StartPacket(@O^.Packet[7], O^.PacketSize - 7);
     D.ReadSetup;
-    while OggNextPacket(O) do
-      if O.PacketSize > 0 then
-      begin
-        D.StartPacket(@O.Packet[0], O.PacketSize);
+  end;
+  D.ResetOutput;
+  FChannels := D.Channels;
+  FRate := D.Rate;
+  FEmitted := 0;
+  FEnded := False;
+end;
+
+procedure TVorbisStream.Rewind;
+begin
+  Start;
+end;
+
+function TVorbisStream.Read(const Dest: PSmallInt; const Frames: Integer): Integer;
+var
+  O: POggReader;
+  D: TDecoder;
+  Take, I: PtrInt;
+  Ch, V: Integer;
+  Source: PSingle;
+begin
+  Result := 0;
+  O := POggReader(FReader);
+  D := TDecoder(FDecoder);
+  while Result < Frames do
+  begin
+    { more packets until some samples are complete }
+    while (D.OutputCount <= 0) and not FEnded do
+    begin
+      if not OggNextPacket(O^) then
+        FEnded := True
+      else
+      if O^.PacketSize > 0 then
+      try
+        D.StartPacket(@O^.Packet[0], O^.PacketSize);
         D.DecodeAudio;
+      except
+        { a damaged packet: the sound ends here }
+        on EDoom3Vorbis do
+          FEnded := True;
       end;
-    Total := D.OutputCount;
+    end;
+    Take := Min(D.OutputCount, Frames - Result);
     { the last page says where the sound ends (inside the last block) }
-    if (O.Granule > 0) and (O.Granule < Total) then
-      Total := O.Granule;
-    Channels := D.Channels;
-    Rate := D.Rate;
-    SetLength(Pcm, Total * Channels);
-    for Ch := 0 to Channels - 1 do
-      for I := 0 to Total - 1 do
+    if FTotal > 0 then
+      Take := Min(Take, FTotal - FEmitted);
+    if Take <= 0 then
+      Break;
+    for Ch := 0 to FChannels - 1 do
+    begin
+      Source := @D.Output[Ch][0];
+      for I := 0 to Take - 1 do
       begin
-        S := D.Output[Ch][I];
-        V := Round(S * 32767);
+        V := Round(Source[I] * 32767);
         if V > 32767 then
           V := 32767
         else
         if V < -32768 then
           V := -32768;
-        Pcm[I * Channels + Ch] := V;
+        Dest[(Result + I) * FChannels + Ch] := V;
       end;
+    end;
+    D.Consume(Take);
+    Inc(Result, Take);
+    Inc(FEmitted, Take);
+  end;
+end;
+
+procedure DecodeOggVorbis(const Data: PByte; const Size: PtrInt;
+  out Channels, Rate: Integer; out Pcm: TVorbisPcm);
+const
+  Chunk = 65536;
+var
+  V: TVorbisStream;
+  Count, Got: PtrInt;
+begin
+  Channels := 0;
+  Rate := 0;
+  Pcm := nil;
+  V := TVorbisStream.Create(Data, Size);
+  try
+    Channels := V.Channels;
+    Rate := V.Rate;
+    Count := 0;
+    repeat
+      if Length(Pcm) < (Count + Chunk) * Channels then
+        SetLength(Pcm, Max((Count + Chunk) * Channels, Length(Pcm) * 2));
+      Got := V.Read(@Pcm[Count * Channels], Chunk);
+      Inc(Count, Got);
+    until Got = 0;
+    SetLength(Pcm, Count * Channels);
   finally
-    D.Free;
+    V.Free;
   end;
 end;
 

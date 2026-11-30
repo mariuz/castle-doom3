@@ -92,6 +92,9 @@ type
     { A file, or (Doom 3 BFG data) one that the generated binary of BfgGenerated
       stands for. }
     function FileExists(const APath: String): Boolean;
+    { A file's size (uncompressed; of the .ogg for an .ogg's other
+      names), -1 when it isn't there or is a loose file. }
+    function FileSize(const APath: String): Int64;
     { Doom 3 BFG data (".resources" containers) is mounted: source files
       (.proc, .cm, .md5mesh, .md5anim, .lwo, .ase, .tga, .wav) exist only
       as "generated/" binaries. }
@@ -159,7 +162,7 @@ var
 implementation
 
 uses
-  Doom3Inflate, Doom3Vorbis, CastleFilesUtils, CastleFindFiles, CastleStringUtils, CastleTimeUtils
+  Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleFilesUtils, CastleFindFiles, CastleStringUtils, CastleTimeUtils
   {$ifdef MSWINDOWS}, Windows{$endif}
   {$ifdef UNIX}, BaseUnix{$endif};
 
@@ -897,8 +900,7 @@ begin
 end;
 
 { "<name>.ogg.wav": the Ogg Vorbis file <name>.ogg decoded to a WAV file
-  by Doom3Vorbis (D3SoundFile names sounds so: no Vorbis library needed);
-  the .ogg's path, '' for other paths. }
+  by Doom3Vorbis; the .ogg's path, '' for other paths. }
 function OggOfWav(const Path: String): String;
 begin
   if (Length(Path) > 8) and SameText(Copy(Path, Length(Path) - 7, 8), '.ogg.wav') then
@@ -907,11 +909,41 @@ begin
     Result := '';
 end;
 
+{ "<name>.ogg.d3ogg": the .ogg's own bytes under a name whose extension
+  says the port's decoder reads it (Doom3VorbisSound; D3SoundFile names
+  sounds so: no Vorbis library needed); the .ogg's path, '' for others. }
+function OggOfD3Ogg(const Path: String): String;
+begin
+  if (Length(Path) > 10) and SameText(Copy(Path, Length(Path) - 9, 10), '.ogg.d3ogg') then
+    Result := Copy(Path, 1, Length(Path) - 6)
+  else
+    Result := '';
+end;
+
+function TDoom3FileSystem.FileSize(const APath: String): Int64;
+var
+  Entry: TDoom3FileEntry;
+  Path: String;
+begin
+  Path := APath;
+  if OggOfD3Ogg(Path) <> '' then
+    Path := OggOfD3Ogg(Path)
+  else
+  if OggOfWav(Path) <> '' then
+    Path := OggOfWav(Path);
+  if FindEntry(Path, Entry) then
+    Result := Entry.Size
+  else
+    Result := -1;
+end;
+
 function TDoom3FileSystem.FileExists(const APath: String): Boolean;
 begin
   Result := FIndex.ContainsKey(NormalizeD3Path(APath)) or (FBfg and (BfgGenerated(APath) <> ''));
   if (not Result) and (OggOfWav(APath) <> '') then
     Result := FIndex.ContainsKey(NormalizeD3Path(OggOfWav(APath)));
+  if (not Result) and (OggOfD3Ogg(APath) <> '') then
+    Result := FIndex.ContainsKey(NormalizeD3Path(OggOfD3Ogg(APath)));
 end;
 
 function TDoom3FileSystem.ReadZipEntry(const Entry: TDoom3FileEntry): TMemoryStream;
@@ -995,6 +1027,9 @@ var
   Ogg: TStream;
 begin
   Result := nil;
+  { an Ogg Vorbis sound under its name for the port's decoder }
+  if (OggOfD3Ogg(APath) <> '') and not FIndex.ContainsKey(NormalizeD3Path(APath)) then
+    Exit(OpenFile(OggOfD3Ogg(APath)));
   { an Ogg Vorbis sound, decoded }
   if (OggOfWav(APath) <> '') and not FIndex.ContainsKey(NormalizeD3Path(APath)) then
   begin
@@ -1118,6 +1153,8 @@ begin
     Exit;
   RegisterUrlProtocol('d3fs', @ReadUrl, nil);
   FProtocolRegistered := True;
+  { .ogg sounds are read by the port's own decoder }
+  RegisterD3Vorbis;
 end;
 
 initialization
