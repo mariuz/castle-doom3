@@ -11314,6 +11314,7 @@ var
   Wanted: TStringList;
   Depth: Integer;
   Added: Boolean;
+  FloorDist: Single;
   Target: TD3MapEntity;
 begin
   Result := False;
@@ -11360,6 +11361,22 @@ begin
       if not Added then
         Break;
     end;
+    { no touch trigger ends the level: the player uses a GUI (an exit
+      elevator's panel: delta1). The route ends at that entity, on the
+      floor, not at the target_endlevel's own place: a point entity put
+      anywhere, and a route flying up to it passed over the triggers a
+      player walks through on the way (delta1's trigger_once_80). }
+    for Depth := 1 to Wanted.Count - 1 do
+    begin
+      E := FindEntity(Wanted[Depth]);
+      if (E <> nil) and (E.Value('gui') <> '') then
+      begin
+        Goal := E.Origin;
+        Break;
+      end;
+    end;
+    if MapRayDown(D3ToCge(Goal + Vector3(0, 0, 8)), 264, FloorDist) then
+      Goal.Z := Goal.Z + 8 - FloorDist;
   finally
     Wanted.Free;
   end;

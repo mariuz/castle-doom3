@@ -891,7 +891,9 @@ begin
       if Item.PickedUp then
         Add(['picked', Item.Entity.Name]);
     for T in FTriggers do
-      if T.Disabled or T.WaitingForActivation then
+      { also an armed "triggerFirst" one: the map loaded again has it
+        waiting for its activation }
+      if T.Disabled or T.WaitingForActivation or T.Entity.BoolValue('triggerFirst') then
         Add(['trigger', T.Entity.Name, IntToStr(Ord(T.Disabled)), IntToStr(Ord(T.WaitingForActivation))]);
     for Mov in FMovers do
       Add(['mover', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.Locked)), IntToStr(Ord(Mov.Disabled))]);
