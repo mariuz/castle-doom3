@@ -646,6 +646,9 @@ begin
             { its entityDef's keys and md5 model; a monster gets its AI
               (idAI's spawn), the script places it afterwards }
             ME := FMap.SpawnModelEntity(Other);
+            { an idAI with a static model (the guardian's spawner) }
+            if (ME = nil) and (Other.Value('spawnclass') = 'idAI') then
+              ME := FMap.SpawnStaticAiEntity(Other);
             if (ME <> nil) and (Other.Value('spawnclass') = 'idAI') then
             begin
               if D3IsMonster(Other) then
@@ -660,11 +663,22 @@ begin
             else
             if (ME = nil) and (SameText(Other.ClassName_, 'func_mover') or (Other.Value('spawnclass') = 'idMover')) then
             begin
-              { idMover: the script gives it a model (setModel) and moves it }
-              FMap.SpawnBrushEntity(Other);
+              { idMover: the script gives it a model (setModel) and moves it;
+                or it has a static model (func_mover_amodel: the guardian's
+                spawner's lightning) }
+              if FMap.SpawnStaticModelEntity(Other) = nil then
+                FMap.SpawnBrushEntity(Other);
               Inc(FSpawnedMovers);
               if FSpawnedMovers = 1 then
                 WritelnLog('Doom3World', 'Script spawned the mover %s (%s)', [Other.Name, Other.ClassName_]);
+            end else
+            if (ME = nil) and (SameText(Other.ClassName_, 'func_beam') or (Other.Value('spawnclass') = 'idBeam')) then
+            begin
+              { idBeam: from where the script puts it to its target }
+              FMap.SpawnBeam(Other);
+              Inc(FSpawnedStatics);
+              if FSpawnedStatics = 1 then
+                WritelnLog('Doom3World', 'Script spawned the beam %s (target "%s")', [Other.Name, Other.Value('target')]);
             end else
             if (ME = nil) and SameText(ExtractFileExt(Other.Value('model')), '.prt') then
             begin
@@ -681,14 +695,11 @@ begin
             if (ME = nil) and (FMap.SpawnStaticModelEntity(Other) <> nil) then
             begin
               { a static model (a func_static's .lwo: the guardian's
-                seekers' light beams); an idAI with one (the guardian's
-                spawner) only shows: its script doesn't run }
+                seekers' light beams) }
               Inc(FSpawnedStatics);
               if FSpawnedStatics = 1 then
                 WritelnLog('Doom3World', 'Script spawned the static model %s (%s, %s)',
                   [Other.Name, Other.ClassName_, Other.Value('model')]);
-              if Other.Value('spawnclass') = 'idAI' then
-                Unsupported('sys.spawn of ' + ArgStr(0) + ' (an idAI with a static model: it shows, its script object does not run)');
             end else
             { a target_null is only a place and a name (idTarget) }
             if (Other.Value('spawnclass') <> 'idProjectile') and (Other.Value('spawnclass') <> 'idTarget') and

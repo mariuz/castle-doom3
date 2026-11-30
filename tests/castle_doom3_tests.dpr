@@ -218,7 +218,7 @@ var
   Snd: TD3SoundShader;
 begin
   CheckEquals(60, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(84, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(85, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
@@ -2909,7 +2909,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(50, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(54, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -8756,6 +8756,33 @@ begin
       CheckVectorNear(Vector3(420, -100, 40), Em.Emitter.Origin, 'setOrigin placed the emitter');
       Check(Em.On and Em.Emitter.Enabled, 'show turned it on');
       CheckNear(Game.Time, Em.Emitter.StartTime, 'its time offset is minus the time it starts from', 0.11);
+    end;
+    { sys.spawn of an idAI with a static model (the guardian's spawner):
+      a model entity with a skeleton of one joint, the static model under
+      its holder, a monster with its AI script; ignoreDamage / allowDamage }
+    Monsters := Game.Monsters.Count;
+    Game.RunScriptFunction('test_spawn_static_ai');
+    Game.Update(0.05, Eye);
+    Game.Update(0.05, Eye);
+    Check(Map.FindModelEntity('static_ai_1') <> nil, 'the script spawned an AI with a static model');
+    if Map.FindModelEntity('static_ai_1') <> nil then
+    begin
+      CheckEquals(0, Map.FindModelEntity('static_ai_1').Instance.Model.Meshes.Count, 'its skeleton has no meshes');
+      CheckEquals(2, Map.FindModelEntity('static_ai_1').Holder.Count, 'its holder has the skeleton''s scene and the static model');
+      Check(not Map.FindModelEntity('static_ai_1').Holder[1].BoundingBox.IsEmpty, 'the static model has surfaces');
+      CheckNear(460, CgeToD3(Map.FindModelEntity('static_ai_1').Holder.Translation).X, 'setOrigin placed it', 1);
+      CheckEquals(Monsters + 1, Game.Monsters.Count, 'it is a monster');
+      Mon := Game.Monsters[Game.Monsters.Count - 1];
+      Check((Mon.Model = Map.FindModelEntity('static_ai_1')) and (Mon.Actor <> nil), 'with its AI script');
+      CheckNear(24, Mon.Radius, 'as wide as its combat box');
+      Check(Mon.NoDamage, 'its script''s ignoreDamage');
+      Game.DamageMonster(Mon, 20, '', Vector3(1, 0, 0));
+      CheckEquals(30, Mon.Health, 'nothing hurts it');
+      Game.RunScriptFunction('test_static_ai_allow');
+      Game.Update(0.05, Eye);
+      Check(not Mon.NoDamage, 'allowDamage');
+      Game.DamageMonster(Mon, 20, '', Vector3(1, 0, 0));
+      CheckEquals(10, Mon.Health, 'now it is hurt');
     end;
     B := Map.FindBrush('static_spawned_1');
     Check(B <> nil, 'the script spawned a static model');

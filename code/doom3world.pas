@@ -221,6 +221,11 @@ type
 
   TD3Monster = class
     Model: TD3ModelEntity;
+    { its script's ignoreDamage (idActor::Event_IgnoreDamage, fl.takedamage
+      off) until allowDamage: nothing hurts it (the guardian, which dies
+      with its spawner; turrets; Resurrection of Evil's hunter between
+      its phases) }
+    NoDamage: Boolean;
     { set when its AI script runs it (the simple AI is off) }
     Actor: TD3Actor;
     State: TD3MonsterState;
@@ -2183,7 +2188,8 @@ var
 
 { A monster: a class named monster_*, or an idAI of another name whose
   script object is a monster's (the maps' own defs that inherit a monster:
-  delta2a_imp, delta2a_fatty, alphalabs1_maggot3). }
+  delta2a_imp, delta2a_fatty, alphalabs1_maggot3), unless it is a
+  cinematic's actor ("cinematic"). }
 function D3IsMonster(const E: TD3MapEntity): Boolean;
 
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates. }
@@ -5658,7 +5664,7 @@ var
   Zone: String;
   Scale: Single;
 begin
-  if Mon.State = msDead then
+  if (Mon.State = msDead) or Mon.NoDamage then
     Exit;
   Info := DamageInfo(DamageDefName, Amount);
   { idPlayer::DamageFeedback multiplies the player's damage by
@@ -7067,6 +7073,7 @@ end;
 
 procedure TD3Game.Spawn;
 var
+  OwnDefs: String;
   B: TD3BrushEntity;
   ME: TD3ModelEntity;
   E: TD3MapEntity;
@@ -7165,6 +7172,13 @@ begin
   for Mon in FMonsters do
     if Mon.Dormant then
       Inc(Dormant);
+  { the maps' own monster defs (D3IsMonster by their script object) }
+  OwnDefs := '';
+  for ME in FMap.Models do
+    if D3IsMonster(ME.Entity) and (Copy(LowerCase(ME.Entity.ClassName_), 1, 8) <> 'monster_') then
+      OwnDefs := OwnDefs + ' ' + ME.Entity.Name + ' (' + ME.Entity.ClassName_ + ', ' + ME.Entity.Value('scriptobject') + ')';
+  if OwnDefs <> '' then
+    WritelnLog('Doom3World', 'Monsters by their script object (classes not named monster_*):%s', [OwnDefs]);
   WritelnLog('Doom3World', 'Spawned %d movers, %d monsters (%d dormant until triggered, %d hidden), %d speakers, %d triggers, %d bound entities',
     [FMovers.Count, FMonsters.Count, Dormant, Hidden, FSpeakers.Count, FTriggers.Count, FBindings.Count]);
 end;
@@ -7184,6 +7198,9 @@ begin
   Result.Health := ME.Entity.IntValue('health', Result.Health);
   Result.Radius := 20;
   Result.Height := 72;
+  { "use_combat_bbox" with "maxs": that wide (the guardian's spawner) }
+  if ME.Entity.BoolValue('use_combat_bbox') and (ME.Entity.Value('maxs') <> '') then
+    Result.Radius := Max(8, ME.Entity.VectorValue('maxs', Vector3(20, 20, 36)).X);
   Result.Yaw := ME.Entity.Angle;
   Result.Dormant := ME.Entity.BoolValue('trigger');
   if ME.Entity.Value('anim') <> '' then
@@ -9636,6 +9653,9 @@ begin
         A.Moving := A.SavedMoving;
       end;
     'getOrigin': EventResult := D3VectorValue(CgeToD3(A.Model.Holder.Translation));
+    { idEntity::Event_GetLinearVelocity: a flyer's velocity (the
+      guardian's seekers aim ahead of themselves with it) }
+    'getLinearVelocity': EventResult := D3VectorValue(A.Velocity);
     'getAngles': EventResult := D3VectorValue(Vector3(0, A.Yaw, 0));
     'setAngles':
       begin
@@ -9658,8 +9678,12 @@ begin
     { what the game doesn't do (yet): nothing happens }
     'setNeverDormant':
       A.Model.NeverDormant := D3ValueToFloat(Args[0]) <> 0;
+    'allowDamage', 'ignoreDamage':
+      { idActor::Event_AllowDamage / Event_IgnoreDamage }
+      if A.Monster <> nil then
+        A.Monster.NoDamage := N = 'ignoreDamage';
     'setBoneMod', 'allowMovement',
-    'allowDamage', 'ignoreDamage', 'disablePain', 'enablePain',
+    'disablePain', 'enablePain',
     'animTurn', 'becomeSolid', 'becomeNonSolid',
     'kickObstacles', 'preventPain', 'overrideAnim',
     'setBlendFrames', 'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
@@ -10294,8 +10318,12 @@ end;
 
 function D3IsMonster(const E: TD3MapEntity): Boolean;
 begin
+  { not the cinematics' actors, which borrow a monster's script object
+    (hell1_cin_guardian: "cinematic" 1, monster_zombie): they only play
+    their anims }
   Result := (Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_') or
-    ((E.Value('spawnclass') = 'idAI') and (Copy(LowerCase(E.Value('scriptobject')), 1, 8) = 'monster_'));
+    ((E.Value('spawnclass') = 'idAI') and (Copy(LowerCase(E.Value('scriptobject')), 1, 8) = 'monster_') and
+     not E.BoolValue('cinematic'));
 end;
 
 function TD3Game.SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
@@ -15955,6 +15983,7 @@ initialization
       bosses, unchecked too }
     'monster_flying_cacodemon', 'monster_flying_lostsoul',
     'monster_boss_cyberdemon', 'monster_boss_guardian', 'monster_boss_guardian_seeker',
+    'monster_boss_guardian_spawner',
     'monster_boss_sabaoth', 'monster_boss_vagary',
     { Resurrection of Evil's (d3xp): every event their scripts call is
       handled; the sentry (the player's ally) is left out }
