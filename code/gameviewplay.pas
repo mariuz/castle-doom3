@@ -3029,6 +3029,9 @@ end;
 procedure TViewPlay.HandleConsoleCommand(const Cmd, Args: String);
 var
   Maps: TStringList;
+  Profile: TD3LightProfile;
+  ProfileImage: TCastleImage;
+  ProfileColor: TVector4;
   P: TVector3;
   I, J: Integer;
   L: TD3LightInfo;
@@ -4362,6 +4365,45 @@ begin
       Console.Print(S);
       WritelnLog('Lights', S);
     end;
+  end else
+  if Cmd = 'lightprofile' then
+  begin
+    { lightprofile [light shader]: the measured profile of a point light's
+      images (the default light's without a name): the projection's and the
+      falloff's 9 samples from the center to the edge, the roundness, and
+      the images }
+    Profile := Map.PointLightProfile(Args);
+    S := Format('%s: projection %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f (norm %.1f), falloff %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f',
+      [Args, Profile.Projection[0], Profile.Projection[1], Profile.Projection[2], Profile.Projection[3],
+       Profile.Projection[4], Profile.Projection[5], Profile.Projection[6], Profile.Projection[7],
+       Profile.Projection[8], Profile.Norm, Profile.Falloff[0], Profile.Falloff[1], Profile.Falloff[2],
+       Profile.Falloff[3], Profile.Falloff[4], Profile.Falloff[5], Profile.Falloff[6], Profile.Falloff[7],
+       Profile.Falloff[8]]);
+    if Decls.HasDecl(dtMaterial, Args) then
+      S := S + Format(' (images %s, %s)', [Decls.Material(Args).StageImage, Decls.Material(Args).LightFalloffImage]);
+    { the projection image's pixels along its middle row }
+    if Decls.HasDecl(dtMaterial, Args) and (Decls.Material(Args).StageImage <> '') then
+    begin
+      try
+        ProfileImage := EvaluateImageProgram(Decls.Material(Args).StageImage, ikColor);
+      except
+        ProfileImage := nil;
+      end;
+      if ProfileImage <> nil then
+      try
+        S := S + Format('; %s %d x %d, middle row:', [ProfileImage.ClassName, ProfileImage.Width, ProfileImage.Height]);
+        for I := 0 to 8 do
+        begin
+          ProfileColor := ProfileImage.Colors[Min(ProfileImage.Width - 1, I * ProfileImage.Width div 8),
+            ProfileImage.Height div 2, 0];
+          S := S + Format(' %.2f/%.2f/%.2f/%.2f', [ProfileColor.X, ProfileColor.Y, ProfileColor.Z, ProfileColor.W]);
+        end;
+      finally
+        FreeAndNil(ProfileImage);
+      end;
+    end;
+    Console.Print(S);
+    WritelnLog('LightProfile', S);
   end else
   if Cmd = 'triggers' then
   begin

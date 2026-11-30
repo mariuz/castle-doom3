@@ -36,6 +36,11 @@ type
     { A Doom 3 BFG ".resources" container: Stream is the open file, the
       entries' HeaderOffset is where their (uncompressed) data starts. }
     IsResources: Boolean;
+    { The bundled test level's PK4: with Doom 3 BFG data its files don't
+      hide the game's generated binaries of the same name (its
+      lights/squarelight1.tga was the default light's image on BFG data:
+      flat to the edge, every such light too strong away from its middle). }
+    Bundled: Boolean;
     { PK4: the open archive file. }
     Stream: TStream;
     { PK4: the whole archive in memory (a memory mapped file, or the memory
@@ -711,6 +716,7 @@ begin
 
     Source := TDoom3Source.Create;
     Source.Name := AUrlOrFilename;
+    Source.Bundled := Pos('castle_doom3_test.pk4', LowerCase(AUrlOrFilename)) > 0;
     Source.Stream := Stream;
     Source.MapData;
     SourceIndex := FSources.Add(Source);
@@ -975,9 +981,12 @@ var
   Start: TTimerResult;
 begin
   Result := nil;
-  if not FindEntry(APath, Entry) then
+  if (not FindEntry(APath, Entry)) or
+     (FBfg and FSources[Entry.SourceIndex].Bundled and Assigned(BfgConvertHook) and
+      (BfgGenerated(APath) <> '')) then
   begin
-    { Doom 3 BFG: an image or a sound from its generated binary }
+    { Doom 3 BFG: an image or a sound from its generated binary (also
+      when only the bundled test level has a file of that name) }
     if FBfg and Assigned(BfgConvertHook) and (BfgGenerated(APath) <> '') then
       Result := BfgConvertHook(NormalizeD3Path(APath));
     Exit;

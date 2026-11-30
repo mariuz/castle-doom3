@@ -829,6 +829,8 @@ begin
     WriteBfgMd5Anim(Add('generated/anim/models/md5/test/blob_walk.bmd5anim'), TextAnim);
     WriteBfgStatic(Add('generated/rendermodels/models/mapobjects/test/barrel.blwo'), TextStatic);
     WriteBfgImage(Add('generated/images/textures/test/bfgrgba#__0200.bimage'), 1, 0, 2, 2, RgbaPixels);
+    { an image the bundled test level has too (the default light's) }
+    WriteBfgImage(Add('generated/images/lights/squarelight1#__0500.bimage'), 1, 0, 2, 2, RgbaPixels);
     WriteBfgImage(Add('generated/images/textures/test/bfgdiffuse#__0100.bimage'), 8, 2, 4, 4, DiffuseBlock);
     WriteBfgImage(Add('generated/images/textures/test/bfgdiffuse#__1000.bimage'), 7, 3, 4, 4, CoverageBlock);
     WriteBfgImage(Add('generated/images/addnormals/textures/test/bfg_local/heightmap/textures/test/bfg_h/4#__0300.bimage'),
@@ -841,6 +843,8 @@ begin
     WriteBfgResources(IncludeTrailingPathDelimiter(Dir) + '_common.resources', Files);
 
     D3Fs := Fs;
+    { the bundled test level first, like the game mounts it }
+    Check(Fs.AddPk4('../data/base/castle_doom3_test.pk4'), 'mount the bundled test PK4 under the BFG data');
     Check(Fs.AddGameDirectory(Dir), 'mount the .resources container');
     Check(Fs.IsBfg, 'the file system has Doom 3 BFG data');
     { the BFG look, and classic mode's 2004 look on the same data }
@@ -865,7 +869,8 @@ begin
     CheckEquals('sound/test/bfgtone.wav', D3SoundFile('sound/test/bfgtone.ogg'), 'a sound shader''s .ogg is the .wav');
     Maps := Fs.FindFiles('maps/', '.proc');
     try
-      Check((Maps.Count = 1) and (Maps[0] = 'maps/bfgmap.proc'), 'FindFiles lists the binary maps');
+      Check((Maps.Count = 2) and (Maps.IndexOf('maps/bfgmap.proc') >= 0) and (Maps.IndexOf('maps/testmap.proc') >= 0),
+        'FindFiles lists the binary maps (and the bundled test level''s)');
     finally
       Maps.Free;
     end;
@@ -890,6 +895,22 @@ begin
     finally
       Stream.Free;
       FreeAndNil(Img);
+    end;
+    { the bundled test level's file of the same name doesn't hide the
+      game's generated image (the default light's image was the test
+      level's on BFG data); its other files are still there }
+    Stream := Fs.OpenFile('lights/squarelight1.tga');
+    try
+      Check((Stream <> nil) and (Stream.Size = 18 + 2 * 2 * 4),
+        'BFG''s generated image wins over the bundled test level''s file');
+    finally
+      Stream.Free;
+    end;
+    Stream := Fs.OpenFile('textures/test/floor_d.tga');
+    try
+      Check((Stream <> nil) and (Stream.Size = 18 + 128 * 128 * 3), 'the test level''s own images still open');
+    finally
+      Stream.Free;
     end;
     Stream := Fs.OpenFile('textures/test/bfgdiffuse.tga');
     try
