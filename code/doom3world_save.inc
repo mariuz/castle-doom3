@@ -400,11 +400,11 @@ const
   FloorTolerance = 12;
 var
   Mon: TD3Monster;
-  Total, Appeared, Woke, Dead, Alive, Never, Floating, Sunk, Still: Integer;
+  Total, Appeared, Woke, Dead, Alive, Never, Removed, Floating, Sunk, Still: Integer;
   S, Flags, Gaps: String;
 begin
   Total := 0; Appeared := 0; Woke := 0; Dead := 0; Alive := 0; Never := 0;
-  Floating := 0; Sunk := 0; Still := 0;
+  Floating := 0; Sunk := 0; Still := 0; Removed := 0;
   for Mon in FMonsters do
   begin
     if Mon.Model = nil then
@@ -412,7 +412,12 @@ begin
     Inc(Total);
     if not Mon.Appeared then
     begin
-      Inc(Never);
+      { the map took it away before it showed (delta4's third hell knight:
+        a func_remove at the start): nothing to find }
+      if Mon.Removed then
+        Inc(Removed)
+      else
+        Inc(Never);
       Continue;
     end;
     Inc(Appeared);
@@ -423,8 +428,12 @@ begin
     else
       Inc(Alive);
   end;
-  WritelnLog('Monsters', 'Monsters: %d in the map, %d appeared (%d never shown), %d woke, %d dead, %d alive',
-    [Total, Appeared, Never, Woke, Dead, Alive]);
+  if Removed > 0 then
+    S := Format(', %d removed by the map before they showed', [Removed])
+  else
+    S := '';
+  WritelnLog('Monsters', 'Monsters: %d in the map, %d appeared (%d never shown%s), %d woke, %d dead, %d alive',
+    [Total, Appeared, Never, S, Woke, Dead, Alive]);
   for Mon in FMonsters do
   begin
     if (Mon.Model = nil) or not Mon.Appeared then
@@ -469,7 +478,7 @@ begin
     [Floating, Sunk, Still]);
   S := '';
   for Mon in FMonsters do
-    if (Mon.Model <> nil) and not Mon.Appeared then
+    if (Mon.Model <> nil) and not Mon.Appeared and not Mon.Removed then
       S := S + ' ' + Mon.Model.Entity.Name;
   if S <> '' then
     WritelnLog('Monsters', 'Monsters never shown:%s', [S]);
