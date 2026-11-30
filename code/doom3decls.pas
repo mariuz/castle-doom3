@@ -305,6 +305,9 @@ function D3SoundFile(const Path: String): String;
 
 var
   Decls: TD3DeclManager;
+  { .ogg sounds are decoded by Doom3Vorbis (set from env CD3_NATIVE_VORBIS,
+    on unless it is 0) }
+  NativeVorbis: Boolean = True;
 
 implementation
 
@@ -695,7 +698,14 @@ function D3SoundFile(const Path: String): String;
 begin
   Result := ChangeFileExt(Path, '.ogg');
   if D3Fs.FileExists(Result) then
+  begin
+    { decoded by the port itself (Doom3Vorbis) and read as a WAV file:
+      "<name>.ogg.wav"; env CD3_NATIVE_VORBIS=0 leaves the .ogg to the
+      engine's Vorbis library }
+    if NativeVorbis then
+      Result := Result + '.wav';
     Exit;
+  end;
   Result := Path;
   if D3Fs.FileExists(Result) then
     Exit;
@@ -1846,6 +1856,7 @@ begin
 end;
 
 initialization
+  NativeVorbis := GetEnvironmentVariable('CD3_NATIVE_VORBIS') <> '0';
   Decls := TD3DeclManager.Create;
 finalization
   FreeAndNil(Decls);

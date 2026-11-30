@@ -4792,6 +4792,121 @@ def barrel_texture():
 # --------------------------------------------------------------------------
 # Sounds
 
+class _OggBits:
+    """Vorbis packs bits from the low bit of each byte."""
+    def __init__(self):
+        self.out = bytearray()
+        self.cur = 0
+        self.n = 0
+
+    def write(self, value, bits):
+        for i in range(bits):
+            self.cur |= ((value >> i) & 1) << self.n
+            self.n += 1
+            if self.n == 8:
+                self.out.append(self.cur)
+                self.cur = 0
+                self.n = 0
+
+    def code(self, value, bits):
+        """A Huffman code: its first (top) bit first."""
+        for i in range(bits - 1, -1, -1):
+            self.write((value >> i) & 1, 1)
+
+    def bytes(self):
+        if self.n:
+            return bytes(self.out) + bytes([self.cur])
+        return bytes(self.out)
+
+
+def _ogg_crc(data):
+    crc = 0
+    for b in data:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04c11db7) & 0xffffffff if crc & 0x80000000 else (crc << 1) & 0xffffffff
+    return crc
+
+
+def _ogg_page(packets, granule, serial, seq, flags):
+    segs = bytearray()
+    for p in packets:
+        n = len(p)
+        while n >= 255:
+            segs.append(255)
+            n -= 255
+        segs.append(n)
+    body = b''.join(packets)
+    head = b'OggS' + bytes([0, flags]) + struct.pack('<qIII', granule, serial, seq, 0) + bytes([len(segs)]) + bytes(segs)
+    crc = _ogg_crc(head + body)
+    return head[:22] + struct.pack('<I', crc) + head[26:] + body
+
+
+def ogg_vorbis_tone(blocks=10, line=10, rate=22050):
+    """A small Ogg Vorbis file made by hand (no encoder): mono, blocks of 256
+    samples, a flat floor of 1 and one spectral line of 7 / 64 in every
+    block: a tone of (line + 0.5) / 256 cycles a sample. For the port's own
+    decoder (code/doom3vorbis.pas): the game needs no Vorbis library."""
+    def header(kind):
+        return bytes([kind]) + b'vorbis'
+
+    # identification: version 0, 1 channel, the rate, no bitrates, blocks of 2^8
+    ident = header(1) + struct.pack('<IBIiii', 0, 1, rate, 0, 0, 0) + bytes([0x88, 1])
+    vendor = b'castle-doom3 test'
+    comment = header(3) + struct.pack('<I', len(vendor)) + vendor + struct.pack('<I', 0) + bytes([1])
+
+    b = _OggBits()
+    b.write(2 - 1, 8)                      # 2 codebooks
+    # book 0: the residue's classifications (2 entries, 1 bit each)
+    b.write(0x564342, 24); b.write(1, 16); b.write(2, 24)
+    b.write(0, 1); b.write(0, 1)           # not ordered, not sparse
+    for _ in range(2):
+        b.write(1 - 1, 5)
+    b.write(0, 4)                          # no vectors
+    # book 1: the residue's values (16 entries of 4 bits: (entry - 8) / 64)
+    b.write(0x564342, 24); b.write(1, 16); b.write(16, 24)
+    b.write(0, 1); b.write(0, 1)
+    for _ in range(16):
+        b.write(4 - 1, 5)
+    b.write(1, 4)                          # lookup type 1
+    b.write(0x80000000 | (782 << 21) | 8, 32)   # minimum -8 / 64
+    b.write((782 << 21) | 1, 32)           # delta 1 / 64
+    b.write(4 - 1, 4); b.write(0, 1)       # 4 bit values, no sequence
+    for v in range(16):
+        b.write(v, 4)
+    b.write(0, 6); b.write(0, 16)          # one time domain transform (a placeholder)
+    # one floor of type 1: no partitions, multiplier 1, the points 0 and 128
+    b.write(0, 6); b.write(1, 16); b.write(0, 5); b.write(0, 2); b.write(7, 4)
+    # one residue of type 1: lines 0..128 in one partition, 2 classes (0: nothing, 1: book 1)
+    b.write(0, 6); b.write(1, 16); b.write(0, 24); b.write(128, 24); b.write(128 - 1, 24)
+    b.write(2 - 1, 6); b.write(0, 8)
+    b.write(0, 3); b.write(0, 1)
+    b.write(1, 3); b.write(0, 1)
+    b.write(1, 8)
+    # one mapping: one submap, no coupling, floor 0, residue 0
+    b.write(0, 6); b.write(0, 16); b.write(0, 1); b.write(0, 1); b.write(0, 2)
+    b.write(0, 8); b.write(0, 8); b.write(0, 8)
+    # one mode: short blocks, mapping 0
+    b.write(0, 6); b.write(0, 1); b.write(0, 16); b.write(0, 16); b.write(0, 8)
+    b.write(1, 1)                          # framing
+    setup = header(5) + b.bytes()
+
+    a = _OggBits()
+    a.write(0, 1)                          # an audio packet (the one mode needs no bits)
+    a.write(1, 1); a.write(255, 8); a.write(255, 8)   # the floor: 1 everywhere
+    a.code(1, 1)                           # the partition's class: 1
+    for k in range(128):
+        a.code(15 if k == line else 8, 4)  # 7 / 64 at the line, 0 elsewhere
+    audio = a.bytes()
+
+    serial = 0x43443333
+    pages = [_ogg_page([ident], 0, serial, 0, 2), _ogg_page([comment, setup], 0, serial, 1, 0)]
+    for i in range(blocks):
+        # the first block gives no samples, each next one half a block
+        pages.append(_ogg_page([audio], i * 128, serial, 2 + i, 4 if i == blocks - 1 else 0))
+    return b''.join(pages)
+
+
 def wav(samples, rate=22050):
     buf = io.BytesIO()
     w = wave.open(buf, 'wb')
@@ -4810,6 +4925,8 @@ def sounds():
     hum = [0.35 * math.sin(2 * math.pi * 55 * i / rate) + 0.2 * math.sin(2 * math.pi * 110 * i / rate)
            + 0.08 * math.sin(2 * math.pi * 165 * i / rate) for i in range(n)]
     add('sound/test/hum.wav', wav(hum, rate))
+    # an Ogg Vorbis file (the retail sounds are .ogg): decoded by the port itself
+    add('sound/test/tone.ogg', ogg_vorbis_tone())
     # door: a pneumatic hiss with a falling clank
     n = int(rate * 0.9)
     rnd = random.Random(7)

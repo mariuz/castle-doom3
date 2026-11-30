@@ -14,7 +14,7 @@ uses
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
-  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, CastleFilesUtils,
+  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
@@ -85,6 +85,109 @@ begin
     Check(L.AtEnd, 'lexer: at end');
   finally
     L.Free;
+  end;
+end;
+
+{ The port's own Ogg Vorbis decoder (Doom3Vorbis) on the test level's
+  hand made file (a tone: one spectral line of 7 / 64 in blocks of 256
+  samples; libvorbis decodes it to the same samples), and how sounds
+  reach it: D3SoundFile names an .ogg "<name>.ogg.wav", which the file
+  system serves as a WAV file. }
+procedure TestVorbis;
+const
+  { the first samples, as libvorbis decodes them too }
+  First: array [0..7] of Integer = (2839, 3302, 3548, 3561, 3342, 2907, 2284, 1516);
+var
+  S: TStream;
+  Mem: TMemoryStream;
+  Bytes: array of Byte;
+  Pcm: TVorbisPcm;
+  Channels, Rate, I, Peak, Crossings: Integer;
+  Raised: Boolean;
+
+  function WordAt(const Offset: Integer): Integer;
+  begin
+    Result := Bytes[Offset] or (Bytes[Offset + 1] shl 8);
+  end;
+
+  function SampleAt(const Index: Integer): Integer;
+  begin
+    Result := SmallInt(WordAt(44 + Index * 2));
+  end;
+
+begin
+  Check(D3Fs.FileExists('sound/test/tone.ogg'), 'the test level has an Ogg Vorbis file');
+  CheckEquals('sound/test/tone.ogg.wav', D3SoundFile('sound/test/tone.wav'),
+    'a sound''s .ogg is named as the WAV file it is decoded to');
+  Check(D3Fs.FileExists('sound/test/tone.ogg.wav'), 'which exists for the file system');
+  Check(not D3Fs.FileExists('sound/test/hum.ogg.wav'), 'not without the .ogg');
+  CheckEquals('sound/test/hum.wav', D3SoundFile('sound/test/hum.wav'), 'a .wav without an .ogg stays');
+  NativeVorbis := False;
+  CheckEquals('sound/test/tone.ogg', D3SoundFile('sound/test/tone.wav'), 'CD3_NATIVE_VORBIS=0: the .ogg itself');
+  NativeVorbis := True;
+
+  S := D3Fs.OpenFile('sound/test/tone.ogg.wav');
+  try
+    Check(S <> nil, 'the .ogg opens as a WAV file');
+    if S <> nil then
+    begin
+      CheckEquals(44 + 1152 * 2, S.Size, '9 half blocks of 128 samples, 16 bit (the first block gives none)');
+      SetLength(Bytes, S.Size);
+      S.ReadBuffer(Bytes[0], S.Size);
+      Check((Bytes[0] = Ord('R')) and (Bytes[8] = Ord('W')) and (Bytes[36] = Ord('d')), 'a RIFF WAVE file');
+      CheckEquals(1, WordAt(22), 'mono');
+      CheckEquals(22050, WordAt(24) or (WordAt(26) shl 16), 'the rate');
+      CheckEquals(16, WordAt(34), '16 bit');
+      Peak := 0;
+      Crossings := 0;
+      for I := 0 to 1151 do
+      begin
+        Peak := Max(Peak, Abs(SampleAt(I)));
+        if (I > 0) and ((SampleAt(I) < 0) <> (SampleAt(I - 1) < 0)) then
+          Inc(Crossings);
+      end;
+      CheckNear(7 / 64 * 32767, Peak, 'the tone''s amplitude: 7 / 64', 2);
+      { (line + 0.5) / 128 half cycles a sample: 10.5 / 128 * 1152 = 94.5 }
+      Check(Abs(Crossings - 92) <= 6, Format('the tone''s frequency (%d zero crossings)', [Crossings]));
+      for I := 0 to High(First) do
+        CheckNear(First[I], SampleAt(I), Format('sample %d like libvorbis', [I]), 1);
+    end;
+  finally
+    S.Free;
+  end;
+
+  { the decoder itself; damaged data raises or ends early, never crashes }
+  S := D3Fs.OpenFile('sound/test/tone.ogg');
+  Mem := TMemoryStream.Create;
+  try
+    Mem.CopyFrom(S, S.Size);
+    DecodeOggVorbis(Mem.Memory, Mem.Size, Channels, Rate, Pcm);
+    CheckEquals(1, Channels, 'decoded channels');
+    CheckEquals(22050, Rate, 'decoded rate');
+    CheckEquals(1152, Length(Pcm), 'decoded samples');
+    { cut inside the audio: the samples of the whole pages before }
+    DecodeOggVorbis(Mem.Memory, Mem.Size - 200, Channels, Rate, Pcm);
+    Check((Length(Pcm) > 0) and (Length(Pcm) < 1152), 'a file cut off gives the samples before the cut');
+    Raised := False;
+    try
+      DecodeOggVorbis(Mem.Memory, 40, Channels, Rate, Pcm);
+    except
+      on EDoom3Vorbis do
+        Raised := True;
+    end;
+    Check(Raised, 'a file without its headers raises');
+    Raised := False;
+    PByte(Mem.Memory)[29] := Ord('x');
+    try
+      DecodeOggVorbis(Mem.Memory, Mem.Size, Channels, Rate, Pcm);
+    except
+      on EDoom3Vorbis do
+        Raised := True;
+    end;
+    Check(Raised, 'not a Vorbis stream raises');
+  finally
+    Mem.Free;
+    S.Free;
   end;
 end;
 
@@ -190,7 +293,7 @@ var
   S: TStream;
   Maps: TStringList;
 begin
-  CheckEquals(124, D3Fs.FileCount, 'PK4 file count');
+  CheckEquals(125, D3Fs.FileCount, 'PK4 file count');
   Check(D3Fs.FileExists('maps/testmap.proc'), 'maps/testmap.proc exists');
   Check(D3Fs.FileExists('MAPS\TestMap.PROC'), 'lookups are case-insensitive, accept backslashes');
   Check(not D3Fs.FileExists('maps/mars_city1.proc'), 'no Doom 3 data in the test PK4');
@@ -8686,6 +8789,7 @@ var
   B: TD3BrushEntity;
   Found: Boolean;
   Mon: TD3Monster;
+  Saved: String;
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -8793,6 +8897,44 @@ begin
       Check(not B.Scene.Collides, 'it doesn''t collide');
       CheckNear(460, CgeToD3(B.Scene.Translation).X, 'setOrigin placed it', 1);
     end;
+
+    { a saved game has what scripts spawned: after a load (the map loaded
+      and spawned again) they are there again, with the same handles, where
+      they were, and ignoreDamage holds (static_ai_1 takes damage again
+      above: its script ignores it once more) }
+    for Mon in Game.Monsters do
+      if Mon.Model.Entity.Name = 'static_ai_1' then
+        Mon.NoDamage := True;
+    Monsters := Game.Monsters.Count;
+    Emitters := Game.EmitterEntities.Count;
+    Saved := Game.SaveState('testmap');
+    Check(Pos('spawned'#9, Saved) > 0, 'the saved game lists the spawned entities');
+    FreeAndNil(Game);
+    Check(Map.LoadMap('testmap'), 'load testmap again for the saved game');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Check(Game.FindEntity('static_ai_1') = nil, 'a fresh spawn has no spawned entities');
+    Check(Game.RestoreState(Saved), 'restore the saved game with spawned entities');
+    Check(Game.FindEntity('static_ai_1') <> nil, 'the spawned AI is there again');
+    if Game.FindEntity('static_ai_1') <> nil then
+    begin
+      Check(Map.FindModelEntity('static_ai_1') <> nil, 'built again (a model entity)');
+      CheckEquals(Monsters, Game.Monsters.Count, 'the same monsters');
+      if Map.FindModelEntity('static_ai_1') <> nil then
+        CheckNear(460, CgeToD3(Map.FindModelEntity('static_ai_1').Holder.Translation).X, 'where it was', 1);
+      Found := False;
+      for Mon in Game.Monsters do
+        if (Mon.Model.Entity.Name = 'static_ai_1') and (Mon.Actor <> nil) and Mon.NoDamage then
+          Found := True;
+      Check(Found, 'a monster with its AI script that still ignores damage');
+    end;
+    CheckEquals(Emitters, Game.EmitterEntities.Count, 'the spawned emitter is there again');
+    Check(Map.FindBrush('static_spawned_1') <> nil, 'the spawned static model is there again');
+    if Map.FindBrush('static_spawned_1') <> nil then
+      CheckNear(460, CgeToD3(Map.FindBrush('static_spawned_1').Scene.Translation).X, 'where it was', 1);
+    Game.Update(0.05, Eye);
+    Game.Update(0.05, Eye);
+    Check(True, 'the game runs on after the load');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
@@ -9349,6 +9491,7 @@ begin
   TestLexer;
   TestFiles;
   TestInflate;
+  TestVorbis;
   TestDecls;
   TestStringsAndSoundFiles;
   TestGuiLists;
