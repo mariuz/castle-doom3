@@ -1274,6 +1274,7 @@ begin
   LoadProfileStart;
   if SamplerWanted then
     SamplerStart;
+  HangWatchStart;
   { keep the current level when the new one doesn't exist }
   if not TDoom3Map.MapExists(AMapName) then
   begin
@@ -6958,6 +6959,7 @@ var
   PartTimer: TTimerResult;
   AlwaysRunScale: Single;
 begin
+  HangWatchBeat;
   inherited Update(SecondsPassed, HandleInput);
   if FGame = nil then
     Exit;
