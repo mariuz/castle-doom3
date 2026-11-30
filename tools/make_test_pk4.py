@@ -3027,6 +3027,18 @@ entityDef test_xray_blob {
 	"skin_head_xray"		"skins/test/blob_xray"
 }
 
+entityDef monster_test_static {
+	"editor_usage"			"An AI with a static model (a script spawns it): its script object runs."
+	"spawnclass"			"idAI"
+	"scriptobject"			"monster_test_static"
+	"model"					"models/mapobjects/test/barrel.lwo"
+	"use_combat_bbox"		"1"
+	"mins"					"-24 -24 -24"
+	"maxs"					"24 24 24"
+	"health"				"30"
+	"team"					"1"
+}
+
 entityDef test_spawn_emitter {
 	"editor_usage"			"A particle emitter scripts spawn (like Doom 3's wraith_spawneffect)."
 	"spawnclass"			"idSpawnableEntity"
@@ -4920,6 +4932,8 @@ scriptEvent void    startSpline( entity spline );
 
 // AI events (idAI)
 scriptEvent void    setState( string name );
+scriptEvent void    ignoreDamage();
+scriptEvent void    allowDamage();
 scriptEvent void    setNextState( string name );
 scriptEvent void    animState( float channel, string stateFunction, float blendFrames );
 scriptEvent float   inAnimState( float channel, string stateFunc );
@@ -5502,6 +5516,36 @@ void monster_test::Legs_Walk() {
 // launch_missile throws it), the second time with attackMissile.
 float ranged_shots;
 float next_ranged_shot;
+
+// an AI on a static model that a script spawns (like Doom 3's
+// monster_boss_guardian_spawner): nothing hurts it until it is told to
+// take damage
+object monster_test_static : monster_test {
+    void init();
+    void state_Idle();
+};
+
+void monster_test_static::init() {
+    ignoreDamage();
+    setState( "state_Idle" );
+}
+
+void monster_test_static::state_Idle() {
+    while( 1 ) {
+        waitFrame();
+    }
+}
+
+void test_spawn_static_ai() {
+    entity e;
+    sys.setSpawnArg( "name", "static_ai_1" );
+    e = sys.spawn( "monster_test_static" );
+    e.setOrigin( '460 -160 40' );
+}
+
+void test_static_ai_allow() {
+    $static_ai_1.allowDamage();
+}
 
 object monster_test_ranged : monster_test {
     void    state_Begin();

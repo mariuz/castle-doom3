@@ -122,8 +122,13 @@ begin
     if (Mon.State = msDead) or (Mon.Health <= 0) or (Mon.Model = nil) or Mon.Model.Hidden or
        not Mon.Model.Holder.Exists or Mon.Model.Dormant then
       Continue;
+    { nothing hurts it (ignoreDamage: the guardian) }
+    if Mon.NoDamage then
+      Continue;
     if Mon.Actor <> nil then
-      Awake := Mon.Actor.HasEnemy
+      { an AI on a static model has no enemy of its own (the guardian's
+        spawner: the thing to shoot while it shows) }
+      Awake := Mon.Actor.HasEnemy or (Mon.Model.Instance.Model.Meshes.Count = 0)
     else
       Awake := Mon.State in [msChase, msAttack];
     { the hunt shoots its monster asleep too }
