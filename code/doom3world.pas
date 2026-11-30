@@ -1086,6 +1086,7 @@ type
     { movers scripts spawned (comm1's pipes), for the log }
     FSpawnedMovers: Integer;
     FSpawnedEmitters, FSpawnedStatics: Integer;
+    FStreamedSounds: Integer;
     { what scripts spawned (sys.spawn; not owned: the map's entities), in
       that order, and the names of those removed since (lowercase): saved
       games make them again }
@@ -2218,7 +2219,7 @@ uses
   CastleLog, CastleUtils, CastleQuaternions,
   Generics.Defaults,
   CastleShapes, CastleTriangles,
-  Doom3Files, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
+  Doom3Files, Doom3VorbisSound, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
   Doom3AF, Doom3Images, Doom3LightEffects, Doom3Settings,
   CastleInternalSoundFile;
 
@@ -2643,6 +2644,7 @@ begin
   FSpawnedMovers := 0;
   FSpawnedEmitters := 0;
   FSpawnedStatics := 0;
+  FStreamedSounds := 0;
   FScriptSpawned.Clear;
   FRemovedSpawned.Clear;
   FPortalSky := nil;
@@ -2773,6 +2775,14 @@ begin
   if D3Fs.FileExists(Shader.Files[I]) then
   begin
     Result := TCastleSound.Create(nil);
+    { music and long loops are decoded while they play }
+    Result.Stream := D3SoundStreamed(Shader.Files[I]);
+    if Result.Stream then
+    begin
+      Inc(FStreamedSounds);
+      if FStreamedSounds <= 3 then
+        WritelnLog('Doom3World', 'Sound "%s" is streamed (%d KB)', [Shader.Files[I], D3Fs.FileSize(Shader.Files[I]) div 1024]);
+    end;
     Result.Url := D3FsUrl(Shader.Files[I]);
     Result.ReferenceDistance := Max(1, Shader.MinDistance) * MetersToUnits;
     Result.MaxDistance := Max(Shader.MinDistance + 1, Shader.MaxDistance) * MetersToUnits;

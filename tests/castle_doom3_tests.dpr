@@ -14,7 +14,7 @@ uses
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
-  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, CastleFilesUtils,
+  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
@@ -102,8 +102,12 @@ var
   Mem: TMemoryStream;
   Bytes: array of Byte;
   Pcm: TVorbisPcm;
-  Channels, Rate, I, Peak, Crossings: Integer;
-  Raised: Boolean;
+  Channels, Rate, I, Peak, Crossings, Got, Total: Integer;
+  Raised, Same: Boolean;
+  Vorbis: TVorbisStream;
+  Part: array of SmallInt;
+  SoundFile: TSoundFile;
+  Streamed: TStreamedSoundFile;
 
   function WordAt(const Offset: Integer): Integer;
   begin
@@ -117,10 +121,17 @@ var
 
 begin
   Check(D3Fs.FileExists('sound/test/tone.ogg'), 'the test level has an Ogg Vorbis file');
-  CheckEquals('sound/test/tone.ogg.wav', D3SoundFile('sound/test/tone.wav'),
-    'a sound''s .ogg is named as the WAV file it is decoded to');
-  Check(D3Fs.FileExists('sound/test/tone.ogg.wav'), 'which exists for the file system');
-  Check(not D3Fs.FileExists('sound/test/hum.ogg.wav'), 'not without the .ogg');
+  CheckEquals('sound/test/tone.ogg.d3ogg', D3SoundFile('sound/test/tone.wav'),
+    'a sound''s .ogg is named for the port''s decoder');
+  Check(D3Fs.FileExists('sound/test/tone.ogg.d3ogg'), 'which exists for the file system');
+  Check(D3Fs.FileExists('sound/test/tone.ogg.wav'), 'and as the WAV file it decodes to');
+  Check(not D3Fs.FileExists('sound/test/hum.ogg.wav') and not D3Fs.FileExists('sound/test/hum.ogg.d3ogg'),
+    'not without the .ogg');
+  CheckEquals(D3Fs.FileSize('sound/test/tone.ogg'), D3Fs.FileSize('sound/test/tone.ogg.d3ogg'),
+    'its size is the .ogg''s');
+  Check(D3Fs.FileSize('sound/test/tone.ogg') > 1000, 'the .ogg''s size is known');
+  Check(not D3SoundStreamed('sound/test/tone.ogg.d3ogg'), 'a short sound is loaded whole');
+  Check(D3StreamedSoundSize >= 100 * 1024, 'long ones (music, long loops) are streamed');
   CheckEquals('sound/test/hum.wav', D3SoundFile('sound/test/hum.wav'), 'a .wav without an .ogg stays');
   NativeVorbis := False;
   CheckEquals('sound/test/tone.ogg', D3SoundFile('sound/test/tone.wav'), 'CD3_NATIVE_VORBIS=0: the .ogg itself');
@@ -188,6 +199,73 @@ begin
   finally
     Mem.Free;
     S.Free;
+  end;
+
+  { streaming: the samples a few at a time are the whole file's, a rewind
+    starts again (a loop), and the stream keeps only a few blocks }
+  S := D3Fs.OpenFile('sound/test/tone.ogg');
+  Mem := TMemoryStream.Create;
+  Vorbis := nil;
+  try
+    Mem.CopyFrom(S, S.Size);
+    DecodeOggVorbis(Mem.Memory, Mem.Size, Channels, Rate, Pcm);
+    Vorbis := TVorbisStream.Create(Mem.Memory, Mem.Size);
+    CheckEquals(1152, Vorbis.TotalSamples, 'the stream knows its length');
+    SetLength(Part, 100);
+    Total := 0;
+    Same := True;
+    repeat
+      Got := Vorbis.Read(@Part[0], 100);
+      for I := 0 to Got - 1 do
+        if (Total + I > High(Pcm)) or (Part[I] <> Pcm[Total + I]) then
+          Same := False;
+      Inc(Total, Got);
+    until Got = 0;
+    CheckEquals(1152, Total, 'read 100 samples at a time: all of them');
+    Check(Same, 'the same samples as decoded at once');
+    CheckEquals(0, Vorbis.Read(@Part[0], 100), 'nothing after the end');
+    Vorbis.Rewind;
+    CheckEquals(100, Vorbis.Read(@Part[0], 100), 'after a rewind it reads again');
+    Same := True;
+    for I := 0 to 99 do
+      if Part[I] <> Pcm[I] then
+        Same := False;
+    Check(Same, 'from the start');
+  finally
+    Vorbis.Free;
+    Mem.Free;
+    S.Free;
+  end;
+
+  { the engine's sound loading reads it: whole (TSoundFile) and as a
+    stream (TStreamedSoundFile, what a streamed sound's source reads from
+    its thread) }
+  SoundFile := TSoundFile.Create(D3FsUrl('sound/test/tone.ogg.d3ogg'));
+  try
+    CheckEquals(1, SoundFile.Channels, 'the engine loads the .ogg: channels');
+    CheckEquals(1152 * 2, SoundFile.DataSize, 'its samples');
+    CheckNear(1152 / 22050, SoundFile.Duration, 'its duration', 0.001);
+    Check(SmallInt(PWord(SoundFile.Data)^) = 2839, 'its first sample');
+  finally
+    SoundFile.Free;
+  end;
+  Streamed := TStreamedSoundFile.Create(D3FsUrl('sound/test/tone.ogg.d3ogg'));
+  try
+    SetLength(Part, 2000);
+    { an odd number of bytes: a sample is split over two reads }
+    CheckEquals(333, Streamed.Read(Part[0], 333), 'a streamed read of 333 bytes');
+    CheckEquals(1152 * 2 - 333, Streamed.Read(PByte(@Part[0])[333], 4000), 'the rest');
+    Same := True;
+    for I := 0 to 1151 do
+      if Part[I] <> Pcm[I] then
+        Same := False;
+    Check(Same, 'the streamed samples are the decoded ones');
+    CheckEquals(0, Streamed.Read(Part[0], 100), 'the end');
+    Streamed.Rewind;
+    CheckEquals(200, Streamed.Read(Part[0], 200), 'rewound for a loop');
+    Check(Part[0] = Pcm[0], 'from the first sample');
+  finally
+    Streamed.Free;
   end;
 end;
 

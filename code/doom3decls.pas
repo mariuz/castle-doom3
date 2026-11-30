@@ -699,11 +699,11 @@ begin
   Result := ChangeFileExt(Path, '.ogg');
   if D3Fs.FileExists(Result) then
   begin
-    { decoded by the port itself (Doom3Vorbis) and read as a WAV file:
-      "<name>.ogg.wav"; env CD3_NATIVE_VORBIS=0 leaves the .ogg to the
-      engine's Vorbis library }
+    { decoded by the port itself (Doom3Vorbis, as a sound format of the
+      engine: Doom3VorbisSound): "<name>.ogg.d3ogg"; env
+      CD3_NATIVE_VORBIS=0 leaves the .ogg to the engine's Vorbis library }
     if NativeVorbis then
-      Result := Result + '.wav';
+      Result := Result + '.d3ogg';
     Exit;
   end;
   Result := Path;
