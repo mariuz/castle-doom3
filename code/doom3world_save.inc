@@ -831,7 +831,8 @@ begin
       places, like the bindings) }
     for T in FTriggers do
       if (T.Master <> nil) or (T.Entity.Value('bind') <> '') then
-        Add(['tbind', T.Entity.Name, NameOfTransform(T.Master), SaveVec(T.Box.Data[0]), SaveVec(T.Box.Data[1])]);
+        Add(['tbind', T.Entity.Name, NameOfTransform(T.Master), SaveVec(T.Box.Data[0]), SaveVec(T.Box.Data[1]),
+          SaveText(T.Joint), IntToStr(Ord(T.Oriented))]);
     for Mov in FMovers do
       Add(['door', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.State)), SaveFloat(Mov.Progress), SaveFloat(Mov.Timer),
         IntToStr(Ord(Mov.Running)), SaveFloat(Mov.Angle), SaveFloat(Mov.Time)]);
@@ -1040,7 +1041,8 @@ begin
                 BindTrigger(T.Entity, nil)
               else
               if TransformOf(Field(2)) <> nil then
-                BindTrigger(T.Entity, TransformOf(Field(2)));
+                BindTrigger(T.Entity, TransformOf(Field(2)), FMap.FindModelEntity(Field(2)),
+                  LoadText(Field(5)), FieldInt(6) <> 0);
             end;
         'sbind':
           begin
