@@ -325,6 +325,12 @@ type
     Kind: TD3TriggerKind;
     { Volume in CGE coordinates. }
     Box: TBox3D;
+    { "bind": the volume rides with this entity's transformation (nil:
+      none); the volume and the master's transformation at bind time, and
+      the master's when the volume was last placed }
+    Master: TCastleTransform;
+    BoxBase: TBox3D;
+    MasterStart, LastMaster: TMatrix4;
     { trigger_hurt: its def_damage }
     DamageDefName: String;
     { Seconds before firing the targets ("delay"), between firings ("wait",
@@ -7375,9 +7381,15 @@ var
   Mon: TD3Monster;
   S: TD3Speaker;
   SL: TD3ScriptLight;
+  Trig: TD3Trigger;
 begin
   if (FScriptSpawned.IndexOf(E) >= 0) and (FRemovedSpawned.IndexOf(LowerCase(E.Name)) < 0) then
     FRemovedSpawned.Add(LowerCase(E.Name));
+  { a trigger volume bound to it stays where it is }
+  if TransformOf(E.Name) <> nil then
+    for Trig in FTriggers do
+      if Trig.Master = TransformOf(E.Name) then
+        Trig.Master := nil;
   SL := ScriptLightOf(E.Name);
   if SL <> nil then
   begin
@@ -14139,10 +14151,25 @@ end;
 procedure TD3Game.SpawnBindings;
 var
   E: TD3MapEntity;
-  N: Integer;
+  N, BoundTriggers: Integer;
+  T: TD3Trigger;
 begin
   if FMap.MapFile = nil then
     Exit;
+  { trigger volumes ride with their masters (idTrigger bound to a mover:
+    le_hell_post's teleporter traps come down onto the bridge) }
+  BoundTriggers := 0;
+  for T in FTriggers do
+    if (T.Entity.Value('bind') <> '') and (TransformOf(T.Entity.Value('bind')) <> nil) then
+    begin
+      T.Master := TransformOf(T.Entity.Value('bind'));
+      T.BoxBase := T.Box;
+      T.MasterStart := T.Master.Transform;
+      T.LastMaster := T.MasterStart;
+      Inc(BoundTriggers);
+    end;
+  if BoundTriggers > 0 then
+    WritelnLog('Doom3World', 'Trigger volumes bound to movers: %d', [BoundTriggers]);
   { lights ride with their masters (FLightBindings); other entities that
     aren't brushes or models are not bound }
   for E in FMap.MapFile.Entities do
@@ -14179,6 +14206,7 @@ end;
 
 procedure TD3Game.UpdateLightBindings;
 var
+  T: TD3Trigger;
   I: Integer;
   M, Delta, Inv, InvDelta: TMatrix4;
 begin
@@ -14197,6 +14225,17 @@ begin
     FMap.SetLightPose(FLightBindings[I].Light, Delta.MultPoint(FLightBindings[I].Location0),
       FLightBindings[I].Matrix0 * InvDelta);
   end;
+  { the trigger volumes: the box of the moved volume }
+  for T in FTriggers do
+    if T.Master <> nil then
+    begin
+      M := T.Master.Transform;
+      if TMatrix4.Equals(M, T.LastMaster, 0.0001) then
+        Continue;
+      T.LastMaster := M;
+      if T.MasterStart.TryInverse(Inv) then
+        T.Box := T.BoxBase.Transform(M * Inv);
+    end;
 end;
 
 procedure TD3Game.UpdateBindings;
