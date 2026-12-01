@@ -5029,6 +5029,7 @@ scriptEvent void    setModel( string modelName );
 scriptEvent void    remove();
 scriptEvent void    bind( entity master );
 scriptEvent void    unbind();
+scriptEvent void    bindToJoint( entity master, string boneName, float rotateWithMaster );
 scriptEvent void    show();
 scriptEvent void    hide();
 scriptEvent void    setShaderParm( float parm, float value );
@@ -5378,6 +5379,11 @@ void test_spawn_light() {
 // a trigger volume bound by a script: it rides with the lift from then on
 void test_bind_trigger() {
     $trigger_flashlight_1.bind( $lift_1 );
+}
+
+// ... and to a joint of a model: it rides with the walker's body
+void test_bind_trigger_joint() {
+    $trigger_flashlight_1.bindToJoint( $test_walker_1, "body", 0 );
 }
 
 void test_unbind_trigger() {

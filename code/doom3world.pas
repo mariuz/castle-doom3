@@ -331,6 +331,11 @@ type
     Master: TCastleTransform;
     BoxBase: TBox3D;
     MasterStart, LastMaster: TMatrix4;
+    { bound to a joint of the master's md5 model ("bindToJoint"): it rides
+      with the joint; Oriented: with its rotation too, else only its place }
+    JointModel: TObject;
+    Joint: String;
+    Oriented: Boolean;
     { trigger_hurt: its def_damage }
     DamageDefName: String;
     { Seconds before firing the targets ("delay"), between firings ("wait",
@@ -1366,7 +1371,11 @@ type
     { A trigger volume's "bind" (the map's key, a script's bind event):
       it rides with Master from where the two are now; nil unbinds it
       (the volume stays). False when the entity has no trigger volume. }
-    function BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform): Boolean;
+    function BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform;
+      const Model: TD3ModelEntity = nil; const JointName: String = ''; const Oriented: Boolean = True): Boolean;
+    { what a bound trigger volume rides with: the master's transformation,
+      or its joint's in the map }
+    function TriggerMasterMatrix(const T: TD3Trigger): TMatrix4;
     function TransformOf(const AName: String): TCastleTransform;
     function FindBinding(const Child: TCastleTransform): TD3Binding;
     procedure Bind(const Child, Parent: TCastleTransform);
@@ -7393,7 +7402,10 @@ begin
   if TransformOf(E.Name) <> nil then
     for Trig in FTriggers do
       if Trig.Master = TransformOf(E.Name) then
+      begin
         Trig.Master := nil;
+        Trig.JointModel := nil;
+      end;
   SL := ScriptLightOf(E.Name);
   if SL <> nil then
   begin
@@ -14165,7 +14177,8 @@ begin
   BoundTriggers := 0;
   for T in FTriggers do
     if (T.Entity.Value('bind') <> '') and (TransformOf(T.Entity.Value('bind')) <> nil) and
-       BindTrigger(T.Entity, TransformOf(T.Entity.Value('bind'))) then
+       BindTrigger(T.Entity, TransformOf(T.Entity.Value('bind')), FMap.FindModelEntity(T.Entity.Value('bind')),
+         T.Entity.Value('bindToJoint'), T.Entity.BoolValue('bindOrientated', True)) then
       Inc(BoundTriggers);
   if BoundTriggers > 0 then
     WritelnLog('Doom3World', 'Trigger volumes bound to movers: %d', [BoundTriggers]);
@@ -14203,19 +14216,46 @@ begin
   Result := A.Depth - B.Depth;
 end;
 
-function TD3Game.BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform): Boolean;
+function TD3Game.TriggerMasterMatrix(const T: TD3Trigger): TMatrix4;
+var
+  Model: TD3ModelEntity;
+  J: TMatrix4;
+begin
+  Result := T.Master.Transform;
+  Model := TD3ModelEntity(T.JointModel);
+  if (Model = nil) or (Model.Instance = nil) or not Model.Instance.JointTransform(T.Joint, J) then
+    Exit;
+  J := Model.Holder.Transform * Model.Instance.Scene.Transform * J;
+  if T.Oriented then
+    Result := J
+  else
+    Result := TranslationMatrix(J.MultPoint(TVector3.Zero));
+end;
+
+function TD3Game.BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform;
+  const Model: TD3ModelEntity; const JointName: String; const Oriented: Boolean): Boolean;
 var
   T: TD3Trigger;
+  J: TMatrix4;
 begin
   Result := False;
   for T in FTriggers do
     if T.Entity = E then
     begin
       T.Master := Master;
+      T.JointModel := nil;
+      T.Joint := '';
+      T.Oriented := Oriented;
+      if (Master <> nil) and (Model <> nil) and (Model.Holder = Master) and (Model.Instance <> nil) and
+         (JointName <> '') and Model.Instance.JointTransform(JointName, J) then
+      begin
+        T.JointModel := Model;
+        T.Joint := JointName;
+      end;
       if Master <> nil then
       begin
         T.BoxBase := T.Box;
-        T.MasterStart := Master.Transform;
+        T.MasterStart := TriggerMasterMatrix(T);
         T.LastMaster := T.MasterStart;
       end;
       Result := True;
@@ -14247,7 +14287,7 @@ begin
   for T in FTriggers do
     if T.Master <> nil then
     begin
-      M := T.Master.Transform;
+      M := TriggerMasterMatrix(T);
       if TMatrix4.Equals(M, T.LastMaster, 0.0001) then
         Continue;
       T.LastMaster := M;
@@ -15178,6 +15218,12 @@ begin
   begin
     { bindToJoint( master, joint, orientated ) }
     Other := HandleEntity(Args[0].E);
+    { a trigger volume rides with the joint }
+    if (Other <> nil) and (TransformOf(E.Name) = nil) and (FMap.FindModelEntity(Other.Name) <> nil) and
+       BindTrigger(E, FMap.FindModelEntity(Other.Name).Holder, FMap.FindModelEntity(Other.Name),
+         D3ValueToString(Args[1]), D3ValueToFloat(Args[2]) <> 0) then
+      WritelnLog('Doom3World', 'Trigger volume %s bound to %s, joint %s', [E.Name, Other.Name, D3ValueToString(Args[1])])
+    else
     if (Other <> nil) and not BindToJoint(TransformOf(E.Name), FMap.FindModelEntity(Other.Name),
        D3ValueToString(Args[1]), D3ValueToFloat(Args[2]) <> 0) then
       WritelnLog('Doom3World', 'bindToJoint: %s has no joint "%s" (%s)', [Other.Name, D3ValueToString(Args[1]), E.Name]);

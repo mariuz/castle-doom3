@@ -3090,7 +3090,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(56, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(57, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -8826,6 +8826,33 @@ begin
       end;
       Check(Moved > 16, 'the lift moved on');
       CheckNear(TrigY, BoundTrig.Box.Data[0].Y, 'the unbound trigger volume stays', 0.01);
+
+      { bound to a joint of a model: it rides with the walker }
+      ME := Map.FindModelEntity('test_walker_1');
+      Check(ME <> nil, 'find test_walker_1');
+      if ME <> nil then
+      begin
+        Game.RunScriptFunction('test_bind_trigger_joint');
+        Game.Update(0.05, Eye);
+        Map.Update(0.05, RemoveMe);
+        Check(BoundTrig.Master = ME.Holder, 'the script bound the trigger volume to the walker''s joint');
+        CheckEquals('body', BoundTrig.Joint, 'the joint');
+        TrigY := BoundTrig.Box.Data[0].X;
+        LiftY := ME.Holder.Translation.X;
+        Game.Activate(Game.FindEntity('test_walker_1'));
+        for I := 1 to 60 do
+        begin
+          Game.Update(0.05, Eye);
+          Map.Update(0.05, RemoveMe);
+        end;
+        Game.Update(0.05, Eye);
+        Moved := ME.Holder.Translation.X - LiftY;
+        Check(Moved > 60, 'the walker walked east');
+        CheckNear(Moved, BoundTrig.Box.Data[0].X - TrigY, 'the trigger volume rides with the walker''s joint', 12);
+        Check(Pos(#9 + 'body' + #9 + '0', Game.SaveState('testmap')) > 0, 'the saved game has the joint');
+        Game.RunScriptFunction('test_unbind_trigger');
+        Game.Update(0.05, Eye);
+      end;
     end;
 
     { a light a script spawns: placed, colored, faded out }
