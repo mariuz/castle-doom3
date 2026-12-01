@@ -1363,6 +1363,10 @@ type
     function CombatNodeOf(const E: TD3MapEntity): TD3CombatNode;
     procedure UpdateBindings;
     procedure UpdateLightBindings;
+    { A trigger volume's "bind" (the map's key, a script's bind event):
+      it rides with Master from where the two are now; nil unbinds it
+      (the volume stays). False when the entity has no trigger volume. }
+    function BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform): Boolean;
     function TransformOf(const AName: String): TCastleTransform;
     function FindBinding(const Child: TCastleTransform): TD3Binding;
     procedure Bind(const Child, Parent: TCastleTransform);
@@ -14160,14 +14164,9 @@ begin
     le_hell_post's teleporter traps come down onto the bridge) }
   BoundTriggers := 0;
   for T in FTriggers do
-    if (T.Entity.Value('bind') <> '') and (TransformOf(T.Entity.Value('bind')) <> nil) then
-    begin
-      T.Master := TransformOf(T.Entity.Value('bind'));
-      T.BoxBase := T.Box;
-      T.MasterStart := T.Master.Transform;
-      T.LastMaster := T.MasterStart;
+    if (T.Entity.Value('bind') <> '') and (TransformOf(T.Entity.Value('bind')) <> nil) and
+       BindTrigger(T.Entity, TransformOf(T.Entity.Value('bind'))) then
       Inc(BoundTriggers);
-    end;
   if BoundTriggers > 0 then
     WritelnLog('Doom3World', 'Trigger volumes bound to movers: %d', [BoundTriggers]);
   { lights ride with their masters (FLightBindings); other entities that
@@ -14202,6 +14201,25 @@ end;
 function CompareBindingDepth(constref A, B: TD3Binding): Integer;
 begin
   Result := A.Depth - B.Depth;
+end;
+
+function TD3Game.BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform): Boolean;
+var
+  T: TD3Trigger;
+begin
+  Result := False;
+  for T in FTriggers do
+    if T.Entity = E then
+    begin
+      T.Master := Master;
+      if Master <> nil then
+      begin
+        T.BoxBase := T.Box;
+        T.MasterStart := Master.Transform;
+        T.LastMaster := T.MasterStart;
+      end;
+      Result := True;
+    end;
 end;
 
 procedure TD3Game.UpdateLightBindings;
@@ -15171,6 +15189,10 @@ begin
     Other := HandleEntity(Args[0].E);
     if Other <> nil then
     begin
+      { a trigger volume rides with the master from now on }
+      if (TransformOf(E.Name) = nil) and (TransformOf(Other.Name) <> nil) and
+         BindTrigger(E, TransformOf(Other.Name)) then
+        WritelnLog('Doom3World', 'Trigger volume %s bound to %s', [E.Name, Other.Name]);
       Bind(TransformOf(E.Name), TransformOf(Other.Name));
       { a script mover's origin and angles become relative to the master }
       if FScriptMovers.TryGetValue(Target, M) and (FindBinding(M.Transform) <> nil) then
@@ -15181,6 +15203,8 @@ begin
   begin
     if N = 'unbind' then
     begin
+      if TransformOf(E.Name) = nil then
+        BindTrigger(E, nil);
       Unbind(TransformOf(E.Name));
       if FScriptMovers.TryGetValue(Target, M) then
         D3PlacementFromMatrix(M.Transform.Transform, M.Origin, M.Angles);
