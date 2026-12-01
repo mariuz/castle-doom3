@@ -302,7 +302,6 @@
    "trigger_once_69",
    "trigger_once_70",
    "trigger_once_71",
-   "trigger_once_72",
    "trigger_once_73",
    "trigger_once_77",
    "trigger_once_80",
@@ -332,7 +331,6 @@
    "c2_ie at floor 1",
    "func_elevator_1 at floor 1",
    "func_elevator_2 at floor 1",
-   "func_elevator_3 at floor 1",
    "func_elevator_3 at floor 2"
   ],
   "gui": [
@@ -564,7 +562,6 @@
   "camera": [],
   "cinematic": [],
   "elevator": [
-   "translift at floor 1",
    "translift at floor 2"
   ],
   "gui": [
@@ -924,9 +921,7 @@
    "Power up the Teleporter",
    "Terminate Lockdown"
   ],
-  "script": [
-   "Method \"archvile_minion\" called on an entity without it"
-  ],
+  "script": [],
   "trigger": [
    "da_trigger_once_2",
    "decon_trigger1",
@@ -968,7 +963,6 @@
    "trigger_once_23",
    "trigger_once_24",
    "trigger_once_25",
-   "trigger_once_26",
    "trigger_once_28",
    "trigger_once_29",
    "trigger_once_3",
@@ -1781,7 +1775,6 @@
   ],
   "objective": [],
   "script": [
-   "Method \"archvile_minion\" called on an entity without it",
    "Method \"setGuardian\" called on an entity without it"
   ],
   "trigger": [
@@ -1925,9 +1918,7 @@
    "Control Room Access",
    "Restore Power"
   ],
-  "script": [
-   "Method \"archvile_minion\" called on an entity without it"
-  ],
+  "script": [],
   "trigger": [
    "fighttrig",
    "trigger_once_1",
@@ -2224,7 +2215,6 @@
    "Restore Power to Service Lift"
   ],
   "script": [
-   "Method \"archvile_minion\" called on an entity without it",
    "Script warning: Unknown wakeup_target 'monster_zombie_maint_fast_1' on entity 'monster_zombie_fat_wrench_2'"
   ],
   "trigger": [
@@ -2509,7 +2499,6 @@
    "trigger_once_142",
    "trigger_once_143",
    "trigger_once_144",
-   "trigger_once_2",
    "trigger_once_6",
    "trigger_once_64",
    "trigger_once_65",
@@ -2976,8 +2965,7 @@
    "guis/doors/hazard.gui (func_static_5274)",
    "guis/recycle2/outerdoor_locked.gui (func_static_3720)",
    "guis/recycle2/top_door_monorail.gui (func_static_5274)",
-   "guis/recycle2/top_door_recycling.gui (func_static_1562)",
-   "guis/recycle2/top_door_recycling_static.gui (func_static_5274)"
+   "guis/recycle2/top_door_recycling.gui (func_static_1562)"
   ],
   "next": [
    "game/monorail"
@@ -3014,7 +3002,6 @@
    "trigger_once_36",
    "trigger_once_38",
    "trigger_once_40",
-   "trigger_once_44",
    "trigger_once_47",
    "trigger_once_52",
    "trigger_once_53",
@@ -3058,8 +3045,7 @@
   "camera": [],
   "cinematic": [],
   "elevator": [
-   "c1_elevator at floor 1",
-   "func_elevator_1 at floor 1"
+   "c1_elevator at floor 1"
   ],
   "gui": [],
   "next": [
@@ -3110,7 +3096,6 @@
    "trigger_once_78",
    "trigger_once_80",
    "trigger_once_81",
-   "trigger_once_82",
    "trigger_once_83",
    "trigger_once_84",
    "trigger_once_85",
