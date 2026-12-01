@@ -121,6 +121,11 @@ type
       the seconds left to stand where a teleport put the player }
     FRouteLastEye: TVector3;
     FRouteHold: Single;
+    { the trigger volume the route was in when the game last teleported the
+      player, and how many times in a row it did (a teleporter trap the
+      route visits: it would walk back into it for ever) }
+    FRouteTeleTrigger: String;
+    FRouteTeleCount: Integer;
     { The fighting playthrough (console "fight 1", then a route): the walk
       stops to shoot the monsters that come for the player, without god
       mode; the game is saved every FightSaveEvery seconds of quiet, and
@@ -144,6 +149,9 @@ type
       around them now and where it heads (Doom 3), the last one logged; the
       fight's last hazard stepped out of and projectile dodged }
     FRouteOffset, FRouteOffsetGoal: TVector3;
+    { how far over the route a flying fight keeps (Doom 3 units up): over
+      a hazard that kills, when there is no way around it }
+    FRouteLift: Single;
     FRouteHazardLogged, FFightHazardLogged: String;
     { a hazard the walk goes through (no way around it, or stepping out of
       it fought the walk: caverns1's barrel by the route, the player shook
@@ -489,6 +497,7 @@ type
     { the walk goes on from the route's point nearest to where a ride
       left the player (the route was planned from where it got on) }
     procedure RouteAfterRide;
+    procedure RoutePastTeleporter;
     procedure RideEnd;
   public
     MapName: String;
@@ -5039,6 +5048,9 @@ begin
     FFightWait := 0;
     FFightSinceSave := 0;
     FRouteOffset := TVector3.Zero;
+    FRouteLift := 0;
+    FRouteTeleTrigger := '';
+    FRouteTeleCount := 0;
     FRouteOffsetGoal := TVector3.Zero;
     if FFightDeathsHere >= 3 then
     begin
@@ -5522,6 +5534,7 @@ begin
     WritelnLog('GameViewPlay', 'Route: teleported to %s, back to the route in 2 s',
       [CgeToD3(Camera.Translation).ToString]);
     FRouteHold := 2;
+    RoutePastTeleporter;
     FRouteLastEye := Camera.Translation;
     FWalkSafeFloorOk := False;
   end;
@@ -6591,11 +6604,16 @@ const
   AheadDist = 64;
   SideStep = 24;
   SideSteps = 8;
+  { flying over a hazard that kills: up in these steps, this margin around
+    the player's box }
+  LiftStep = 16;
+  LiftSteps = 40;
+  LiftMargin = 24;
 var
   Ahead, Side, Off, C, N: TVector3;
   What, W: String;
   I, S: Integer;
-  Dist: Single;
+  Dist, LiftGoal: Single;
   Found: Boolean;
 
   function Hazard(const Feet: TVector3; const Margin: Single; out Name: String): Boolean;
@@ -6687,6 +6705,34 @@ begin
   else
     FRouteOffset := FRouteOffset + C.Normalize * Step;
   Result := P + FRouteOffset;
+  { flying (noclip), a mortal player goes over what kills on the route's
+    floor instead of through it (le_hell_post: the route is planned across
+    the lava the boat rides over) }
+  LiftGoal := 0;
+  if FFight and not FRouteWalkMode and not FGame.God and not FGame.RouteInvulnerable then
+  begin
+    if FGame.DeadlyHazardAt(D3ToCge(Result), LiftMargin, W) or
+       FGame.DeadlyHazardAt(D3ToCge(Result + Ahead * AheadDist), LiftMargin, W) then
+    begin
+      for I := 1 to LiftSteps do
+        if not FGame.DeadlyHazardAt(D3ToCge(Result + Vector3(0, 0, I * LiftStep)), LiftMargin, What) and
+           not FGame.DeadlyHazardAt(D3ToCge(Result + Ahead * AheadDist + Vector3(0, 0, I * LiftStep)), LiftMargin, What) then
+        begin
+          LiftGoal := I * LiftStep;
+          Break;
+        end;
+      if (LiftGoal > 0) and (FRouteLift = 0) then
+        WritelnLog('GameViewPlay', 'Route: over %s at %s (%.0f up)', [W, P.ToString, LiftGoal]);
+    end;
+    { up at twice the walk's speed (the hazard is seen 64 ahead), down at
+      the walk's }
+    if FRouteLift < LiftGoal then
+      FRouteLift := Min(LiftGoal, FRouteLift + Step * 2)
+    else
+      FRouteLift := Max(LiftGoal, FRouteLift - Step);
+  end else
+    FRouteLift := 0;
+  Result := Result + Vector3(0, 0, FRouteLift);
 end;
 
 procedure TViewPlay.ReleaseDemoKeys;
@@ -6906,6 +6952,61 @@ begin
      CgeToD3(Camera.Translation).ToString, CameraYaw, Map.AreaAt(Camera.Translation),
      Map.VisibleAreaCount, MainViewport.Statistics.ShapesRendered, MainViewport.Statistics.ShapesVisible]);
   Console.Print(Format('%.2f ms a frame', [FPerfFrame / FPerfFrames * 1000]));
+end;
+
+{ The game teleported the player off the route. From a trigger volume
+  that did it before (a trap that sends the player back: le_hell_post's
+  trigger_multiple_1, which the route visits as a touch trigger), the route
+  goes on past the volume instead of back into it. }
+procedure TViewPlay.RoutePastTeleporter;
+const
+  { around the volume: the player's box touches it from this far }
+  Reach = 100;
+var
+  T, Found: TD3Trigger;
+  Box: TBox3D;
+  Seg: Integer;
+
+  function Inside(const Feet: TVector3): Boolean;
+  begin
+    Result := Box.Contains(D3ToCge(Feet)) or Box.Contains(D3ToCge(Feet) + Vector3(0, FGame.EyeHeight, 0));
+  end;
+
+begin
+  Found := nil;
+  for T in FGame.Triggers do
+    if (T.Kind <> tkHurt) and
+       T.Box.Collision(Box3DAroundPoint(FRouteLastEye, Reach * 2)) then
+    begin
+      Found := T;
+      Break;
+    end;
+  if (Found = nil) or (Found.Entity.Name <> FRouteTeleTrigger) then
+  begin
+    FRouteTeleCount := 0;
+    FRouteTeleTrigger := '';
+    if Found <> nil then
+      FRouteTeleTrigger := Found.Entity.Name;
+  end;
+  if Found = nil then
+    Exit;
+  Inc(FRouteTeleCount);
+  if FRouteTeleCount < 2 then
+    Exit;
+  Box := Found.Box.Grow(Reach);
+  Seg := FRouteSeg + 1;
+  while (Seg < High(FRoute)) and Inside(FRoute[Seg]) do
+    Inc(Seg);
+  WritelnLog('GameViewPlay', 'Route: %s teleported the player %d times: the route goes on past it, from %s (point %d of %d)',
+    [Found.Entity.Name, FRouteTeleCount, FRoute[Seg].ToString, Seg, Length(FRoute)]);
+  { the hold's hop starts from the segment before that point }
+  while FRouteSeg < Seg - 1 do
+  begin
+    FRouteWalked := FRouteWalked + PointsDistance(FRoute[FRouteSeg], FRoute[FRouteSeg + 1]) - FRouteAlong;
+    FRouteAlong := 0;
+    Inc(FRouteSeg);
+  end;
+  FRouteAlong := PointsDistance(FRoute[FRouteSeg], FRoute[FRouteSeg + 1]);
 end;
 
 procedure TViewPlay.RideStart;
