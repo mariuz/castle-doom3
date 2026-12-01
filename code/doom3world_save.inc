@@ -826,6 +826,12 @@ begin
       if (NameOfTransform(Bnd.Child) <> '') and (NameOfTransform(Bnd.Parent) <> '') then
         Add(['sbind', NameOfTransform(Bnd.Child), NameOfTransform(Bnd.Parent), SaveText(Bnd.Joint),
           IntToStr(Ord(Bnd.Oriented))]);
+    { the trigger volumes that ride with a master, or were unbound from
+      the map's one: the master and the volume where it is now (after the
+      places, like the bindings) }
+    for T in FTriggers do
+      if (T.Master <> nil) or (T.Entity.Value('bind') <> '') then
+        Add(['tbind', T.Entity.Name, NameOfTransform(T.Master), SaveVec(T.Box.Data[0]), SaveVec(T.Box.Data[1])]);
     for Mov in FMovers do
       Add(['door', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.State)), SaveFloat(Mov.Progress), SaveFloat(Mov.Timer),
         IntToStr(Ord(Mov.Running)), SaveFloat(Mov.Angle), SaveFloat(Mov.Time)]);
@@ -1025,6 +1031,17 @@ begin
               ApplyScriptLight(SL);
             end;
           end;
+        'tbind':
+          for T in FTriggers do
+            if T.Entity.Name = Name then
+            begin
+              T.Box := Box3D(LoadVec(Field(3)), LoadVec(Field(4)));
+              if Field(2) = '' then
+                BindTrigger(T.Entity, nil)
+              else
+              if TransformOf(Field(2)) <> nil then
+                BindTrigger(T.Entity, TransformOf(Field(2)));
+            end;
         'sbind':
           begin
             { bound again, from where the two are now (the places are

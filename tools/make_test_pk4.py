@@ -5027,6 +5027,8 @@ scriptEvent entity  spawn( string classname );
 scriptEvent void    setOrigin( vector origin );
 scriptEvent void    setModel( string modelName );
 scriptEvent void    remove();
+scriptEvent void    bind( entity master );
+scriptEvent void    unbind();
 scriptEvent void    show();
 scriptEvent void    hide();
 scriptEvent void    setShaderParm( float parm, float value );
@@ -5371,6 +5373,15 @@ void test_spawn_light() {
     light.setColor( 0, 1, 0 );
     sys.wait( 0.3 );
     light.fadeOutLight( 0.2 );
+}
+
+// a trigger volume bound by a script: it rides with the lift from then on
+void test_bind_trigger() {
+    $trigger_flashlight_1.bind( $lift_1 );
+}
+
+void test_unbind_trigger() {
+    $trigger_flashlight_1.unbind();
 }
 
 // a mover a script spawns (comm1's pipes): crate_1's .proc model, moved

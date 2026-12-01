@@ -3090,7 +3090,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(54, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(56, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -8751,6 +8751,8 @@ var
   SL: TD3ScriptLight;
   Field: TX3DField;
   B: TD3BrushEntity;
+  BoundTrig: TD3Trigger;
+  TrigY, LiftY, Moved: Single;
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -8785,6 +8787,46 @@ begin
     end;
     Check(Game.FindEntity('ball_spawned_1') <> nil, 'the script''s projectile is an entity');
     Check(Game.Projectiles.Count > 0, 'the projectile flies');
+
+    { a trigger volume a script binds to a mover rides with it, and stays
+      where it is once unbound }
+    BoundTrig := nil;
+    for I := 0 to Game.Triggers.Count - 1 do
+      if Game.Triggers[I].Entity.Name = 'trigger_flashlight_1' then
+        BoundTrig := Game.Triggers[I];
+    Check(BoundTrig <> nil, 'find trigger_flashlight_1');
+    if (BoundTrig <> nil) and (Map.FindBrush('lift_1') <> nil) then
+    begin
+      Game.RunScriptFunction('test_bind_trigger');
+      Game.Update(0.05, Eye);
+      Check(BoundTrig.Master = Map.FindBrush('lift_1').Scene, 'the script bound the trigger volume to the lift');
+      TrigY := BoundTrig.Box.Data[0].Y;
+      LiftY := Map.FindBrush('lift_1').Scene.Translation.Y;
+      Moved := 0;
+      for I := 1 to 40 do
+      begin
+        Game.Update(0.05, Eye);
+        Moved := Max(Moved, Abs(Map.FindBrush('lift_1').Scene.Translation.Y - LiftY));
+        CheckNear(Map.FindBrush('lift_1').Scene.Translation.Y - LiftY, BoundTrig.Box.Data[0].Y - TrigY,
+          'the bound trigger volume rides with the lift', 0.01);
+      end;
+      Check(Moved > 16, 'the lift moved meanwhile');
+      Check(Pos(#10 + 'tbind' + #9 + 'trigger_flashlight_1' + #9 + 'lift_1' + #9, Game.SaveState('testmap')) > 0,
+        'the saved game has the trigger''s binding');
+      Game.RunScriptFunction('test_unbind_trigger');
+      Game.Update(0.05, Eye);
+      Check(BoundTrig.Master = nil, 'the script unbound the trigger volume');
+      TrigY := BoundTrig.Box.Data[0].Y;
+      LiftY := Map.FindBrush('lift_1').Scene.Translation.Y;
+      Moved := 0;
+      for I := 1 to 40 do
+      begin
+        Game.Update(0.05, Eye);
+        Moved := Max(Moved, Abs(Map.FindBrush('lift_1').Scene.Translation.Y - LiftY));
+      end;
+      Check(Moved > 16, 'the lift moved on');
+      CheckNear(TrigY, BoundTrig.Box.Data[0].Y, 'the unbound trigger volume stays', 0.01);
+    end;
 
     { a light a script spawns: placed, colored, faded out }
     Check(Game.ScriptLightOf('light_spawned_1') = nil, 'no script light yet');
