@@ -1432,9 +1432,7 @@
    "erebus2_hunterintro_cam_1",
    "erebus2_vulgarintro_cam_1"
   ],
-  "elevator": [
-   "start_elev at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/erebus3"
@@ -2787,10 +2785,7 @@
    "Experimental Teleporter",
    "Shutdown Reactor"
   ],
-  "script": [
-   "SET UP TELEPORTER3!",
-   "SETTING UP TP3!"
-  ],
+  "script": [],
   "trigger": [
    "trigger_once_1",
    "trigger_once_10",
@@ -2850,8 +2845,7 @@
    "game/deltax"
   ],
   "objective": [
-   "Activate Teleporter",
-   "Delta Teleporter"
+   "Activate Teleporter"
   ],
   "script": [
    "SET UP TELEPORTER3!",
