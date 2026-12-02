@@ -181,7 +181,20 @@ begin
     end;
 end;
 
-function TD3Game.DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+{ A hurt volume that counts as a hazard: on, or (Dormant) off for now but
+  one that kills at once when it comes on (a crusher's volume, enabled by
+  its script as it slams down). }
+function HurtTriggerCounts(const T: TD3Trigger; const MinDamage: Integer; const Dormant: Boolean): Boolean;
+const
+  DormantDamage = 100;
+begin
+  Result := (T.Kind = tkHurt) and not T.NoTouch and (T.Damage >= MinDamage);
+  if Result and (T.Disabled or T.WaitingForActivation) then
+    Result := Dormant and (T.Damage >= DormantDamage);
+end;
+
+function TD3Game.DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+  const MinDamage: Integer; const Dormant: Boolean): Boolean;
 var
   T: TD3Trigger;
   PlayerBox: TBox3D;
@@ -191,8 +204,7 @@ begin
     Feet - Vector3(PlayerRadius + Margin, Margin, PlayerRadius + Margin),
     Feet + Vector3(PlayerRadius + Margin, PlayerBodyHeight + Margin, PlayerRadius + Margin));
   for T in FTriggers do
-    if (T.Kind = tkHurt) and not T.Disabled and not T.NoTouch and not T.WaitingForActivation and
-       (T.Damage >= 25) and T.Box.Collision(PlayerBox) then
+    if HurtTriggerCounts(T, MinDamage, Dormant) and T.Box.Collision(PlayerBox) then
     begin
       What := T.Entity.Name;
       Exit(True);
@@ -200,7 +212,8 @@ begin
   Result := False;
 end;
 
-function TD3Game.HazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+function TD3Game.HazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+  const Dormant: Boolean): Boolean;
 var
   T: TD3Trigger;
   M: TD3MiscEntity;
@@ -213,8 +226,7 @@ begin
     Feet - Vector3(PlayerRadius + Margin, Margin, PlayerRadius + Margin),
     Feet + Vector3(PlayerRadius + Margin, PlayerBodyHeight + Margin, PlayerRadius + Margin));
   for T in FTriggers do
-    if (T.Kind = tkHurt) and not T.Disabled and not T.NoTouch and not T.WaitingForActivation and
-       (T.Damage > 0) and T.Box.Collision(PlayerBox) then
+    if HurtTriggerCounts(T, 1, Dormant) and T.Box.Collision(PlayerBox) then
     begin
       What := T.Entity.Name;
       Exit(True);

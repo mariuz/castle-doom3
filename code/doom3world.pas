@@ -1977,9 +1977,13 @@ type
       trigger_hurt that is on (its volume grown by Margin) or a barrel that
       can still explode (within its splash radius plus Margin); What names
       it. }
-    function HazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+    { Dormant: also the hurt volumes that are off but kill at once when
+      something turns them on (le_hell's stompers: 9999) }
+    function HazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+      const Dormant: Boolean = False): Boolean;
     { a hurt volume there that kills soon (lava: 25 or more a hit) }
-    function DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+    function DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+      const MinDamage: Integer = 25; const Dormant: Boolean = False): Boolean;
     { A monster's projectile that will pass within MissDist of the eye Eye
       (CGE) in the next Within seconds: Away is the horizontal way out of
       its path (CGE, unit), Proj the projectile. }

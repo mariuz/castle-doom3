@@ -5367,7 +5367,7 @@ begin
     lava, walked back to the route through it after every load), nor while
     a mover carries the player }
   Why := '';
-  if FGame.HazardAt(Camera.Translation - Vector3(0, FGame.EyeHeight, 0), 48, What) then
+  if FGame.HazardAt(Camera.Translation - Vector3(0, FGame.EyeHeight, 0), 48, What, True) then
     Why := 'by the hazard ' + What
   else
   { on foot only: a noclip route doesn't wait out a ride, the hold never
@@ -6589,7 +6589,7 @@ begin
   What := '';
   { in god mode (given up there) nothing hurts it: the hazards don't count }
   Result := FightTactics and FFight and not FFightGod and
-    (FGame.HazardAt(Eye - Vector3(0, FGame.EyeHeight, 0), Margin, What) or DeadlyBelow(Eye, What));
+    (FGame.HazardAt(Eye - Vector3(0, FGame.EyeHeight, 0), Margin, What, True) or DeadlyBelow(Eye, What));
 end;
 
 function TViewPlay.HazardPassed(const Eye: TVector3): Boolean;
@@ -6615,6 +6615,13 @@ var
   I, S: Integer;
   Dist, LiftGoal: Single;
   Found: Boolean;
+
+  { what the flying route goes over: every hurt volume (lava of 15 a hit
+    killed a fight that stopped in it), also a crusher's that is off }
+  function LiftHazard(const Feet: TVector3; out Name: String): Boolean;
+  begin
+    Result := FGame.DeadlyHazardAt(D3ToCge(Feet), LiftMargin, Name, 1, True);
+  end;
 
   function Hazard(const Feet: TVector3; const Margin: Single; out Name: String): Boolean;
   begin
@@ -6711,12 +6718,11 @@ begin
   LiftGoal := 0;
   if FFight and not FRouteWalkMode and not FGame.God and not FGame.RouteInvulnerable then
   begin
-    if FGame.DeadlyHazardAt(D3ToCge(Result), LiftMargin, W) or
-       FGame.DeadlyHazardAt(D3ToCge(Result + Ahead * AheadDist), LiftMargin, W) then
+    if LiftHazard(Result, W) or LiftHazard(Result + Ahead * AheadDist, W) then
     begin
       for I := 1 to LiftSteps do
-        if not FGame.DeadlyHazardAt(D3ToCge(Result + Vector3(0, 0, I * LiftStep)), LiftMargin, What) and
-           not FGame.DeadlyHazardAt(D3ToCge(Result + Ahead * AheadDist + Vector3(0, 0, I * LiftStep)), LiftMargin, What) then
+        if not LiftHazard(Result + Vector3(0, 0, I * LiftStep), What) and
+           not LiftHazard(Result + Ahead * AheadDist + Vector3(0, 0, I * LiftStep), What) then
         begin
           LiftGoal := I * LiftStep;
           Break;
@@ -6724,10 +6730,11 @@ begin
       if (LiftGoal > 0) and (FRouteLift = 0) then
         WritelnLog('GameViewPlay', 'Route: over %s at %s (%.0f up)', [W, P.ToString, LiftGoal]);
     end;
-    { up at twice the walk's speed (the hazard is seen 64 ahead), down at
-      the walk's }
+    { up fast enough to be over it within half the distance it is seen at
+      (64 ahead; at twice the walk's speed a wall 208 high was reached 80
+      too low: le_hell's trigger_hurt_17), down at the walk's }
     if FRouteLift < LiftGoal then
-      FRouteLift := Min(LiftGoal, FRouteLift + Step * 2)
+      FRouteLift := Min(LiftGoal, FRouteLift + Step * Max(2, LiftGoal / (AheadDist / 2)))
     else
       FRouteLift := Max(LiftGoal, FRouteLift - Step);
   end else
