@@ -5427,8 +5427,9 @@ var
   Step, SegLen, Ahead, Yaw, D: Single;
   P, Q, Dir, OldDir: TVector3;
   Seg: Integer;
-  Along: Single;
+  Along, Lift: Single;
   Hop: TD3PointArray;
+  What: String;
 
   function ShakeWho: String;
   var
@@ -5716,6 +5717,16 @@ begin
   if FRouteSeg >= High(FRoute) then
   begin
     P := FRoute[High(FRoute)];
+    { a flying fight ends where it flew, over what kills on the route's
+      floor: on the floor, le_hell's end (trigger_once_71, over the lava)
+      killed the player in the fade before the next map }
+    if FFight and not FRouteWalkMode and not FGame.God and not FGame.RouteInvulnerable then
+    begin
+      Lift := FRouteLift;
+      while (Lift < 640) and FGame.DeadlyHazardAt(D3ToCge(P + Vector3(0, 0, Lift)), 24, What, 1, True) do
+        Lift := Lift + 16;
+      P := P + Vector3(0, 0, Lift);
+    end;
     if not FRouteWalkMode then
       PlaceCamera(D3ToCge(P), CameraYaw);
     if FFight and FHunt and HuntNext then
