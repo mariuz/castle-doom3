@@ -156,6 +156,11 @@ type
     { the shader's light stage has a texture matrix that changes with time
       (scroll, rotate...: fan blades), set every frame }
     TexAnimated: Boolean;
+    { the shader's second stage (nil: none; in the shader's material) and
+      its image's tile: Doom 3 adds a light per stage (lights/rotate turns
+      two copies of its image at different speeds) }
+    Stage2: PD3ExtraStage;
+    Tile2: TVector4;
     { Color scale of idLight::FadeIn / FadeOut (1 = full). }
     Fade: Single;
   end;
@@ -331,6 +336,11 @@ type
     { light I's atlas tiles and texture matrix (Exact) or its profiles }
     procedure ApplyLightImages(const I: Integer; const Exact: Boolean);
     procedure UpdateLightTexMatrix(const I: Integer);
+    { Animated, TexAnimated and Stage2 from the light's shader }
+    procedure SetLightStages(const I: Integer);
+    { the light shader's first and second stages' colors (0 without a
+      second stage), before the fade and tint }
+    procedure LightStageColors(const I: Integer; out C1, C2: TVector3);
     procedure SetMapName(const Value: String);
     procedure SetSpawnModels(const Value: Boolean);
     function GetAreaCount: Integer;
@@ -1606,6 +1616,7 @@ var
   Profile: TD3LightProfile;
   Shape: TD3LightShape;
   SharedCount, NoSpecularCount, TileCount, FalloffCount, TexCount, TexAnimatedCount: Integer;
+  Stage2Count, MoreStagesCount: Integer;
 begin
   N := 0;
   { the lights' shared effects (all lights are in LightScene) }
@@ -1688,6 +1699,8 @@ begin
     Profile := LightProfile(ProjectionImage, FalloffImage, Projected);
     LightAtlasAdd(ProjectionImage);
     LightAtlasAdd(FalloffImage);
+    if (Shader <> nil) and Shader.Defined and (Shader.SecondLightStage <> nil) then
+      LightAtlasAdd(Shader.SecondLightStage^.Image);
 
     if LightVolumes then
     begin
@@ -1793,8 +1806,8 @@ begin
     FLights[N].Tile := TVector4.Zero;
     FLights[N].FalloffImage := FalloffImage;
     FLights[N].FalloffTile := TVector4.Zero;
-    FLights[N].Animated := (Shader <> nil) and Shader.StageColorAnimated;
-    FLights[N].TexAnimated := (Shader <> nil) and TD3Material.TexOpsAnimated(Shader.StageTexOps);
+    SetLightStages(N);
+    FLights[N].Tile2 := TVector4.Zero;
     ApplyLightColor(N, LightShaderColor(N));
     Inc(N);
   end;
@@ -1810,10 +1823,25 @@ begin
     FalloffCount := 0;
     TexCount := 0;
     TexAnimatedCount := 0;
+    Stage2Count := 0;
+    MoreStagesCount := 0;
     for I := 0 to N - 1 do
     begin
       FLights[I].Tile := LightAtlasTile(FLights[I].ProjectionImage);
       FLights[I].FalloffTile := LightAtlasTile(FLights[I].FalloffImage);
+      if FLights[I].Stage2 <> nil then
+      begin
+        FLights[I].Tile2 := LightAtlasTile(FLights[I].Stage2^.Image);
+        if (FLights[I].Tile.Z > 0) and (FLights[I].Tile2.Z > 0) then
+        begin
+          Inc(Stage2Count);
+          if Stage2Count <= 3 then
+            WritelnLog('Doom3Level', 'Light with two stages: %s (%s)',
+              [FLights[I].Entity.Name, FLights[I].Shader.Name]);
+        end;
+        if FLights[I].Shader.LightStageCount > 2 then
+          Inc(MoreStagesCount);
+      end;
       if FLights[I].Tile.Z > 0 then
       begin
         Inc(TileCount);
@@ -1833,9 +1861,9 @@ begin
         Inc(FalloffCount);
     end;
     SetLightImages(True);
-    WritelnLog('Doom3Level', 'Light images: %d images in a %d x %d atlas (tiles %d), %d of %d lights use them (%d falloff images; %d with a texture matrix, %d animated), %d images missing',
+    WritelnLog('Doom3Level', 'Light images: %d images in a %d x %d atlas (tiles %d), %d of %d lights use them (%d falloff images; %d with a texture matrix, %d animated; %d with two stages, %d with more: only two drawn), %d images missing',
       [LightAtlasCount, LightAtlasWidth, LightAtlasHeight, LightAtlasTileSize, TileCount, N,
-       FalloffCount, TexCount, TexAnimatedCount, LightAtlasMissing]);
+       FalloffCount, TexCount, TexAnimatedCount, Stage2Count, MoreStagesCount, LightAtlasMissing]);
   end else
   if LightVolumes and not LightImagesAvailable then
     WritelnLog('Doom3Level', 'Light images: measured profiles (not supported by this CGE)')
@@ -2357,15 +2385,56 @@ end;
 
 function TDoom3Map.LightShaderColor(const I: Integer): TVector3;
 var
-  Ctx: TD3ExprContext;
-  C: TVector4;
+  C1, C2: TVector3;
 begin
   if FLights[I].Shader = nil then
     Exit(Vector3(FLights[I].Parms.Parms[0], FLights[I].Parms.Parms[1], FLights[I].Parms.Parms[2]) *
       FLights[I].Fade * FLights[I].Tint);
+  { each stage adds its light: the color is their sum (the shader shares
+    it out between the stages' images, SetLightStageWeights) }
+  LightStageColors(I, C1, C2);
+  Result := (C1 + C2) * FLights[I].Fade * FLights[I].Tint;
+end;
+
+procedure TDoom3Map.LightStageColors(const I: Integer; out C1, C2: TVector3);
+var
+  Ctx: TD3ExprContext;
+  C: TVector4;
+begin
+  C1 := TVector3.Zero;
+  C2 := TVector3.Zero;
+  if FLights[I].Shader = nil then
+    Exit;
   Ctx := LightExprContext(I);
-  C := FLights[I].Shader.EvalStageColor(Ctx);
-  Result := Vector3(Max(0, C.X), Max(0, C.Y), Max(0, C.Z)) * FLights[I].Fade * FLights[I].Tint;
+  { a stage whose "if" condition is false adds nothing (breakable lights:
+    "if ( parm7 == 0 )" lit, "if ( parm7 != 0 )" broken) }
+  if (FLights[I].Shader.StageCondition = nil) or (FLights[I].Shader.StageCondition.Eval(Ctx) <> 0) then
+  begin
+    C := FLights[I].Shader.EvalStageColor(Ctx);
+    C1 := Vector3(Max(0, C.X), Max(0, C.Y), Max(0, C.Z));
+  end;
+  if (FLights[I].Stage2 <> nil) and
+     ((FLights[I].Stage2^.Condition = nil) or (FLights[I].Stage2^.Condition.Eval(Ctx) <> 0)) then
+  begin
+    C := TD3Material.EvalExtraStageColor(FLights[I].Stage2^, Ctx);
+    C2 := Vector3(Max(0, C.X), Max(0, C.Y), Max(0, C.Z));
+  end;
+end;
+
+procedure TDoom3Map.SetLightStages(const I: Integer);
+var
+  Shader: TD3Material;
+begin
+  Shader := FLights[I].Shader;
+  FLights[I].Stage2 := nil;
+  if Shader <> nil then
+    FLights[I].Stage2 := Shader.SecondLightStage;
+  FLights[I].Animated := (Shader <> nil) and (Shader.StageColorAnimated or
+    ((Shader.StageCondition <> nil) and Shader.StageCondition.UsesTime) or
+    ((FLights[I].Stage2 <> nil) and (TD3Material.ExtraStageColorAnimated(FLights[I].Stage2^) or
+     ((FLights[I].Stage2^.Condition <> nil) and FLights[I].Stage2^.Condition.UsesTime))));
+  FLights[I].TexAnimated := (Shader <> nil) and (TD3Material.TexOpsAnimated(Shader.StageTexOps) or
+    ((FLights[I].Stage2 <> nil) and TD3Material.TexOpsAnimated(FLights[I].Stage2^.TexOps)));
 end;
 
 function TDoom3Map.LightExprContext(const I: Integer): TD3ExprContext;
@@ -2379,12 +2448,31 @@ procedure TDoom3Map.ApplyLightColor(const I: Integer; const C: TVector3);
 var
   M, Base: Single;
   Node: TAbstractPunctualLightNode;
+  C1, C2, Sum, W1, W2: TVector3;
+  K: Integer;
 begin
   FLights[I].Color := C;
   Node := FLights[I].Node;
   { X3D colors are 0..1: brighter colors raise the intensity }
   M := Max(1, Max(C.X, Max(C.Y, C.Z)));
   Node.Color := C / M;
+  { two stages: each one's share of the color, per channel }
+  if FLights[I].Stage2 <> nil then
+  begin
+    LightStageColors(I, C1, C2);
+    Sum := C1 + C2;
+    for K := 0 to 2 do
+      if Sum.Data[K] > 0 then
+      begin
+        W1.Data[K] := C1.Data[K] / Sum.Data[K];
+        W2.Data[K] := C2.Data[K] / Sum.Data[K];
+      end else
+      begin
+        W1.Data[K] := 0.5;
+        W2.Data[K] := 0.5;
+      end;
+    SetLightStageWeights(Node, W1, W2);
+  end;
   if (FLights[I].Shader <> nil) and FLights[I].Shader.IsAmbientLight then
   begin
     Node.Intensity := 0;
@@ -4748,6 +4836,7 @@ begin
   begin
     SetLightTile(FLights[I].Node, TVector4.Zero);
     SetLightFalloffTile(FLights[I].Node, TVector4.Zero);
+    SetLightStage2(FLights[I].Node, TVector4.Zero, TMatrix4.Identity, False);
   end;
   UpdateLightTexMatrix(I);
   { the image's colors are the tint (in the shader) }
@@ -4765,6 +4854,13 @@ begin
       FLights[I].Shader.StageZeroClamp)
   else
     SetLightTexMatrix(FLights[I].Node, TMatrix4.Identity);
+  { the second stage's image, its own texture matrix }
+  if (FLights[I].Stage2 <> nil) and (FLights[I].Tile2.Z > 0) and (FLights[I].Tile.Z > 0) and
+     LightImages and LightAtlasOn then
+    SetLightStage2(FLights[I].Node, FLights[I].Tile2,
+      TD3Material.TexMatrix(FLights[I].Stage2^.TexOps, LightExprContext(I)), FLights[I].Stage2^.ZeroClamp)
+  else
+    SetLightStage2(FLights[I].Node, TVector4.Zero, TMatrix4.Identity, False);
 end;
 
 function TDoom3Map.GetLightCount: Integer;
@@ -5103,14 +5199,16 @@ begin
   if (Shader <> nil) and not Shader.Defined then
     Shader := nil;
   FLights[I].Shader := Shader;
-  FLights[I].Animated := (Shader <> nil) and Shader.StageColorAnimated;
-  FLights[I].TexAnimated := (Shader <> nil) and TD3Material.TexOpsAnimated(Shader.StageTexOps);
+  SetLightStages(I);
   { the new shader's image when the atlas has it (else the old profile) }
   if Shader <> nil then
     FLights[I].ProjectionImage := Shader.StageImage
   else
     FLights[I].ProjectionImage := '';
   FLights[I].Tile := LightAtlasTile(FLights[I].ProjectionImage);
+  FLights[I].Tile2 := TVector4.Zero;
+  if FLights[I].Stage2 <> nil then
+    FLights[I].Tile2 := LightAtlasTile(FLights[I].Stage2^.Image);
   ApplyLightImages(I, LightImages);
 end;
 

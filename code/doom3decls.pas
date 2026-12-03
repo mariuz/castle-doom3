@@ -42,7 +42,10 @@ type
     { "vertexColor" / "inverseVertexColor": the stage is modulated by the
       vertex colors (only particles and models with colors have any) }
     VertexColor, InverseVertexColor: Boolean;
+    { "zeroClamp": black outside its image (light stages) }
+    ZeroClamp: Boolean;
   end;
+  PD3ExtraStage = ^TD3ExtraStage;
 
   { A parsed material (only what this port renders). Image fields hold image
     programs, e.g. "textures/a_d.tga" or
@@ -99,6 +102,10 @@ type
     SkyCameraCubeMap: Boolean;
     { Plain stages after the first one (glows over lit walls...) }
     ExtraStages: array of TD3ExtraStage;
+    { Plain stages after the first one with the first one's image (not
+      drawn on surfaces; a light shader's stages each add a light:
+      lights/rotate turns its image twice, lights/spot01_dblbright doubles) }
+    RepeatStages: array of TD3ExtraStage;
     { the burn-away stage (a monster skin's "if parm7 ... alphaTest 0.05 +
       0.3 * (time - parm7)"): its map (the dissolve image) and alpha test
       expression (owned); '' / nil without one }
@@ -187,6 +194,14 @@ type
     function EvalStageColor(const Ctx: TD3ExprContext): TVector4;
     { Does the stage color change with time? }
     function StageColorAnimated: Boolean;
+    { A light shader's second stage (an extra stage, or one repeating the
+      first one's image), nil without one; LightStageCount counts them all. }
+    function SecondLightStage: PD3ExtraStage;
+    function LightStageCount: Integer;
+    { An extra stage's color (nil registers are 1) and whether it changes
+      with time. }
+    class function EvalExtraStageColor(const Stage: TD3ExtraStage; const Ctx: TD3ExprContext): TVector4; static;
+    class function ExtraStageColorAnimated(const Stage: TD3ExtraStage): Boolean; static;
     { Do the texture matrix keywords change with time? }
     class function TexOpsAnimated(const Ops: TD3TexOps): Boolean; static;
     { The texture matrix of some keywords, for CGE's texture coordinates
@@ -402,6 +417,13 @@ begin
       FreeAndNil(ExtraStages[I].ColorExpr[J]);
     FreeTexOps(ExtraStages[I].TexOps);
   end;
+  for I := 0 to High(RepeatStages) do
+  begin
+    FreeAndNil(RepeatStages[I].Condition);
+    for J := 0 to 3 do
+      FreeAndNil(RepeatStages[I].ColorExpr[J]);
+    FreeTexOps(RepeatStages[I].TexOps);
+  end;
   for I := 0 to 3 do
   begin
     FreeAndNil(StageColorExpr[I]);
@@ -523,6 +545,43 @@ var
 begin
   for I := 0 to 3 do
     if (StageColorExpr[I] <> nil) and StageColorExpr[I].UsesTime then
+      Exit(True);
+  Result := False;
+end;
+
+function TD3Material.SecondLightStage: PD3ExtraStage;
+begin
+  if Length(ExtraStages) > 0 then
+    Result := @ExtraStages[0]
+  else
+  if Length(RepeatStages) > 0 then
+    Result := @RepeatStages[0]
+  else
+    Result := nil;
+end;
+
+function TD3Material.LightStageCount: Integer;
+begin
+  Result := Ord(StageImage <> '') + Length(ExtraStages) + Length(RepeatStages);
+end;
+
+class function TD3Material.EvalExtraStageColor(const Stage: TD3ExtraStage; const Ctx: TD3ExprContext): TVector4;
+var
+  I: Integer;
+begin
+  for I := 0 to 3 do
+    if Stage.ColorExpr[I] <> nil then
+      Result.Data[I] := Stage.ColorExpr[I].Eval(Ctx)
+    else
+      Result.Data[I] := 1;
+end;
+
+class function TD3Material.ExtraStageColorAnimated(const Stage: TD3ExtraStage): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to 3 do
+    if (Stage.ColorExpr[I] <> nil) and Stage.ColorExpr[I].UsesTime then
       Exit(True);
   Result := False;
 end;
@@ -1346,6 +1405,30 @@ begin
           StageCond := nil;
           Result.ExtraStages[High(Result.ExtraStages)].VertexColor := StageVC;
           Result.ExtraStages[High(Result.ExtraStages)].InverseVertexColor := StageInvVC;
+          Result.ExtraStages[High(Result.ExtraStages)].ZeroClamp := StageZeroClampFlag;
+        end else
+        { a later stage with the first one's image (light shaders) }
+        if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
+           (Special <> 'specularmap') and (Special <> 'none') and not StageSpecial and
+           HasStageColor and (StageMap <> '') and (StageMap = Result.StageImage) then
+        begin
+          SetLength(Result.RepeatStages, Length(Result.RepeatStages) + 1);
+          Result.RepeatStages[High(Result.RepeatStages)].Image := StageMap;
+          if HasBlend then
+            Result.RepeatStages[High(Result.RepeatStages)].Blend := StageBlendMode
+          else
+            Result.RepeatStages[High(Result.RepeatStages)].Blend := bmOpaque;
+          Result.RepeatStages[High(Result.RepeatStages)].AlphaTest := StageAlphaTest;
+          for I := 0 to 3 do
+          begin
+            Result.RepeatStages[High(Result.RepeatStages)].ColorExpr[I] := Regs[I];
+            Regs[I] := nil;
+          end;
+          Result.RepeatStages[High(Result.RepeatStages)].TexOps := StageOps;
+          StageOps := nil;
+          Result.RepeatStages[High(Result.RepeatStages)].Condition := StageCond;
+          StageCond := nil;
+          Result.RepeatStages[High(Result.RepeatStages)].ZeroClamp := StageZeroClampFlag;
         end;
         { keep the color registers of the first plain stage }
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
