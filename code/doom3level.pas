@@ -2358,7 +2358,7 @@ var
   Shader: TD3Material;
   P, F: String;
   Def: TStringList;
-  Before, FxLights: Integer;
+  Before, FxLights, ProjectileLights: Integer;
   T0: TTimerResult;
 
   procedure AddShader(const ShaderName: String);
@@ -2376,6 +2376,7 @@ begin
   T0 := Timer;
   Before := LightAtlasNames;
   FxLights := 0;
+  ProjectileLights := 0;
   { the muzzle flash, FX and script lights without a shader }
   AddShader('');
   { the FX decls' lights (weapons', projectiles', the map's fx entities) }
@@ -2396,7 +2397,9 @@ begin
   finally
     Names.Free;
   end;
-  { the weapons' muzzle flash shaders (mtr_flashShader) }
+  { the weapons' muzzle flash shaders (mtr_flashShader), the projectiles'
+    flying and explosion lights (mtr_light_shader with light_radius,
+    mtr_explode_light_shader with explode_light_radius) }
   Names := Decls.DeclNames(dtEntityDef);
   try
     for I := 0 to Names.Count - 1 do
@@ -2405,6 +2408,22 @@ begin
         Def := Decls.EntityDef(Names[I]);
         if (Def <> nil) and (Def.Values['mtr_flashShader'] <> '') then
           AddShader(Def.Values['mtr_flashShader']);
+      end else
+      if Copy(Names[I], 1, 11) = 'projectile_' then
+      begin
+        Def := Decls.EntityDef(Names[I]);
+        if Def = nil then
+          Continue;
+        if StrToFloatDef(Def.Values['light_radius'], 0) > 0 then
+        begin
+          AddShader(Def.Values['mtr_light_shader']);
+          Inc(ProjectileLights);
+        end;
+        if StrToFloatDef(Def.Values['explode_light_radius'], 0) > 0 then
+        begin
+          AddShader(Def.Values['mtr_explode_light_shader']);
+          Inc(ProjectileLights);
+        end;
       end;
   finally
     Names.Free;
@@ -2417,8 +2436,8 @@ begin
   for E in FMapFile.Entities do
     if (E.Value('texture') <> '') and not SameText(E.ClassName_, 'light') then
       AddShader(E.Value('texture'));
-  WritelnLog('Doom3Level', 'Dynamic light images: %d added to the atlas (%d FX lights; %.2f s)',
-    [LightAtlasNames - Before, FxLights, TimerSeconds(Timer, T0)]);
+  WritelnLog('Doom3Level', 'Dynamic light images: %d added to the atlas (%d FX lights, %d projectile lights; %.2f s)',
+    [LightAtlasNames - Before, FxLights, ProjectileLights, TimerSeconds(Timer, T0)]);
 end;
 
 function TDoom3Map.SetDynamicLightImageNames(const ALight: TCastlePointLight;

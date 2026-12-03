@@ -3166,6 +3166,11 @@ entityDef projectile_test {
 	"detonate_on_actor"		"1"
 	"light_color"			"0.2 0.8 1"
 	"light_radius"			"100"
+	// its explosion's light (idProjectile::Explode), fading out in 0.5 s
+	"mtr_explode_light_shader"	"lights/test_flash"
+	"explode_light_color"	"0.4 1.6 2"
+	"explode_light_radius"	"200"
+	"explode_light_fadetime"	"0.5"
 	// particles: the trail it leaves, the explosion
 	"smoke_fly"				"test_trail.prt"
 	"model_detonate"		"test_explosion.prt"
