@@ -2876,6 +2876,33 @@ lights/test_flash
 	}
 }
 
+// a light shader with 3 stages picked by parm7 (like Resurrection of
+// Evil's lights/tw_scan_1): the first two that are on are drawn; the
+// second stage repeats the first one's image, the third has its own
+lights/test_stages
+{
+	{
+		if ( parm7 == 0 )
+		map lights/round.tga
+		colored
+		zeroClamp
+	}
+	{
+		if ( parm7 == 1 )
+		map lights/round.tga
+		rgb 0.5
+		rotate	time * 0.25
+		zeroClamp
+	}
+	{
+		if ( parm7 >= 1 )
+		map lights/squarelight1.tga
+		red		parm0
+		green	0
+		blue	0
+	}
+}
+
 lights/test_white
 {
 	{

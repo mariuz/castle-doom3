@@ -398,7 +398,7 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(61, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(62, Decls.DeclCount(dtMaterial), 'material count');
   CheckEquals(85, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
@@ -2465,6 +2465,70 @@ var
   I, J, Casting, Volumes: Integer;
   InList: Boolean;
   Prelight: TCastleScene;
+
+  { lights/test_stages: 3 stages picked by parm7, the first two that are
+    on drawn (Slot1, Slot2) with their tiles }
+  procedure TestStageSlots;
+  var
+    L: Integer;
+    Mat: TD3Material;
+    Ctx: TD3ExprContext;
+    Info: TD3LightInfo;
+  begin
+    Mat := Decls.Material('lights/test_stages');
+    CheckEquals(3, Mat.LightStageCount, 'test_stages: 3 light stages');
+    CheckEquals(1, Length(Mat.RepeatStages), 'test_stages: one stage repeats the first image');
+    CheckEquals(1, Length(Mat.ExtraStages), 'test_stages: one stage has its own image');
+    { the order is the material's: the repeat stage, then the extra one }
+    Check(Mat.LightStage(1) = @Mat.RepeatStages[0], 'stage 1 is the repeat stage');
+    Check(Mat.LightStage(2) = @Mat.ExtraStages[0], 'stage 2 is the extra stage');
+    CheckEquals('lights/squarelight1.tga', LowerCase(Mat.LightStageImage(2)), 'stage 2''s image');
+    Check(Mat.LightStageZeroClamp(1) and not Mat.LightStageZeroClamp(2), 'the stages'' zeroClamp');
+    Ctx := DefaultExprContext;
+    Check(Mat.LightStageOn(0, Ctx) and not Mat.LightStageOn(1, Ctx) and not Mat.LightStageOn(2, Ctx),
+      'parm7 0: only the first stage is on');
+    Ctx.Parms[7] := 1;
+    Check(not Mat.LightStageOn(0, Ctx) and Mat.LightStageOn(1, Ctx) and Mat.LightStageOn(2, Ctx),
+      'parm7 1: the second and third');
+    CheckNear(0.5, Mat.EvalLightStageColor(1, Ctx).X, 'stage 1''s color');
+    Check(Mat.LightStageAnimated(1) = False, 'a rotation isn''t a color animation');
+    Check(TD3Material.TexOpsAnimated(Mat.LightStageTexOps(1)), 'stage 1 turns');
+
+    L := Map.FindLight('light_trig');
+    Check(L >= 0, 'light_trig for the stage slots');
+    if L < 0 then
+      Exit;
+    Map.SetLightParm(L, 7, 0);
+    Map.SetLightShader(L, 'lights/test_stages');
+    Info := Map.Light(L);
+    CheckEquals(3, Length(Info.StageTiles), 'a tile per stage');
+    Check((Info.StageTiles[0].Z > 0) and (Info.StageTiles[2].Z > 0), 'the stages'' images are in the atlas');
+    Check(TVector4.PerfectlyEquals(Info.StageTiles[0], Info.StageTiles[1]), 'the repeat stage shares the tile');
+    CheckEquals(0, Info.Slot1, 'parm7 0: slot 1 is the first stage');
+    CheckEquals(-1, Info.Slot2, 'parm7 0: no second slot');
+    Check(TVector4.PerfectlyEquals(Info.Tile, Info.StageTiles[0]), 'parm7 0: the first stage''s tile');
+    Check(Info.Tile2.Z = 0, 'parm7 0: no second tile');
+    Map.SetLightParm(L, 7, 1);
+    Info := Map.Light(L);
+    CheckEquals(1, Info.Slot1, 'parm7 1: slot 1 is the second stage');
+    CheckEquals(2, Info.Slot2, 'parm7 1: slot 2 is the third stage');
+    Check(TVector4.PerfectlyEquals(Info.Tile2, Info.StageTiles[2]), 'parm7 1: the third stage''s tile');
+    Check(TVector4.PerfectlyEquals(TSFVec4f(Info.Node.Field('d3_light_tile2_')).Value, Info.StageTiles[2]),
+      'parm7 1: the node''s second tile');
+    CheckNear(2, TSFMatrix3f(Info.Node.Field('d3_light_texm_')).Value.Data[2, 2],
+      'parm7 1: the first slot''s zeroClamp');
+    Map.SetLightParm(L, 7, 2);
+    Info := Map.Light(L);
+    CheckEquals(2, Info.Slot1, 'parm7 2: slot 1 is the third stage');
+    CheckEquals(-1, Info.Slot2, 'parm7 2: no second slot');
+    Check(TVector4.PerfectlyEquals(TSFVec4f(Info.Node.Field('d3_light_tile_')).Value, Info.StageTiles[2]),
+      'parm7 2: the node''s tile is the third stage''s');
+    Check(TSFVec4f(Info.Node.Field('d3_light_tile2_')).Value.Z = 0, 'parm7 2: the node has no second tile');
+    Map.SetLightParm(L, 7, 0);
+    Info := Map.Light(L);
+    CheckEquals(0, Info.Slot1, 'parm7 0 again: the first stage');
+  end;
+
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -2546,6 +2610,7 @@ begin
     if Prelight <> nil then
       Check(not Prelight.Exists, 'the precomputed volume is hidden without shadow lights');
     Map.Shadows := True;
+    TestStageSlots;
   finally
     FreeAndNil(World);
   end;
