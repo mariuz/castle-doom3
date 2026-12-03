@@ -40,7 +40,6 @@ type
   TD3ExprContext = record
     Time: Single;
     Parms: array [0..11] of Single;
-    Globals: array [0..7] of Single;
     { "sound": the amplitude (0..1) of the entity's sound now (a light's
       s_shader: idSoundEmitter::CurrentAmplitude); 0 without one }
     Sound: Single;
@@ -50,7 +49,8 @@ type
     function Eval(const Ctx: TD3ExprContext): Single; virtual; abstract;
     { No time / parm / global / table dependency? }
     function IsConstant: Boolean; virtual;
-    { Does the value change with time (for a fixed entity)? }
+    { Does the value change with time (for a fixed entity)? Time, sound
+      and the shader globals (scripts change them any time). }
     function UsesTime: Boolean; virtual;
   end;
 
@@ -67,6 +67,12 @@ function ParseD3ExpressionString(const Text: String; const Resolve: TD3TableReso
 { A context with time 0, parm0..3 = 1 (like a default entity) and the
   other parameters 0. }
 function DefaultExprContext: TD3ExprContext;
+
+var
+  { Doom 3's global shader parameters (gameLocal.globalShaderParms: global0
+    to global7 of every material; scripts set them with sys.setShaderParm,
+    a map's start clears them). }
+  D3ShaderGlobals: array [0..7] of Single;
 
 implementation
 
@@ -219,14 +225,15 @@ begin
     rkTime: Result := Ctx.Time;
     rkParm: Result := Ctx.Parms[Index];
     rkSound: Result := Ctx.Sound;
-    else    Result := Ctx.Globals[Index];
+    else    Result := D3ShaderGlobals[Index];
   end;
 end;
 
 function TRegisterExpr.UsesTime: Boolean;
 begin
-  { a sound's amplitude changes all the time }
-  Result := Kind in [rkTime, rkSound];
+  { a sound's amplitude changes all the time, scripts set the globals any
+    time (lights/globalFadeLight's fades) }
+  Result := Kind in [rkTime, rkSound, rkGlobal];
 end;
 
 function TTableExpr.UsesTime: Boolean;
@@ -550,8 +557,6 @@ begin
     Result.Parms[I] := 0;
   for I := 0 to 3 do
     Result.Parms[I] := 1;
-  for I := 0 to High(Result.Globals) do
-    Result.Globals[I] := 0;
   Result.Sound := 0;
 end;
 

@@ -398,7 +398,7 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(62, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(63, Decls.DeclCount(dtMaterial), 'material count');
   CheckEquals(85, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
@@ -3314,7 +3314,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(57, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(58, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -9032,6 +9032,53 @@ var
   B: TD3BrushEntity;
   BoundTrig: TD3Trigger;
   TrigY, LiftY, Moved: Single;
+
+  { sys.setShaderParm: the global shader parameters every material reads
+    (lights/test_global on light_1 fades with global0) }
+  procedure TestShaderGlobals;
+  var
+    L, J: Integer;
+    OldShader: String;
+    Info: TD3LightInfo;
+    Expr: TD3Expr;
+  begin
+    Expr := ParseD3ExpressionString('parm0 * global0', nil);
+    try
+      Check(Expr.UsesTime, 'an expression with a global changes any time');
+      Check(not Expr.IsConstant, 'an expression with a global isn''t constant');
+    finally
+      Expr.Free;
+    end;
+    for J := 0 to 7 do
+      CheckNear(0, D3ShaderGlobals[J], 'the globals are 0 at the map''s start');
+    L := Map.FindLight('light_1');
+    Check(L >= 0, 'light_1 for the shader globals');
+    if L < 0 then
+      Exit;
+    OldShader := '';
+    if Map.Light(L).Shader <> nil then
+      OldShader := Map.Light(L).Shader.Name;
+    Map.SetLightShader(L, 'lights/test_global');
+    Check(Map.Light(L).Animated, 'a light shader with a global is evaluated every frame');
+    Game.Update(0.05, Eye);
+    Map.Update(0.05, RemoveMe);
+    CheckVectorNear(TVector3.Zero, Map.Light(L).Color, 'global0 0: lights/test_global is black', 0.001);
+    Game.RunScriptFunction('test_shader_global');
+    for J := 1 to 8 do
+    begin
+      Game.Update(0.05, Eye);
+      Map.Update(0.05, RemoveMe);
+    end;
+    CheckNear(0.5, D3ShaderGlobals[0], 'the script ramped global0 to 0.5');
+    Info := Map.Light(L);
+    CheckNear(0.5 * Info.Parms.Parms[0] * Info.Fade * Info.Tint.X, Info.Color.X,
+      'global0 0.5: the light at half its color', 0.002);
+    Check(Info.Color.X > 0.01, 'the light is lit');
+    Check(Pos(#10 + 'sglobals' + #9 + '0.5' + #9, Game.SaveState('testmap')) > 0, 'the saved game has the globals');
+    Game.SetShaderGlobal(0, 0);
+    Map.SetLightShader(L, OldShader);
+  end;
+
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -9133,6 +9180,8 @@ begin
         Game.Update(0.05, Eye);
       end;
     end;
+
+    TestShaderGlobals;
 
     { a light a script spawns: placed, colored, faded out }
     Check(Game.ScriptLightOf('light_spawned_1') = nil, 'no script light yet');

@@ -2903,6 +2903,19 @@ lights/test_stages
 	}
 }
 
+// a light faded by the scripts' global shader parameter 0 (like
+// Resurrection of Evil's lights/globalFadeLight: sys.setShaderParm)
+lights/test_global
+{
+	{
+		map lights/round.tga
+		red		parm0 * global0
+		green	parm1 * global0
+		blue	parm2 * global0
+		zeroClamp
+	}
+}
+
 lights/test_white
 {
 	{
@@ -5421,6 +5434,16 @@ void test_spawn_light() {
     light.setColor( 0, 1, 0 );
     sys.wait( 0.3 );
     light.fadeOutLight( 0.2 );
+}
+
+// the global shader parameter 0 (lights/test_global's brightness) ramps
+// up to 0.5 in 0.2 s, like phobos1's light_ramp
+void test_shader_global() {
+    float i;
+    for ( i = 1; i <= 4; i++ ) {
+        sys.setShaderParm( 0, i * 0.125 );
+        sys.wait( 0.05 );
+    }
 }
 
 // a trigger volume bound by a script: it rides with the lift from then on

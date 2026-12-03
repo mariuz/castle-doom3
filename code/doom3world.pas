@@ -1199,6 +1199,8 @@ type
       light left), this frame's low battery flicker }
     FMountedFlashlight: Boolean;
     FMountedLightOn, FMountedOnBeforeCinematic, FMountedInCinematic, FMountedFlicker: Boolean;
+    { sys.setShaderParm calls that changed a global since the map's start }
+    FShaderGlobalSets: Integer;
     FFlashlightBattery: Single;
     FOnEndLevel: TD3MessageEvent;
     FOnCheckpoint: TD3MessageEvent;
@@ -1610,6 +1612,11 @@ type
     { Create movers, monsters, speakers for the loaded map. }
     procedure Spawn;
     procedure Clear;
+    { sys.setShaderParm: Doom 3's global shader parameter Index (0..7,
+      global0..7 of every material; D3ShaderGlobals) }
+    procedure SetShaderGlobal(const Index: Integer; const Value: Single);
+    { the globals as text ("global0 1 ...") }
+    function ShaderGlobalsText: String;
     { After Spawn (and a restored game), before the load prepares the map:
       a hidden view model of each weapon the player has or the map's items
       give, kept until Clear, so the load prepares their textures (a
@@ -2678,8 +2685,36 @@ begin
     FOnMessage(S);
 end;
 
-procedure TD3Game.Clear;
+procedure TD3Game.SetShaderGlobal(const Index: Integer; const Value: Single);
 begin
+  if (Index < 0) or (Index > High(D3ShaderGlobals)) then
+    Exit;
+  if D3ShaderGlobals[Index] = Value then
+    Exit;
+  D3ShaderGlobals[Index] := Value;
+  Inc(FShaderGlobalSets);
+  if FShaderGlobalSets <= 3 then
+    WritelnLog('Doom3World', 'Shader global%d = %.3f (sys.setShaderParm)', [Index, Value]);
+end;
+
+function TD3Game.ShaderGlobalsText: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(D3ShaderGlobals) do
+    Result := Result + Format('global%d %.3f ', [I, D3ShaderGlobals[I]]);
+  Result := Trim(Result) + Format(' (%d changes)', [FShaderGlobalSets]);
+end;
+
+procedure TD3Game.Clear;
+var
+  GlobalIndex: Integer;
+begin
+  { Doom 3's idGameLocal::Clear: the global shader parameters are 0 }
+  for GlobalIndex := 0 to High(D3ShaderGlobals) do
+    D3ShaderGlobals[GlobalIndex] := 0;
+  FShaderGlobalSets := 0;
   FMountedFlashlight := (D3Fs <> nil) and D3Fs.IsBfg;
   FMountedLightOn := False;
   FMountedOnBeforeCinematic := False;
@@ -14994,6 +15029,10 @@ begin
     else
     if N = 'fadeTo' then
       StartFade(Vector4(Args[0].V, ArgF(1)), ArgF(2))
+    else
+    if N = 'setShaderParm' then
+      { idThread::Event_SetShaderParm: a global shader parameter }
+      SetShaderGlobal(Round(ArgF(0)), ArgF(1))
     else
     if N = 'setCamera' then
     begin
