@@ -2,7 +2,7 @@
 
 Status of version 0.15.0 plus the unreleased changes in `docs/CHANGELOG.md`. "Done" items are tested against the bundled test level (CI) and played on the retail data: the free Doom 3 demo, the full game (27 maps), Resurrection of Evil (12) and the Doom 3 BFG Edition (47, with the Lost Mission), walked and fought through by the bots (`tools/tour_maps.ps1 -Route [-Fight]`) and compared with dhewm3 and Chocolate DOOM-3-BFG. Items below marked "unreleased" were written before 0.13.0 / 0.14.0 and are released now.
 
-**Open now** (2026-12-03, in the order to do them): Bink videos and the Flash (`.bswf`) HUD, menus and PDA on BFG data ("After the playthroughs" 5), the envirosuit's muffled sound. Done just before 0.14.0 (2026-11-29, released in it): the menu's Load Game, Save Game and Options pages, the envirosuit's HUD and light, `nospecular` lights (CGE change AF), soft particles (AG), compressed normal maps of the 2004 game (AH), the second shadow light measured on the slow maps (the default stays 1, item 2).
+**Open now** (2026-12-04, in the order to do them): the Flash (`.bswf`) HUD, menus and PDA on BFG data (Bink videos done, unreleased) ("After the playthroughs" 5), the envirosuit's muffled sound. Done just before 0.14.0 (2026-11-29, released in it): the menu's Load Game, Save Game and Options pages, the envirosuit's HUD and light, `nospecular` lights (CGE change AF), soft particles (AG), compressed normal maps of the 2004 game (AH), the second shadow light measured on the slow maps (the default stays 1, item 2).
 
 **Priority**: items 1 to 7 are done but for the leftovers each one lists (item 5 was rewritten 2026-11-30 from a playthrough's logs); what is next is under "After the playthroughs" (item 14), then the CGE changes still to propose upstream.
 
@@ -150,7 +150,7 @@ Proposed 2026-11-10 after the full playthroughs (Doom 3, Resurrection of Evil) a
 23. **The CI autotests that fail now and then** (crouch under the crawl bar, 3 s of stamina, muzzle smoke): find the cause instead of rerunning (each rerun costs 15 to 30 minutes).
 24. **Known shader and crash leftovers**: the two `QuadSet` shapes in Mars City Underground whose GLSL doesn't link (`position_eye_to_world_space`), the skin swap to `nodraw` that crashed (worked around by hiding the mesh).
 25. **The fork's small engine changes proposed upstream first**: AF (`light_specular_scale`) and AH (`bump_mapping_normal`) are independent plugs with no pull request yet; then the rest, so the port builds with a released Castle Game Engine.
-26. **Bink videos on BFG data** before the Flash (`.bswf`) HUD and menus: the Flash player is by far the biggest item; the port's own HUD, menu and PDA could stay the BFG answer, documented as such.
+26. **Bink videos on BFG data** (done, unreleased: `Doom3Bink`) before the Flash (`.bswf`) HUD and menus: the Flash player is by far the biggest item; the port's own HUD, menu and PDA could stay the BFG answer, documented as such.
 
 ## Classic Doom 3
 
@@ -200,7 +200,7 @@ Steps: load its maps like the retail maps (item 1), implement the entities above
 | **The BFG edition's gameplay bugs fixed** | Started 2026-11-19: its one gameplay fix since the fork (`0426c9d`, the AI alert counted in frames) is in (`heardSound`; the port had no alert at all). Its other commits are build and renderer fixes. |
 | **Backported fixes** from RBDOOM-3-BFG and CstDoom3-BFG (skippable cinematics, the classic flashlight...) | Cinematics are skippable (`skipcinematic`, Escape); the flashlight exists. The BFG armor mounted flashlight is in (unreleased): F on BFG data, with its battery. |
 | **Lower system requirements, performance without changing the look** | The same aim as "Performance" here: 60 FPS on the slowest maps (item 19 of "After the playthroughs"). |
-| BFG videos (Bink), Flash (`.bswf`) HUD, menus and PDA | Item 8: the port's own HUD, menu and PDA show; videos are not read. |
+| BFG videos (Bink), Flash (`.bswf`) HUD, menus and PDA | Item 8: the port's own HUD, menu and PDA show; Bink videos are decoded (`Doom3Bink`, unreleased). |
 
 The modern options already in place stay as they are, off by default, behind console variables: shadow maps (`r_shadowMaps`, CGE changes B and R), environment probes (`r_envProbes`, change P), temporal anti-aliasing (`r_taa`, change Q). PBR materials, baked light grids, HDR with tone mapping, SSAO and the other RBDOOM-3-BFG renderer features come after everything else (item 15).
 
@@ -398,6 +398,6 @@ In `doom3-port` (2026-11-12): an effect without interface declarations has no un
 | Renderer stats with ImGui (`com_showFPS 2`), RenderDoc / Nsight markers | A stats overlay with the `Profile:` numbers; debug groups around the passes for Nsight (see "Performance"). | Has the inspector (F8 in debug builds); `glPushDebugGroup` markers would be a small change. |
 | **Modding formats**: glTF 2 `.glb` models (static and skinned), Wavefront OBJ, `.png` / `.exr` / `.hdr` images, `invertGreen( ... )` image program, MikkTSpace tangents | Models in entity defs and `model` keys loaded through CGE's loaders; `invertGreen` with the other image programs. | Loads glTF (with skinning), OBJ, PNG and Radiance `.hdr` (Vampyre); `.exr` loading not found. CGE computes its own tangents: compare with MikkTSpace normal maps. |
 | **TrenchBroom** mapping, `rbdmap` compiler with AAS, maps compiled from `.glb` | Out of scope (this port reads compiled maps); the test map generator (`tools/make_test_pk4.py`) stays. | |
-| Skippable cinematics, classic flashlight, Bink video (libbinkdec / FFmpeg) | Cinematics are skippable (`skipcinematic`, Escape), the flashlight exists. Doom 3's (not BFG's) videos are RoQ (`.roq`): a decoder to video textures, with the GUI work of item 4. | Has movie textures (image sequences, videos through FFmpeg). |
+| Skippable cinematics, classic flashlight, Bink video (libbinkdec / FFmpeg) | Cinematics are skippable (`skipcinematic`, Escape), the flashlight exists. Doom 3's videos are RoQ (`.roq`), BFG's Bink (`.bik`): both decoded by the port (`Doom3Roq`, `Doom3Bink`) to video textures. | Has movie textures (image sequences, videos through FFmpeg). |
 
 Order: PBR materials (keywords and `_rmao`), then a fallback environment probe and ACES tone mapping as a "modern" option, then per-area probes and SSAO on the indirect light. The CGE side of probes and light grids (P), soft shadow maps (B, R) and TAA (Q) is merged into `doom3-port`, and the port uses them behind console variables (`r_envProbes`, `r_shadowMaps`, `r_taa`); still to do here: PBR materials, baked light grids per area, every light casting shadow maps.

@@ -14,7 +14,7 @@ uses
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
-  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
+  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
@@ -371,7 +371,7 @@ var
   S: TStream;
   Maps: TStringList;
 begin
-  CheckEquals(125, D3Fs.FileCount, 'PK4 file count');
+  CheckEquals(126, D3Fs.FileCount, 'PK4 file count');
   Check(D3Fs.FileExists('maps/testmap.proc'), 'maps/testmap.proc exists');
   Check(D3Fs.FileExists('MAPS\TestMap.PROC'), 'lookups are case-insensitive, accept backslashes');
   Check(not D3Fs.FileExists('maps/mars_city1.proc'), 'no Doom 3 data in the test PK4');
@@ -8930,7 +8930,7 @@ var
   end;
 
 begin
-  V := RoqVideo('video/test.roq');
+  V := RoqVideo('video/test.roq') as TD3RoqVideo;
   Check(V <> nil, 'video/test.roq loads');
   if V = nil then
     Exit;
@@ -8988,29 +8988,97 @@ begin
   RoqClock := 0;
 end;
 
-{ CD3_ROQ_DUMP=<file.roq>: decode a RoQ, save frames 0, 30, 90 as
-  <file>_<frame>.png (checking the decoder on retail videos) }
+{ Bink videos (Doom3Bink, Doom 3 BFG's videos): video/test_bink.bik of the
+  test PK4 (written by tools/make_test_pk4.py: fill, pattern, raw and skip
+  blocks, the planes' V before U), opened by its .roq name like
+  idCinematic does on BFG data }
+procedure TestBink;
+var
+  V: TD3Video;
+  Img: TRGBAlphaImage;
+
+  function Pixel(const X, Y: Integer): String;
+  var
+    P: PVector4Byte;
+  begin
+    P := Img.PixelPtr(X, Img.Height - 1 - Y);
+    Result := Format('%d %d %d', [P^.X, P^.Y, P^.Z]);
+  end;
+
+begin
+  V := RoqVideo('video/test_bink.roq');
+  Check(V is TD3BinkVideo, 'video/test_bink.roq opens the .bik');
+  if not (V is TD3BinkVideo) then
+    Exit;
+  CheckEquals(16, V.Width, 'Bink width');
+  CheckEquals(16, V.Height, 'Bink height');
+  CheckEquals(2, V.FrameCount, 'Bink frames');
+  CheckEquals(30, Round(V.FrameRate), 'Bink frame rate');
+  V.SeekTime(0, False);
+  Img := V.Image;
+  CheckEquals(0, V.Frame, 'Bink frame 0');
+  { BT.601 video range: 200 -> 214, 250 -> 255, 50 -> 40 }
+  CheckEquals('214 214 214', Pixel(0, 0), 'Bink fill block');
+  CheckEquals('255 255 255', Pixel(8, 0), 'Bink pattern block, bit 1');
+  CheckEquals('40 40 40', Pixel(9, 0), 'Bink pattern block, bit 0');
+  CheckEquals('40 40 40', Pixel(8, 1), 'Bink pattern block, next row');
+  { raw: 20 + 3 * 19 = 77 -> 71 }
+  CheckEquals('71 71 71', Pixel(3, 10), 'Bink raw block');
+  CheckEquals('98 98 98', Pixel(12, 12), 'Bink fill block 100');
+  V.SeekTime(1 / 30, False);
+  Img := V.Image;
+  CheckEquals(1, V.Frame, 'Bink frame 1');
+  { the skipped block keeps 200 under V 200 }
+  CheckEquals('255 156 214', Pixel(0, 0), 'Bink skip block, V plane');
+  CheckEquals('115 0 0', Pixel(12, 12), 'Bink fill 16, V plane');
+  { looping: frame 2 is frame 0 again }
+  V.SeekTime(2 / 30, True);
+  Img := V.Image;
+  CheckEquals(0, V.Frame, 'Bink loops');
+  CheckEquals('98 98 98', Pixel(12, 12), 'Bink frame 0 after a loop');
+end;
+
+{ CD3_ROQ_DUMP=<file.roq or .bik>: decode a RoQ or Bink video, save frames
+  0, 30, 90 as <file>_<frame>.png (checking the decoders on retail videos;
+  CD3_ROQ_FRAMES=a,b,c other frames) }
 procedure DumpRoq(const FileName: String);
 var
-  V: TD3RoqVideo;
+  V: TD3Video;
   S: TFileStream;
   F: Integer;
+  Frames: TStringList;
+  Ok: Boolean;
+  T: QWord;
 begin
-  V := TD3RoqVideo.Create;
+  if LowerCase(ExtractFileExt(FileName)) = '.bik' then
+    V := TD3BinkVideo.Create
+  else
+    V := TD3RoqVideo.Create;
   S := TFileStream.Create(FileName, fmOpenRead);
+  Frames := TStringList.Create;
   try
-    if not V.LoadFromStream(S) then
+    if V is TD3BinkVideo then
+      Ok := TD3BinkVideo(V).LoadFromStream(S)
+    else
+      Ok := TD3RoqVideo(V).LoadFromStream(S);
+    if not Ok then
     begin
-      Writeln('Not a RoQ: ', FileName);
+      Writeln('Not a video: ', FileName);
       Exit;
     end;
-    Writeln(Format('RoQ %s: %d x %d, %d fps, %d frames', [FileName, V.Width, V.Height, V.Fps, V.FrameCount]));
-    for F in [0, 30, 90] do
+    Writeln(Format('Video %s: %d x %d, %.2f fps, %d frames', [FileName, V.Width, V.Height, V.FrameRate, V.FrameCount]));
+    Frames.CommaText := GetEnvironmentVariable('CD3_ROQ_FRAMES');
+    if Frames.Count = 0 then
+      Frames.CommaText := '0,30,90';
+    T := GetTickCount64;
+    for F := 0 to Frames.Count - 1 do
     begin
-      V.SeekTime(F / V.Fps, False);
+      V.SeekTime(StrToInt(Frames[F]) / V.FrameRate, False);
       SaveImage(V.Image, ChangeFileExt(FileName, '') + '_' + IntToStr(V.Frame) + '.png');
     end;
+    Writeln(Format('Decoded up to frame %d in %.2f s', [V.Frame, (GetTickCount64 - T) / 1000]));
   finally
+    Frames.Free;
     S.Free;
     V.Free;
   end;
@@ -9984,6 +10052,7 @@ begin
   TestGuiNesting;
   TestGuiClipping;
   TestRoq;
+  TestBink;
   TestTorsoChannel;
   TestSyncedAnims;
   TestGuiTrigger;
