@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Compressed normal maps on Doom 3 BFG data** (needs CGE change AH, `doom3-port`): BFG's bump maps are already DXT5 normal maps (x in alpha, y in green, the same layout as the 2004 game's RXGB copies), but they were decoded to plain pixels, a normal made again from x and y, and uploaded uncompressed. Now they go to the GPU as they are, with their mipmaps; only the green of each block's two colors is flipped (our normal maps' y), and the shader effect of the 2004 game's compressed normal maps decodes them. `game/delta1`: 135.8 -> 85.4 MB of textures, the load's prepare step 8.2 -> 7.1 s; `game/alphalabs1`: 132.7 -> 79.1 MB, 7.0 -> 5.0 s. Screenshots are the same as with the decoded maps (0.4 of mean luma; without the flip they would differ by 7.5). Env `CD3_COMPRESSED_NORMALS=0` or console `image_useNormalCompression 0` (next map) compares.
+
 ## 0.15.0
 
 Doom 3's lights as Doom 3 draws them. Since 0.14.0, every light shader's projection image lights the world as it is (grates, fan blades, colored windows, the flashlight's pattern), instead of a profile measured from the image. Falloff images, scrolling and rotating stages, second stages, stage conditions and shaders with three or more stages all work. Projectiles light up the walls as they fly and when they explode. FX, script, muzzle flash and envirosuit lights use their shaders' images and animations. Scripts' global shader parameters work, so delta1's lights come back on when its power is restored. All of a map's light images are tiles of one texture in the effect that every light shares (CGE change AI), so loading a saved game still links almost no shader programs.

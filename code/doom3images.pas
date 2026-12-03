@@ -305,6 +305,52 @@ var
   CompressedNormalCache: TStringList;
   CompressedNormalEnv: Integer = -1;
 
+function BfgProgramName(const AProgram: String): String; forward;
+function IsPlainName(const S: String): Boolean; forward;
+
+const
+  { Doom3Files' prefix of the generated images }
+  BfgGeneratedImages = 'generated/images/';
+
+{ Doom 3 BFG: the generated bump map version (usage TD_BUMP, "0300") of a
+  bump image or image program, '' when there is none. }
+function BfgNormalGenPath(const AProgram: String): String;
+var
+  Key: String;
+begin
+  if IsPlainName(AProgram) then
+    Key := NormalizeD3Path(StripExt(AProgram))
+  else
+    Key := BfgProgramName(AProgram);
+  Result := BfgGeneratedImages + Key + '#__0300.bimage';
+  if not D3Fs.FileExists(Result) then
+    Result := '';
+end;
+
+{ Doom 3 BFG: the bump map's .bimage is a DXT5 normal map with mipmaps
+  that BfgCompressedDds takes. }
+function BfgNormalCompressed(const AProgram: String): Boolean;
+var
+  GenPath: String;
+  Data: TStream;
+  Dds: TMemoryStream;
+begin
+  Result := False;
+  GenPath := BfgNormalGenPath(AProgram);
+  if GenPath = '' then
+    Exit;
+  Data := D3Fs.OpenFile(GenPath);
+  if Data = nil then
+    Exit;
+  try
+    Dds := BfgCompressedDds(Data, nil, True);
+    Result := Dds <> nil;
+    Dds.Free;
+  finally
+    Data.Free;
+  end;
+end;
+
 function CompressedNormalUrl(const AProgram: String): String;
 var
   I: Integer;
@@ -320,7 +366,7 @@ begin
       UseCompressedNormalMaps := False;
   end;
   if (AProgram = '') or IsBuiltinImage(AProgram) or (not UseCompressedNormalMaps) or
-     (not UsePrecompressedImages) or D3Fs.IsBfg or (not CompressedNormalMapsAvailable) then
+     (not UsePrecompressedImages) or (not CompressedNormalMapsAvailable) then
     Exit;
   if CompressedNormalCache = nil then
   begin
@@ -331,6 +377,12 @@ begin
   I := CompressedNormalCache.IndexOfName(AProgram);
   if I >= 0 then
     Exit(CompressedNormalCache.ValueFromIndex[I]);
+  if D3Fs.IsBfg then
+  begin
+    { the generated bump map, what Doom 3 BFG draws (highquality or not) }
+    if BfgNormalCompressed(AProgram) then
+      Result := 'd3img:/bfgnormaldds/' + AProgram + '.dds';
+  end else
   if not Decls.IsHighQualityImage(AProgram) then
   begin
     FileName := 'dds/' + CompressedImageName(AProgram) + '.dds';
@@ -1065,6 +1117,32 @@ begin
   end;
 end;
 
+{ Doom 3 BFG: a bump map's .bimage as a DXT5 DDS for CGE, its green
+  flipped (BfgCompressedDds with NormalMap; CompressedNormalUrl checked
+  it). }
+function ReadBfgNormalDds(const AProgram: String; out MimeType: String): TStream;
+var
+  GenPath: String;
+  Data: TStream;
+begin
+  MimeType := 'image/x-dds';
+  Result := nil;
+  GenPath := BfgNormalGenPath(AProgram);
+  if GenPath <> '' then
+  begin
+    Data := D3Fs.OpenFile(GenPath);
+    try
+      if Data <> nil then
+        Result := BfgCompressedDds(Data, nil, True);
+    finally
+      Data.Free;
+    end;
+  end;
+  if Result = nil then
+    raise EFOpenError.Create('Cannot read Doom 3 BFG compressed normal map: ' + AProgram);
+  Inc(ProfileDdsCount);
+end;
+
 type
   THandler = class
     function Read(const Url: String; out MimeType: String): TStream;
@@ -1159,6 +1237,12 @@ begin
   if Copy(Path, 1, 10) = 'normaldds/' then
   begin
     Result := ReadNormalDds(StripExt(Copy(Path, 11, MaxInt)), MimeType);
+    ImageRead(Path, Start);
+    Exit;
+  end;
+  if Copy(Path, 1, 13) = 'bfgnormaldds/' then
+  begin
+    Result := ReadBfgNormalDds(StripExt(Copy(Path, 14, MaxInt)), MimeType);
     ImageRead(Path, Start);
     Exit;
   end;

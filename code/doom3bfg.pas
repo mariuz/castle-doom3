@@ -105,9 +105,13 @@ function BfgDecodeImage(const Data: TStream; const Face: Integer = 0;
   compressed, for CGE to upload as it is (caller frees): DXT1 and DXT5 as
   they are, YCoCg diffuse maps decoded and encoded again as DXT1 (DXT5 with
   the alpha of Coverage, the alpha test version of the image). nil for
-  other formats (normal maps, plain pixels), cube maps, single levels and
-  sizes that aren't powers of two. }
-function BfgCompressedDds(const Data: TStream; const Coverage: TStream = nil): TMemoryStream;
+  other formats (plain pixels), cube maps, single levels and sizes that
+  aren't powers of two. With NormalMap, only a normal map (DXT5 with x in
+  alpha and y in green, CFM_NORMAL_DXT5) is taken, the green of every
+  block's two colors flipped (y, like our other normal maps; the
+  2004 game's RXGB copies are the same, ReadNormalDds), nil for others. }
+function BfgCompressedDds(const Data: TStream; const Coverage: TStream = nil;
+  const NormalMap: Boolean = False): TMemoryStream;
 { An .idwav as a 16 bit PCM WAV file in memory (caller frees), nil when it
   can't be read. }
 function BfgDecodeSound(const Data: TStream): TMemoryStream;
@@ -1022,12 +1026,15 @@ begin
   Dest.WriteBuffer(Header, SizeOf(Header));
 end;
 
-function BfgCompressedDds(const Data: TStream; const Coverage: TStream): TMemoryStream;
+function BfgCompressedDds(const Data: TStream; const Coverage: TStream;
+  const NormalMap: Boolean): TMemoryStream;
 const
   BimageMagic = $0A4D4942;
 var
   R: TBfgReader;
   TextureType, Format, ColorFormat, NumLevels, I, W, H, DataSize, X, Y: Integer;
+  Start: Int64;
+  Block: PByte;
   Pixels: TRgbaArray;
   Cov: TBimage;
   HasCov: Boolean;
@@ -1054,6 +1061,11 @@ begin
     { 2D, with its mipmaps (GL can't make them for a compressed texture) }
     if (TextureType <> 1) or (NumLevels < 2) then
       Exit;
+    if NormalMap then
+    begin
+      if not ((Format = FmtDxt5) and (ColorFormat = CfmNormalDxt5) and not HasCov) then
+        Exit;
+    end else
     if not (((Format = FmtDxt1) and (ColorFormat = 0) and not HasCov) or
             ((Format = FmtDxt5) and (ColorFormat = 0) and not HasCov) or
             ((Format = FmtDxt5) and (ColorFormat = CfmYCoCgDxt5))) then
@@ -1098,7 +1110,22 @@ begin
                 Pixels[Y * W + X][3] := Cov.Pixels[(Y * Cov.H div H) * Cov.W + X * Cov.W div W][3];
           EncodeDxt(Pixels, W, H, HasCov, Result);
         end else
+        begin
+          Start := Result.Position;
           Result.WriteBuffer(R.Here^, DataSize);
+          if NormalMap then
+          begin
+            { a DXT5 block: 8 bytes of alpha, 2 colors (5:6:5), 4 bytes of
+              indexes; the 4 colors are between the two, so all flip }
+            Block := PByte(Result.Memory) + Start;
+            for X := 0 to DataSize div 16 - 1 do
+            begin
+              PWord(Block + 8)^ := PWord(Block + 8)^ xor $07E0;
+              PWord(Block + 10)^ := PWord(Block + 10)^ xor $07E0;
+              Inc(Block, 16);
+            end;
+          end;
+        end;
         R.Skip(DataSize);
       end;
       Result.Position := 0;
