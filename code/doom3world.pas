@@ -2068,6 +2068,9 @@ type
     function MuzzleFlash(out Position, Color: TVector3; out Radius: Single): Boolean;
     { the weapon's flash light shader ("mtr_flashShader", '' none) }
     function MuzzleFlashShader: String;
+    { when the weapon's last flash started (game time; its shader's time
+      starts again with each) }
+    function MuzzleFlashStart: Single;
     { The player's horizontal speed and the bob's sine (0..1), for tests }
     property PlayerSpeed: Single read FXYSpeed;
     { The view's bob (idPlayer::GetViewPos): add the offset (CGE) to the
@@ -3007,8 +3010,10 @@ end;
 procedure TD3Game.ApplyScriptLight(const SL: TD3ScriptLight);
 begin
   SL.Light.Exists := SL.On and (SL.Fade > 0.001);
-  SL.Light.Color := Vector3(SL.Color.X * SL.Tint.X, SL.Color.Y * SL.Tint.Y, SL.Color.Z * SL.Tint.Z);
-  SL.Light.Intensity := 1.5 * FMap.EffectiveLightScale * SL.Fade;
+  { through its shader (a light volume's: flickers, tables over time) }
+  FMap.SetDynamicLightColor(SL.Light,
+    Vector3(SL.Color.X * SL.Tint.X, SL.Color.Y * SL.Tint.Y, SL.Color.Z * SL.Tint.Z),
+    1.5 * FMap.EffectiveLightScale * SL.Fade);
 end;
 
 procedure TD3Game.SetScriptLightShader(const SL: TD3ScriptLight; const ShaderName: String);
@@ -5307,6 +5312,13 @@ begin
   Position := FMuzzleFlashPos;
   Color := W.FlashColor;
   Radius := W.FlashRadius;
+end;
+
+function TD3Game.MuzzleFlashStart: Single;
+begin
+  Result := 0;
+  if FWeapon <> nil then
+    Result := FWeapon.FlashStart;
 end;
 
 function TD3Game.MuzzleFlashShader: String;
@@ -10415,14 +10427,10 @@ begin
 end;
 
 procedure TD3Game.SetProjectileLightColor(const L: TCastlePointLight; const Color: TVector3);
-var
-  M: Single;
 begin
-  { like the map's lights (TDoom3Map.ApplyLightColor): X3D colors are
-    0..1, brighter ones raise the intensity }
-  M := Max(1, Max(Color.X, Max(Color.Y, Color.Z)));
-  L.Color := Vector3(Max(0, Color.X), Max(0, Color.Y), Max(0, Color.Z)) / M;
-  L.Intensity := 1.5 * FMap.EffectiveLightScale * M;
+  { like the map's lights (TDoom3Map.ApplyLightColor): through the light's
+    shader, colors over 1 raise the intensity }
+  FMap.SetDynamicLightColor(L, Color, 1.5 * FMap.EffectiveLightScale);
 end;
 
 procedure TD3Game.UpdateProjectileLights;
@@ -10843,6 +10851,8 @@ begin
           shape it reaches links a new shader program }
         if FMap.DynamicLightVolume(Light, Pos, Max(1, A.LightRadius), FMap.PointLightProfile(A.Data)) then
           FMap.SetDynamicLightImages(Light, A.Data);
+        { its shader's color with A.LightColor as parm0..2 }
+        FMap.SetDynamicLightColor(Light, A.LightColor, Light.Intensity);
         FMap.Add(Light);
         Fx.Actions[Index].Light := Light;
       end;
@@ -10954,7 +10964,7 @@ begin
           Intensity := Elapsed / A.FadeIn;
         if (A.FadeOut > 0) and (A.Duration > 0) and (A.Duration - Elapsed < A.FadeOut) then
           Intensity := Min(Intensity, Max(0, (A.Duration - Elapsed) / A.FadeOut));
-        St^.Light.Intensity := Intensity;
+        FMap.SetDynamicLightColor(St^.Light, A.LightColor, Intensity);
         if A.TrackOrigin then
         begin
           St^.Light.Translation := D3ToCge(F.Origin + AxisToWorld(F.Axis, A.Offset));
