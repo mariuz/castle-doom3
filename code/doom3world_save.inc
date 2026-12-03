@@ -864,6 +864,9 @@ begin
     end;
 
     Add(['cheats', IntToStr(Ord(God)), IntToStr(Ord(NoTarget))]);
+    Add(['sglobals', SaveFloat(D3ShaderGlobals[0]), SaveFloat(D3ShaderGlobals[1]),
+      SaveFloat(D3ShaderGlobals[2]), SaveFloat(D3ShaderGlobals[3]), SaveFloat(D3ShaderGlobals[4]),
+      SaveFloat(D3ShaderGlobals[5]), SaveFloat(D3ShaderGlobals[6]), SaveFloat(D3ShaderGlobals[7])]);
     if FPortalSky <> nil then
       Add(['portalsky', FPortalSky.Name]);
     for Proj in FProjectiles do
@@ -1284,6 +1287,9 @@ begin
             God := FieldInt(1) <> 0;
             NoTarget := FieldInt(2) <> 0;
           end;
+        'sglobals':
+          for I := 0 to High(D3ShaderGlobals) do
+            D3ShaderGlobals[I] := LoadFloat(Field(1 + I));
         'portalsky':
           if FindEntity(Field(1)) <> nil then
             FPortalSky := FindEntity(Field(1));

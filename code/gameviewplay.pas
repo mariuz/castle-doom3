@@ -4418,6 +4418,17 @@ begin
     Map.TimePaused := FGame.ScriptsPaused;
     Console.Print('g_stopTime ' + BoolToStr(FGame.ScriptsPaused, '1', '0'));
   end else
+  if Cmd = 'shaderglobals' then
+  begin
+    { Doom 3's global shader parameters (sys.setShaderParm); with "<n>
+      <value>" sets one }
+    if Args <> '' then
+      FGame.SetShaderGlobal(StrToIntDef(Trim(Copy(Args, 1, Pos(' ', Args + ' ') - 1)), -1),
+        StrToFloatDot(Trim(Copy(Args, Pos(' ', Args + ' ') + 1, MaxInt))));
+    S := 'Shader globals: ' + FGame.ShaderGlobalsText;
+    Console.Print(S);
+    WritelnLog('Console', S);
+  end else
   if Cmd = 'lightsat' then
   begin
     { lights reaching the player: Doom 3 light texture coordinates (s, t, q)
