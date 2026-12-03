@@ -162,6 +162,12 @@ function SetLightFalloffTile(const Light: TAbstractLightNode; const Tile: TVecto
   zeroClamp), else its edge. }
 function SetLightTexMatrix(const Light: TAbstractLightNode; const M: TMatrix4;
   const ZeroClamp: Boolean = False): Boolean;
+{ The light shader's second stage: its tile (zero: none), texture matrix,
+  and how much of the light each stage is (W1 + W2 = 1 where the light's
+  color isn't 0: the light's color is the sum of the stages' colors). }
+function SetLightStage2(const Light: TAbstractLightNode; const Tile: TVector4;
+  const M: TMatrix4; const ZeroClamp: Boolean): Boolean;
+function SetLightStageWeights(const Light: TAbstractLightNode; const W1, W2: TVector3): Boolean;
 
 { An Effect enabling CGE's EyeWorldSpace shader library for a group. }
 function LightLibraryEffect: TEffectNode;
@@ -744,13 +750,13 @@ begin
     TSFVec4f(F).Send(Tile);
 end;
 
-function SetLightTexMatrix(const Light: TAbstractLightNode; const M: TMatrix4;
-  const ZeroClamp: Boolean): Boolean;
+function SendTexMatrix(const Light: TAbstractLightNode; const FieldName: String;
+  const M: TMatrix4; const ZeroClamp: Boolean): Boolean;
 var
   F: TX3DField;
   T: TMatrix3;
 begin
-  F := Light.Field('d3_light_texm_');
+  F := Light.Field(FieldName);
   Result := F is TSFMatrix3f;
   if not Result then
     Exit;
@@ -767,6 +773,55 @@ begin
     T.Data[2, 2] := 2;
   if not TMatrix3.PerfectlyEquals(TSFMatrix3f(F).Value, T) then
     TSFMatrix3f(F).Send(T);
+end;
+
+function SetLightTexMatrix(const Light: TAbstractLightNode; const M: TMatrix4;
+  const ZeroClamp: Boolean): Boolean;
+begin
+  Result := SendTexMatrix(Light, 'd3_light_texm_', M, ZeroClamp);
+end;
+
+function SetLightStage2(const Light: TAbstractLightNode; const Tile: TVector4;
+  const M: TMatrix4; const ZeroClamp: Boolean): Boolean;
+var
+  F: TX3DField;
+begin
+  F := Light.Field('d3_light_tile2_');
+  Result := F is TSFVec4f;
+  if not Result then
+    Exit;
+  if not TVector4.PerfectlyEquals(TSFVec4f(F).Value, Tile) then
+    TSFVec4f(F).Send(Tile);
+  SendTexMatrix(Light, 'd3_light_texm2_', M, ZeroClamp);
+end;
+
+function SetLightStageWeights(const Light: TAbstractLightNode; const W1, W2: TVector3): Boolean;
+var
+  F1, F2: TX3DField;
+begin
+  F1 := Light.Field('d3_light_w1_');
+  F2 := Light.Field('d3_light_w2_');
+  Result := (F1 is TSFVec3f) and (F2 is TSFVec3f);
+  if not Result then
+    Exit;
+  if not TVector3.Equals(TSFVec3f(F1).Value, W1, 0.001) then
+    TSFVec3f(F1).Send(W1);
+  if not TVector3.Equals(TSFVec3f(F2).Value, W2, 0.001) then
+    TSFVec3f(F2).Send(W2);
+end;
+
+{ GLSL: the color of an atlas tile at the light's (s, t) through a texture
+  matrix (zeroClamp: black outside the image), into Res }
+function TileImageCode(const Res, Tile, TexM, StVar: String): String;
+begin
+  Result :=
+    '    vec3 ' + Res + '_r = ' + TexM + ' * vec3(' + StVar + '.x, 1.0 - ' + StVar + '.y, 1.0);' + LineEnding +
+    '    vec3 ' + Res + ' = texture2D(d3_light_atlas, ' + Tile + '.xy + clamp(' + Res + '_r.xy,' +
+      ' vec2(d3_light_atlas_inset), vec2(1.0 - d3_light_atlas_inset)) * ' + Tile + '.zw).rgb;' + LineEnding +
+    { zeroClamp (r.z 2): nothing outside the image }
+    '    if (' + Res + '_r.z > 1.5 && (' + Res + '_r.x < 0.0 || ' + Res + '_r.x > 1.0 || ' +
+      Res + '_r.y < 0.0 || ' + Res + '_r.y > 1.0))' + LineEnding +
+    '      ' + Res + ' = vec3(0.0);' + LineEnding;
 end;
 
 function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
@@ -830,6 +885,10 @@ begin
       'uniform vec4 d3_light_tile_' + N + ';' + LineEnding +
       'uniform vec4 d3_light_ftile_' + N + ';' + LineEnding +
       'uniform mat3 d3_light_texm_' + N + ';' + LineEnding +
+      'uniform vec4 d3_light_tile2_' + N + ';' + LineEnding +
+      'uniform mat3 d3_light_texm2_' + N + ';' + LineEnding +
+      'uniform vec3 d3_light_w1_' + N + ';' + LineEnding +
+      'uniform vec3 d3_light_w2_' + N + ';' + LineEnding +
       'vec3 d3_light_st_' + N + ';' + LineEnding;
     Projection := '(d3_light_tile_' + N + '.z > 0.0 ? 1.0 : ' + Projection + ')';
     Falloff := '(d3_light_ftile_' + N + '.z > 0.0 ? 1.0 : ' + Falloff + ')';
@@ -839,12 +898,14 @@ begin
       '{' + LineEnding +
       '  if (d3_light_tile_' + N + '.z > 0.0)' + LineEnding +
       '  {' + LineEnding +
-      '    vec3 r = d3_light_texm_' + N + ' * vec3(d3_light_st_' + N + '.x, 1.0 - d3_light_st_' + N + '.y, 1.0);' + LineEnding +
-      { zeroClamp (r.z 2): nothing outside the image }
-      '    if (r.z > 1.5 && (r.x < 0.0 || r.x > 1.0 || r.y < 0.0 || r.y > 1.0))' + LineEnding +
-      '      color_scale = vec3(0.0);' + LineEnding +
-      '    vec2 st = clamp(r.xy, vec2(d3_light_atlas_inset), vec2(1.0 - d3_light_atlas_inset));' + LineEnding +
-      '    color_scale *= texture2D(d3_light_atlas, d3_light_tile_' + N + '.xy + st * d3_light_tile_' + N + '.zw).rgb;' + LineEnding +
+      TileImageCode('c1', 'd3_light_tile_' + N, 'd3_light_texm_' + N, 'd3_light_st_' + N) +
+      { a second stage adds its image: each stage's share of the color }
+      '    if (d3_light_tile2_' + N + '.z > 0.0)' + LineEnding +
+      '    {' + LineEnding +
+      TileImageCode('c2', 'd3_light_tile2_' + N, 'd3_light_texm2_' + N, 'd3_light_st_' + N) +
+      '      c1 = d3_light_w1_' + N + ' * c1 + d3_light_w2_' + N + ' * c2;' + LineEnding +
+      '    }' + LineEnding +
+      '    color_scale *= c1;' + LineEnding +
       '  }' + LineEnding +
       '  if (d3_light_ftile_' + N + '.z > 0.0)' + LineEnding +
       '  {' + LineEnding +
@@ -1012,6 +1073,10 @@ begin
     Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_tile_', TVector4.Zero));
     Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_ftile_', TVector4.Zero));
     Light.AddCustomField(TSFMatrix3f.Create(Light, True, 'd3_light_texm_', TMatrix3.Identity));
+    Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_tile2_', TVector4.Zero));
+    Light.AddCustomField(TSFMatrix3f.Create(Light, True, 'd3_light_texm2_', TMatrix3.Identity));
+    Light.AddCustomField(TSFVec3f.Create(Light, True, 'd3_light_w1_', Vector3(1, 1, 1)));
+    Light.AddCustomField(TSFVec3f.Create(Light, True, 'd3_light_w2_', TVector3.Zero));
   end;
   Light.SetEffects([Shared[lsRound, False]]);
 end;

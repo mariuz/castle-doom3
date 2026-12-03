@@ -2014,9 +2014,47 @@ begin
       Mat := Decls.ParseMaterial('test/inline_light_plain', '{ map lights/round.tga colored }');
       try
         Check(not Mat.StageZeroClamp, 'no zeroClamp without the keyword');
+        Check(Mat.SecondLightStage = nil, 'one light stage: no second');
+        CheckEquals(1, Mat.LightStageCount, 'one light stage');
       finally
         Mat.Free;
       end;
+
+      { a second stage with the same image (lights/rotate) is kept for
+        lights, not drawn on surfaces; its condition and zeroClamp }
+      Mat := Decls.ParseMaterial('test/inline_light_two',
+        '{ map lights/round.tga' + LineEnding + 'colored' + LineEnding + 'rotate time' + LineEnding + '}' + LineEnding +
+        '{ if ( parm7 != 0 )' + LineEnding + 'map lights/round.tga' + LineEnding + 'rgb 0.5' + LineEnding +
+        'scroll 0.25, 0' + LineEnding + 'zeroClamp' + LineEnding + '}');
+      try
+        CheckEquals(0, Length(Mat.ExtraStages), 'the repeated image is no overlay');
+        CheckEquals(1, Length(Mat.RepeatStages), 'the repeated image''s stage kept');
+        CheckEquals(2, Mat.LightStageCount, 'two light stages');
+        Check(Mat.SecondLightStage <> nil, 'the second light stage');
+        if Mat.SecondLightStage <> nil then
+        begin
+          Check(Mat.SecondLightStage^.ZeroClamp, 'the second stage''s zeroClamp');
+          Check(not Mat.StageZeroClamp, 'the first stage has none');
+          Check(Mat.SecondLightStage^.Condition <> nil, 'the second stage''s condition');
+          Ctx := DefaultExprContext;
+          CheckNear(0, Mat.SecondLightStage^.Condition.Eval(Ctx), 'parm7 0: the second stage is off');
+          CheckNear(0.5, TD3Material.EvalExtraStageColor(Mat.SecondLightStage^, Ctx).X, 'its color');
+          CheckNear(0.25, TD3Material.TexMatrix(Mat.SecondLightStage^.TexOps, Ctx).Data[3, 0], 'its own scroll');
+        end;
+      finally
+        Mat.Free;
+      end;
+
+      { the second stage's fields and code }
+      Check(Pos('d3_light_tile2_', (Effect.FdParts[0] as TEffectPartNode).Contents) > 0,
+        'the shared code has the second stage''s tile');
+      Check(TSFVec4f(A.Field('d3_light_tile2_')).Value.Z = 0, 'no second stage at first');
+      Check(SetLightStage2(A, Square, TMatrix4.Identity, True), 'SetLightStage2');
+      Check(TVector4.PerfectlyEquals(TSFVec4f(A.Field('d3_light_tile2_')).Value, Square),
+        'the second stage''s tile field');
+      CheckNear(2, TSFMatrix3f(A.Field('d3_light_texm2_')).Value.Data[2, 2], 'the second stage''s zeroClamp');
+      Check(SetLightStageWeights(A, Vector3(0.25, 1, 0), Vector3(0.75, 0, 1)), 'SetLightStageWeights');
+      CheckNear(0.75, TSFVec3f(A.Field('d3_light_w2_')).Value.X, 'the second stage''s share');
 
       { the other lights share the effect }
       SetLightVolume(B, Shared, 1, M, Profile);
