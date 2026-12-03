@@ -30,6 +30,23 @@ uses
   Doom3LightEffects;
 
 type
+  { A dynamic light whose shader the map evaluates every frame (FX,
+    script, projectile lights, the muzzle flash: TDoom3Map.SetDynamicLightImages
+    makes it, SetDynamicLightColor gives it its color): the shader's color
+    expressions with the light's color as parm0..2 and the time since
+    Start (Doom 3's SHADERPARM_TIMEOFFSET), and its texture matrix. }
+  TD3DynamicLight = class
+    Light: TCastlePointLight;
+    Shader: TD3Material;
+    Color: TVector3;
+    { the light's intensity for a color of 1 (fades, the light scale) }
+    Scale: Single;
+    Start: Single;
+    { its image is a tile (the texture matrix applies) }
+    Tiled: Boolean;
+    ColorAnimated, TexAnimated: Boolean;
+  end;
+
   { A brush entity (its .proc model) or a static model entity (.lwo / .ase)
     as a scene. Both can be movers (func_door, func_rotating...). }
   TCastleStringArray6 = array [0..5] of String;
@@ -296,6 +313,7 @@ type
     FXrayRoot: TCastleTransform;
     FSpectrumLights: Integer;
     FDynamicLightTiles, FDynamicLightMisses: Integer;
+    FDynamicLights: specialize TObjectList<TD3DynamicLight>;
     { the skeleton of the model entities with a static model }
     FStubMd5: TD3Md5Model;
     { the lights of a spectrum: where (CGE), how far, their color; and
@@ -408,8 +426,11 @@ type
       InternalGlobalLightsMask (doom3-port). }
     procedure ApplyLightMasks;
     procedure SetMaskLights(const Value: Boolean);
+    function DynamicLightOf(const ALight: TCastlePointLight): TD3DynamicLight;
+    procedure ApplyDynamicLight(const D: TD3DynamicLight);
   protected
     procedure Loaded; override;
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
   public
     { The height over the ground under APosition (the camera's gravity, every
       frame): only the children whose boxes are under it, highest first,
@@ -716,6 +737,16 @@ type
       const ProjectionImage, FalloffImage: String): Boolean;
     { dynamic lights given their images, and those left to the profile
       (their images weren't in the atlas: shaders only scripts name) }
+    { A dynamic light's color (its shader's parm0..2) and its intensity for
+      a color of 1: with a shader SetDynamicLightImages gave it, the
+      shader's color (flickers, tables over time); else the color as it is.
+      Colors over 1 raise the intensity (X3D colors are 0..1). }
+    procedure SetDynamicLightColor(const ALight: TCastlePointLight; const Color: TVector3;
+      const AScale: Single);
+    { the shader's time starts again (a new muzzle flash) }
+    procedure RestartDynamicLight(const ALight: TCastlePointLight);
+    { dynamic lights whose shader the map evaluates (for tests, meminfo) }
+    function DynamicLightCount: Integer;
     property DynamicLightTiles: Integer read FDynamicLightTiles;
     property DynamicLightMisses: Integer read FDynamicLightMisses;
     { A new place or size for a light DynamicLightVolume made. }
@@ -952,6 +983,7 @@ begin
   FBrushByName := specialize TDictionary<String, TD3BrushEntity>.Create;
   FModelByName := specialize TDictionary<String, TD3ModelEntity>.Create;
   FLightByName := specialize TDictionary<String, Integer>.Create;
+  FDynamicLights := specialize TObjectList<TD3DynamicLight>.Create(True);
 end;
 
 destructor TDoom3Map.Destroy;
@@ -969,7 +1001,94 @@ begin
   FreeAndNil(FBrushByName);
   FreeAndNil(FModelByName);
   FreeAndNil(FLightByName);
+  FreeAndNil(FDynamicLights);
   inherited Destroy;
+end;
+
+procedure TDoom3Map.Notification(AComponent: TComponent; Operation: TOperation);
+var
+  I: Integer;
+begin
+  inherited Notification(AComponent, Operation);
+  if (Operation = opRemove) and (FDynamicLights <> nil) then
+    for I := FDynamicLights.Count - 1 downto 0 do
+      if FDynamicLights[I].Light = AComponent then
+        FDynamicLights.Delete(I);
+end;
+
+function TDoom3Map.DynamicLightOf(const ALight: TCastlePointLight): TD3DynamicLight;
+begin
+  for Result in FDynamicLights do
+    if Result.Light = ALight then
+      Exit;
+  Result := nil;
+end;
+
+function TDoom3Map.DynamicLightCount: Integer;
+begin
+  Result := FDynamicLights.Count;
+end;
+
+procedure TDoom3Map.ApplyDynamicLight(const D: TD3DynamicLight);
+var
+  Ctx: TD3ExprContext;
+  C4: TVector4;
+  C: TVector3;
+  M: Single;
+begin
+  C := D.Color;
+  if D.Shader <> nil then
+  begin
+    Ctx := DefaultExprContext;
+    Ctx.Parms[0] := D.Color.X;
+    Ctx.Parms[1] := D.Color.Y;
+    Ctx.Parms[2] := D.Color.Z;
+    Ctx.Time := FTime - D.Start;
+    if (D.Shader.StageCondition <> nil) and (D.Shader.StageCondition.Eval(Ctx) = 0) then
+      C := TVector3.Zero
+    else
+    begin
+      C4 := D.Shader.EvalStageColor(Ctx);
+      C := Vector3(Max(0, C4.X), Max(0, C4.Y), Max(0, C4.Z));
+    end;
+    if D.TexAnimated then
+      SetLightTexMatrix(D.Light.InternalLightNode,
+        TD3Material.TexMatrix(D.Shader.StageTexOps, Ctx), D.Shader.StageZeroClamp);
+  end;
+  M := Max(1, Max(C.X, Max(C.Y, C.Z)));
+  D.Light.Color := C / M;
+  D.Light.Intensity := D.Scale * M;
+end;
+
+procedure TDoom3Map.SetDynamicLightColor(const ALight: TCastlePointLight; const Color: TVector3;
+  const AScale: Single);
+var
+  D: TD3DynamicLight;
+  M: Single;
+begin
+  D := DynamicLightOf(ALight);
+  if D = nil then
+  begin
+    M := Max(1, Max(Color.X, Max(Color.Y, Color.Z)));
+    ALight.Color := Vector3(Max(0, Color.X), Max(0, Color.Y), Max(0, Color.Z)) / M;
+    ALight.Intensity := AScale * M;
+    Exit;
+  end;
+  D.Color := Color;
+  D.Scale := AScale;
+  ApplyDynamicLight(D);
+end;
+
+procedure TDoom3Map.RestartDynamicLight(const ALight: TCastlePointLight);
+var
+  D: TD3DynamicLight;
+begin
+  D := DynamicLightOf(ALight);
+  if D <> nil then
+  begin
+    D.Start := FTime;
+    ApplyDynamicLight(D);
+  end;
 end;
 
 function TDoom3Map.PropertySections(const PropertyName: String): TPropertySections;
@@ -2471,15 +2590,34 @@ function TDoom3Map.SetDynamicLightImages(const ALight: TCastlePointLight; const 
 var
   Shader: TD3Material;
   P, F: String;
+  D: TD3DynamicLight;
 begin
   PointLightImages(ShaderName, Shader, P, F);
   Result := SetDynamicLightImageNames(ALight, P, F);
-  { the stage's texture matrix as it starts (not animated) }
+  { the stage's texture matrix as it starts }
   if Result and (Shader <> nil) then
     SetLightTexMatrix(ALight.InternalLightNode,
       TD3Material.TexMatrix(Shader.StageTexOps, DefaultExprContext), Shader.StageZeroClamp)
   else
     SetLightTexMatrix(ALight.InternalLightNode, TMatrix4.Identity);
+  { its shader's color and texture matrix from now on (the time starts
+    now, like Doom 3's lights made with SHADERPARM_TIMEOFFSET -time) }
+  D := DynamicLightOf(ALight);
+  if D = nil then
+  begin
+    D := TD3DynamicLight.Create;
+    D.Light := ALight;
+    D.Color := ALight.Color;
+    D.Scale := ALight.Intensity;
+    ALight.FreeNotification(Self);
+    FDynamicLights.Add(D);
+  end;
+  D.Shader := Shader;
+  D.Start := FTime;
+  D.Tiled := Result;
+  D.ColorAnimated := (Shader <> nil) and (Shader.StageColorAnimated or
+    ((Shader.StageCondition <> nil) and Shader.StageCondition.UsesTime));
+  D.TexAnimated := Result and (Shader <> nil) and TD3Material.TexOpsAnimated(Shader.StageTexOps);
 end;
 
 function TDoom3Map.DynamicLightVolume(const ALight: TCastlePointLight; const OriginD3: TVector3;
@@ -5754,6 +5892,11 @@ begin
     for I := 0 to High(FLights) do
       if FLights[I].TexAnimated and FLights[I].Node.IsOn and (FLights[I].Tile.Z > 0) then
         UpdateLightTexMatrix(I);
+    { the dynamic lights' shaders (the imp's flickering, turning flash) }
+    for I := 0 to FDynamicLights.Count - 1 do
+      if (FDynamicLights[I].ColorAnimated or FDynamicLights[I].TexAnimated) and
+         FDynamicLights[I].Light.Exists then
+        ApplyDynamicLight(FDynamicLights[I]);
   end;
   { animate md5 models (also in the editor, it's nice to see them move) }
   for ME in FModels do

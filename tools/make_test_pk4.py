@@ -2861,6 +2861,21 @@ lights/test_flicker
 	}
 }
 
+// FX and projectile explosion lights (like lights/impflash, which turns;
+// "colored" after its rgb wins there): the strobe table over the time
+// since the light was made times the light's color, the image turning
+lights/test_flash
+{
+	{
+		map lights/round.tga
+		zeroClamp
+		rotate	time * 0.5
+		red		testStrobeTable[ time * 2 ] * parm0
+		green	testStrobeTable[ time * 2 ] * parm1
+		blue	testStrobeTable[ time * 2 ] * parm2
+	}
+}
+
 lights/test_white
 {
 	{

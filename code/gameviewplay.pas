@@ -319,6 +319,7 @@ type
     { the muzzle flash light's shader (its images set) }
     FMuzzleFlashShader: String;
     FMuzzleFlashImagesSet: Boolean;
+    FMuzzleFlashStartSeen: Single;
     FBaseSensH, FBaseSensV: Single;
     { the game's view when the menu opened over it: a save's screenshot }
     FMenuShot: TObject;
@@ -2847,10 +2848,7 @@ begin
   begin
     MuzzleFlash.Exists := True;
     MuzzleFlash.Translation := MuzzleFlash.Parent.WorldToLocal(P);
-    MuzzleFlash.Color := C;
     MuzzleFlash.Radius := R;
-    { Doom 3's light color is the light at its center }
-    MuzzleFlash.Intensity := 1;
     { a light volume like the map's (once: its custom fields stay), or
       every shape a shot lights links a new shader program }
     if MuzzleFlash.InternalLightNode.Field('d3_light_matrix_') = nil then
@@ -2862,6 +2860,14 @@ begin
       FMuzzleFlashShader := FGame.MuzzleFlashShader;
       Map.SetDynamicLightImages(MuzzleFlash, FMuzzleFlashShader);
     end;
+    { a new flash: its shader's time (muzzleflash's table) from 0 }
+    if FGame.MuzzleFlashStart <> FMuzzleFlashStartSeen then
+    begin
+      FMuzzleFlashStartSeen := FGame.MuzzleFlashStart;
+      Map.RestartDynamicLight(MuzzleFlash);
+    end;
+    { Doom 3's light color is the light at its center (through the shader) }
+    Map.SetDynamicLightColor(MuzzleFlash, C, 1);
     Map.MoveDynamicLightVolume(MuzzleFlash, CgeToD3(P), R);
   end else
   begin
@@ -2869,9 +2875,8 @@ begin
     MuzzleFlash.Exists := (FGame.SinceFire < 0.07) and
       ((FGame.Weapon = nil) or not FGame.Weapon.Scripted);
     MuzzleFlash.Translation := Vector3(0, 0, -24);
-    MuzzleFlash.Color := Vector3(1, 0.8, 0.4);
     MuzzleFlash.Radius := 400;
-    MuzzleFlash.Intensity := 2;
+    Map.SetDynamicLightColor(MuzzleFlash, Vector3(1, 0.8, 0.4), 2);
     if MuzzleFlash.Exists then
       Map.MoveDynamicLightVolume(MuzzleFlash, CgeToD3(MuzzleFlash.WorldTranslation), 400);
   end;

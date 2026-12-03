@@ -398,7 +398,7 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(60, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(61, Decls.DeclCount(dtMaterial), 'material count');
   CheckEquals(85, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
@@ -5791,8 +5791,11 @@ var
   Game: TD3Game;
   M: TD3Monster;
   P: TD3Projectile;
-  I: Integer;
+  I, Before: Integer;
   Eye: TVector3;
+  L: TCastlePointLight;
+  RemoveMe: TRemoveType;
+  Texm: TMatrix3;
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -5840,6 +5843,37 @@ begin
         Game.Update(0.05, Eye);
       CheckEquals(0, Game.FadingLights.Count, 'faded out after explode_light_fadetime');
     end;
+    { a dynamic light's shader animates: lights/test_flash strobes
+      (testStrobeTable[ time * 2 ] times the color: 1 at 0, 0.2 an eighth
+      of a second later) and turns, from when the light was made }
+    Before := Map.DynamicLightCount;
+    L := TCastlePointLight.Create(nil);
+    try
+      Map.Add(L);
+      if Map.DynamicLightVolume(L, Vector3(0, 0, 40), 100, Map.PointLightProfile('lights/test_flash')) then
+      begin
+        Map.SetDynamicLightImages(L, 'lights/test_flash');
+        Map.SetDynamicLightColor(L, Vector3(0.5, 1, 0.25), 3);
+        CheckEquals(Before + 1, Map.DynamicLightCount, 'the map animates the light');
+        CheckVectorNear(Vector3(0.5, 1, 0.25), L.Color, 'the shader''s color at its start', 0.01);
+        CheckNear(3, L.Intensity, 'its intensity', 0.01);
+        Texm := TMatrix3.Identity;
+        if L.InternalLightNode.Field('d3_light_texm_') is TSFMatrix3f then
+          Texm := TSFMatrix3f(L.InternalLightNode.Field('d3_light_texm_')).Value;
+        RemoveMe := rtNone;
+        Map.Update(0.125, RemoveMe);
+        CheckVectorNear(Vector3(0.1, 0.2, 0.05), L.Color, 'the strobe table an eighth of a second later', 0.01);
+        if LightAtlasOn and (L.InternalLightNode.Field('d3_light_texm_') is TSFMatrix3f) then
+          Check(not TMatrix3.PerfectlyEquals(Texm, TSFMatrix3f(L.InternalLightNode.Field('d3_light_texm_')).Value),
+            'the image turns');
+        { the start again (a new muzzle flash) }
+        Map.RestartDynamicLight(L);
+        CheckVectorNear(Vector3(0.5, 1, 0.25), L.Color, 'restarted: the table''s start', 0.01);
+      end;
+    finally
+      FreeAndNil(L);
+    end;
+    CheckEquals(Before, Map.DynamicLightCount, 'a freed light leaves the map''s list');
     { 6 * (1 - 24 / 80) }
     CheckEquals(96, Game.Health, 'the splash hurt the player by distance');
     { a direct hit: only def_damage (RadiusDamage ignores the one hit) }
