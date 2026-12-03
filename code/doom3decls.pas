@@ -90,6 +90,9 @@ type
     { Texture matrix keywords of the diffuse stage and of the first plain
       stage (scroll, translate, scale, centerScale, shear, rotate). Owned. }
     DiffuseTexOps, StageTexOps: TD3TexOps;
+    { the first plain stage has "zeroClamp" (or "alphaZeroClamp"): black
+      outside its image (light shaders whose image rotates) }
+    StageZeroClamp: Boolean;
     { A sky: the image name of a cameraCubeMap (_forward, _back...) or
       cubeMap (_px, _nx...) stage }
     SkyCubeMap: String;
@@ -965,7 +968,7 @@ var
   StageBlendMode: TD3BlendMode;
   StageSpecial, HasBlend, HasStageColor, StageSkyTexGen, StageVC, StageInvVC, StageMaskColor: Boolean;
   StageCubeMap: String;
-  StageCameraCubeMap, StageReflectTexGen, StageHighQuality: Boolean;
+  StageCameraCubeMap, StageReflectTexGen, StageHighQuality, StageZeroClampFlag: Boolean;
   StageMirrorW, StageMirrorH, StageRemoteW, StageRemoteH, StageXrayW, StageXrayH: Integer;
   StageProgram: String;
   StageFragmentMaps: array [0..2] of String;
@@ -1051,6 +1054,7 @@ begin
         StageMaskColor := False;
         StageInvVC := False;
         StageHighQuality := False;
+        StageZeroClampFlag := False;
         FreeAndNil(StageCond);
         for I := 0 to 3 do
           FreeAndNil(Regs[I]);
@@ -1223,6 +1227,9 @@ begin
           if (L = 'forcehighquality') or (L = 'highquality') or (L = 'uncompressed') then
             StageHighQuality := True
           else
+          if (L = 'zeroclamp') or (L = 'alphazeroclamp') then
+            StageZeroClampFlag := True
+          else
           if L = 'inversevertexcolor' then
             StageInvVC := True
           else
@@ -1351,6 +1358,7 @@ begin
             Regs[I] := nil;
           end;
           Result.StageTexOps := StageOps;
+          Result.StageZeroClamp := StageZeroClampFlag;
           StageOps := nil;
         end;
         if (Special = 'diffusemap') and (Result.DiffuseTexOps = nil) then

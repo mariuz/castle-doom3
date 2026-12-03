@@ -150,6 +150,12 @@ type
       its tile in the light image atlas (zero: none, the profile) }
     ProjectionImage: String;
     Tile: TVector4;
+    { the falloff image and its tile (zero: the falloff profile) }
+    FalloffImage: String;
+    FalloffTile: TVector4;
+    { the shader's light stage has a texture matrix that changes with time
+      (scroll, rotate...: fan blades), set every frame }
+    TexAnimated: Boolean;
     { Color scale of idLight::FadeIn / FadeOut (1 = full). }
     Fade: Single;
   end;
@@ -319,6 +325,12 @@ type
     procedure UpdateShadowLights(const P: TVector3);
     procedure ApplyLightColor(const I: Integer; const C: TVector3);
     function LightShaderColor(const I: Integer): TVector3;
+    { the light shader's expression registers: the light's parameters at
+      its time (shaderParm4 the time offset) }
+    function LightExprContext(const I: Integer): TD3ExprContext;
+    { light I's atlas tiles and texture matrix (Exact) or its profiles }
+    procedure ApplyLightImages(const I: Integer; const Exact: Boolean);
+    procedure UpdateLightTexMatrix(const I: Integer);
     procedure SetMapName(const Value: String);
     procedure SetSpawnModels(const Value: Boolean);
     function GetAreaCount: Integer;
@@ -1593,7 +1605,7 @@ var
   ProjectionImage, FalloffImage: String;
   Profile: TD3LightProfile;
   Shape: TD3LightShape;
-  SharedCount, NoSpecularCount, TileCount: Integer;
+  SharedCount, NoSpecularCount, TileCount, FalloffCount, TexCount, TexAnimatedCount: Integer;
 begin
   N := 0;
   { the lights' shared effects (all lights are in LightScene) }
@@ -1675,6 +1687,7 @@ begin
         FalloffImage := Decls.Material('lights/defaultpointlight').LightFalloffImage;
     Profile := LightProfile(ProjectionImage, FalloffImage, Projected);
     LightAtlasAdd(ProjectionImage);
+    LightAtlasAdd(FalloffImage);
 
     if LightVolumes then
     begin
@@ -1778,7 +1791,10 @@ begin
     FLights[N].NoSpecular := E.BoolValue('nospecular');
     FLights[N].ProjectionImage := ProjectionImage;
     FLights[N].Tile := TVector4.Zero;
+    FLights[N].FalloffImage := FalloffImage;
+    FLights[N].FalloffTile := TVector4.Zero;
     FLights[N].Animated := (Shader <> nil) and Shader.StageColorAnimated;
+    FLights[N].TexAnimated := (Shader <> nil) and TD3Material.TexOpsAnimated(Shader.StageTexOps);
     ApplyLightColor(N, LightShaderColor(N));
     Inc(N);
   end;
@@ -1791,15 +1807,35 @@ begin
   if LightAtlasOn then
   begin
     TileCount := 0;
+    FalloffCount := 0;
+    TexCount := 0;
+    TexAnimatedCount := 0;
     for I := 0 to N - 1 do
     begin
       FLights[I].Tile := LightAtlasTile(FLights[I].ProjectionImage);
+      FLights[I].FalloffTile := LightAtlasTile(FLights[I].FalloffImage);
       if FLights[I].Tile.Z > 0 then
+      begin
         Inc(TileCount);
+        if (FLights[I].Shader <> nil) and (Length(FLights[I].Shader.StageTexOps) > 0) then
+        begin
+          Inc(TexCount);
+          if FLights[I].TexAnimated then
+          begin
+            Inc(TexAnimatedCount);
+            if TexAnimatedCount <= 5 then
+              WritelnLog('Doom3Level', 'Light image animated: %s (%s)',
+                [FLights[I].Entity.Name, FLights[I].Shader.Name]);
+          end;
+        end;
+      end;
+      if FLights[I].FalloffTile.Z > 0 then
+        Inc(FalloffCount);
     end;
     SetLightImages(True);
-    WritelnLog('Doom3Level', 'Light images: %d images in a %d x %d atlas (tiles %d), %d of %d lights use them, %d images missing',
-      [LightAtlasCount, LightAtlasWidth, LightAtlasHeight, LightAtlasTileSize, TileCount, N, LightAtlasMissing]);
+    WritelnLog('Doom3Level', 'Light images: %d images in a %d x %d atlas (tiles %d), %d of %d lights use them (%d falloff images; %d with a texture matrix, %d animated), %d images missing',
+      [LightAtlasCount, LightAtlasWidth, LightAtlasHeight, LightAtlasTileSize, TileCount, N,
+       FalloffCount, TexCount, TexAnimatedCount, LightAtlasMissing]);
   end else
   if LightVolumes and not LightImagesAvailable then
     WritelnLog('Doom3Level', 'Light images: measured profiles (not supported by this CGE)')
@@ -2327,11 +2363,16 @@ begin
   if FLights[I].Shader = nil then
     Exit(Vector3(FLights[I].Parms.Parms[0], FLights[I].Parms.Parms[1], FLights[I].Parms.Parms[2]) *
       FLights[I].Fade * FLights[I].Tint);
-  Ctx := FLights[I].Parms;
-  { shaderParm4 is Doom 3's time offset (SHADERPARM_TIMEOFFSET) }
-  Ctx.Time := FTime - FLights[I].Parms.Parms[4];
+  Ctx := LightExprContext(I);
   C := FLights[I].Shader.EvalStageColor(Ctx);
   Result := Vector3(Max(0, C.X), Max(0, C.Y), Max(0, C.Z)) * FLights[I].Fade * FLights[I].Tint;
+end;
+
+function TDoom3Map.LightExprContext(const I: Integer): TD3ExprContext;
+begin
+  Result := FLights[I].Parms;
+  { shaderParm4 is Doom 3's time offset (SHADERPARM_TIMEOFFSET) }
+  Result.Time := FTime - FLights[I].Parms.Parms[4];
 end;
 
 procedure TDoom3Map.ApplyLightColor(const I: Integer; const C: TVector3);
@@ -4681,26 +4722,49 @@ end;
 function TDoom3Map.SetLightImages(const Exact: Boolean): Integer;
 var
   I: Integer;
-  Use: Boolean;
 begin
   Result := 0;
   for I := 0 to High(FLights) do
   begin
-    if (FLights[I].Node = nil) or (FLights[I].Tile.Z <= 0) then
+    if (FLights[I].Node = nil) or ((FLights[I].Tile.Z <= 0) and (FLights[I].FalloffTile.Z <= 0)) then
       Continue;
-    Use := Exact and LightAtlasOn;
-    if Use then
-      SetLightTile(FLights[I].Node, FLights[I].Tile)
-    else
-      SetLightTile(FLights[I].Node, TVector4.Zero);
-    { the image's colors are the tint (in the shader) }
-    if Use then
-      FLights[I].Tint := Vector3(1, 1, 1)
-    else
-      FLights[I].Tint := ProjectionTint(FLights[I].ProjectionImage);
-    ApplyLightColor(I, LightShaderColor(I));
+    ApplyLightImages(I, Exact);
     Inc(Result);
   end;
+end;
+
+procedure TDoom3Map.ApplyLightImages(const I: Integer; const Exact: Boolean);
+var
+  Use: Boolean;
+begin
+  if FLights[I].Node = nil then
+    Exit;
+  Use := Exact and LightAtlasOn;
+  if Use then
+  begin
+    SetLightTile(FLights[I].Node, FLights[I].Tile);
+    SetLightFalloffTile(FLights[I].Node, FLights[I].FalloffTile);
+  end else
+  begin
+    SetLightTile(FLights[I].Node, TVector4.Zero);
+    SetLightFalloffTile(FLights[I].Node, TVector4.Zero);
+  end;
+  UpdateLightTexMatrix(I);
+  { the image's colors are the tint (in the shader) }
+  if Use and (FLights[I].Tile.Z > 0) then
+    FLights[I].Tint := Vector3(1, 1, 1)
+  else
+    FLights[I].Tint := ProjectionTint(FLights[I].ProjectionImage);
+  ApplyLightColor(I, LightShaderColor(I));
+end;
+
+procedure TDoom3Map.UpdateLightTexMatrix(const I: Integer);
+begin
+  if (FLights[I].Shader <> nil) and (Length(FLights[I].Shader.StageTexOps) > 0) then
+    SetLightTexMatrix(FLights[I].Node, TD3Material.TexMatrix(FLights[I].Shader.StageTexOps, LightExprContext(I)),
+      FLights[I].Shader.StageZeroClamp)
+  else
+    SetLightTexMatrix(FLights[I].Node, TMatrix4.Identity);
 end;
 
 function TDoom3Map.GetLightCount: Integer;
@@ -5040,7 +5104,14 @@ begin
     Shader := nil;
   FLights[I].Shader := Shader;
   FLights[I].Animated := (Shader <> nil) and Shader.StageColorAnimated;
-  ApplyLightColor(I, LightShaderColor(I));
+  FLights[I].TexAnimated := (Shader <> nil) and TD3Material.TexOpsAnimated(Shader.StageTexOps);
+  { the new shader's image when the atlas has it (else the old profile) }
+  if Shader <> nil then
+    FLights[I].ProjectionImage := Shader.StageImage
+  else
+    FLights[I].ProjectionImage := '';
+  FLights[I].Tile := LightAtlasTile(FLights[I].ProjectionImage);
+  ApplyLightImages(I, LightImages);
 end;
 
 function TDoom3Map.ReplaceGui(const EntityName, OldPath, NewPath: String; const Keys: TStrings): Boolean;
@@ -5420,6 +5491,10 @@ begin
         if not TVector3.Equals(C, FLights[I].Color, 0.002) then
           ApplyLightColor(I, C);
       end;
+    { light shaders whose image scrolls or rotates (fan blades) }
+    for I := 0 to High(FLights) do
+      if FLights[I].TexAnimated and FLights[I].Node.IsOn and (FLights[I].Tile.Z > 0) then
+        UpdateLightTexMatrix(I);
   end;
   { animate md5 models (also in the editor, it's nice to see them move) }
   for ME in FModels do
