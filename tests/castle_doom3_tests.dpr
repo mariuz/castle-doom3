@@ -5816,9 +5816,30 @@ begin
     CheckEquals(6, P.SplashDamage, 'def_splash_damage damage');
     CheckNear(80, P.SplashRadius, 'def_splash_damage radius');
     Check(not P.DetonateOnFuse, 'detonate_on_fuse is off by default');
-    for I := 1 to 5 do
+    { its light while it flies (light_radius), and the explosion's }
+    Check(P.Light <> nil, 'the projectile has its light');
+    CheckNear(200, P.ExplodeLightRadius, 'explode_light_radius');
+    CheckNear(0.5, P.ExplodeLightFade, 'explode_light_fadetime');
+    Game.Update(0.05, Eye);
+    if (Game.Projectiles.Count > 0) and (Game.Projectiles[0].Light <> nil) then
+      CheckVectorNear(Game.Projectiles[0].Position, Game.Projectiles[0].Light.Translation,
+        'the light flies with it', 0.01);
+    Check(Game.Projectiles[0].Light.InternalLightNode.Field('d3_light_matrix_') <> nil,
+      'the flying light is a light volume');
+    { its volume stays light_radius (100) as it moves: the box's corner }
+    CheckNear(100 * Sqrt(3) + 1, Game.Projectiles[0].Light.Radius, 'the flying light keeps its size', 0.01);
+    for I := 1 to 4 do
       Game.Update(0.05, Eye);
     CheckEquals(0, Game.Projectiles.Count, 'it exploded on the floor');
+    CheckEquals(1, Game.FadingLights.Count, 'the explosion''s light');
+    if Game.FadingLights.Count = 1 then
+    begin
+      Check(Game.FadingLights[0].Light.Intensity < 1.5 * Map.EffectiveLightScale * 2,
+        'the explosion light fades');
+      for I := 1 to 12 do
+        Game.Update(0.05, Eye);
+      CheckEquals(0, Game.FadingLights.Count, 'faded out after explode_light_fadetime');
+    end;
     { 6 * (1 - 24 / 80) }
     CheckEquals(96, Game.Health, 'the splash hurt the player by distance');
     { a direct hit: only def_damage (RadiusDamage ignores the one hit) }

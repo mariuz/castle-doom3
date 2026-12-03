@@ -587,6 +587,25 @@ type
     { mtr_detonate / decal_size: the decal left where it hits the world }
     DetonateDecal: String;
     DecalSize: Single;
+    { idProjectile's light while it flies (light_radius > 0: light_color,
+      light_offset along its flight, mtr_light_shader), nil without one }
+    Light: TCastlePointLight;
+    LightOffset: TVector3;
+    LightRadius: Single;
+    { the light at its explosion (explode_light_radius > 0), fading out
+      over explode_light_fadetime }
+    ExplodeLightShader: String;
+    ExplodeLightColor: TVector3;
+    ExplodeLightRadius, ExplodeLightFade: Single;
+    destructor Destroy; override;
+  end;
+
+  { A projectile's explosion light (idProjectile::Explode): its color
+    fades to nothing in FadeTime. }
+  TD3FadingLight = class
+    Light: TCastlePointLight;
+    Color: TVector3;
+    Start, FadeTime: Single;
     destructor Destroy; override;
   end;
 
@@ -953,6 +972,7 @@ type
       on an entity; the list has hundreds) }
     FActorByHandle: specialize TDictionary<Integer, TD3Actor>;
     FProjectiles: specialize TObjectList<TD3Projectile>;
+    FFadingLights: specialize TObjectList<TD3FadingLight>;
     { the map's AAS for monsters of the player's size (maps/<map>.aas48),
       nil when the map has none: then monsters walk straight }
     FAas: TD3AasFile;
@@ -1221,6 +1241,13 @@ type
     procedure RemoveFx(const Index: Integer);
     procedure UpdateTrail(const P: TD3Projectile);
     procedure ExplodeParticles(const P: TD3Projectile; const HitWorld: Boolean; const Normal: TVector3);
+    { a projectile's light (flying or exploding): a light volume with its
+      shader's images, its color (over 1: a stronger light) }
+    function NewProjectileLight(const Shader: String; const Color: TVector3;
+      const Radius: Single; const PosD3: TVector3): TCastlePointLight;
+    procedure SetProjectileLightColor(const L: TCastlePointLight; const Color: TVector3);
+    { the flying lights follow their projectiles, explosion lights fade }
+    procedure UpdateProjectileLights;
     function EntityOriginNow(const E: TD3MapEntity): TVector3;
     procedure NoteShakes(const ShaderName: String; const Position: TVector3; const Duration: Single);
     procedure UpdateShakes;
@@ -1814,6 +1841,8 @@ type
     property Animated: specialize TObjectList<TD3Animated> read FAnimated;
     property Actors: specialize TObjectList<TD3Actor> read FActors;
     property Projectiles: specialize TObjectList<TD3Projectile> read FProjectiles;
+    { projectiles' explosion lights still fading }
+    property FadingLights: specialize TObjectList<TD3FadingLight> read FFadingLights;
     { Start an FX decl (fx/*.fx) at a Doom 3 origin and axis, for an
       entity (nil: none); nil when the decl is missing. }
     function StartFx(const DeclName: String; const Origin: TVector3; const Axis: TD3Axis;
@@ -2533,6 +2562,7 @@ begin
   FActors := specialize TObjectList<TD3Actor>.Create(True);
   FActorByHandle := specialize TDictionary<Integer, TD3Actor>.Create;
   FProjectiles := specialize TObjectList<TD3Projectile>.Create(True);
+  FFadingLights := specialize TObjectList<TD3FadingLight>.Create(True);
   FCombatNodes := specialize TObjectList<TD3CombatNode>.Create(True);
   FMoveables := specialize TObjectList<TD3Moveable>.Create(True);
   FMisc := specialize TObjectList<TD3MiscEntity>.Create(True);
@@ -2592,6 +2622,7 @@ begin
   FSoundLastFile.Free;
   FSoundEnvelopes.Free;
   FScriptLights.Free;
+  FFadingLights.Free;
   FTriggers.Free;
   FRouteIgnoredDamage.Free;
   FEntities.Free;
@@ -2725,6 +2756,7 @@ begin
   FActors.Clear;
   FActorByHandle.Clear;
   FProjectiles.Clear;
+  FFadingLights.Clear;
   FBroadCount := 0;
   FBroadMapCount := -1;
   FBroadTime := -1;
@@ -10357,7 +10389,70 @@ end;
 destructor TD3Projectile.Destroy;
 begin
   FreeAndNil(Visual);
+  FreeAndNil(Light);
   inherited Destroy;
+end;
+
+destructor TD3FadingLight.Destroy;
+begin
+  FreeAndNil(Light);
+  inherited Destroy;
+end;
+
+function TD3Game.NewProjectileLight(const Shader: String; const Color: TVector3;
+  const Radius: Single; const PosD3: TVector3): TCastlePointLight;
+begin
+  Result := TCastlePointLight.Create(nil);
+  Result.Translation := D3ToCge(PosD3);
+  Result.CastShadows := False;
+  Result.Radius := Max(1, Radius);
+  { a light volume like the map's, or every shape it reaches links a new
+    shader program }
+  if FMap.DynamicLightVolume(Result, PosD3, Max(1, Radius), FMap.PointLightProfile(Shader)) then
+    FMap.SetDynamicLightImages(Result, Shader);
+  SetProjectileLightColor(Result, Color);
+  FMap.Add(Result);
+end;
+
+procedure TD3Game.SetProjectileLightColor(const L: TCastlePointLight; const Color: TVector3);
+var
+  M: Single;
+begin
+  { like the map's lights (TDoom3Map.ApplyLightColor): X3D colors are
+    0..1, brighter ones raise the intensity }
+  M := Max(1, Max(Color.X, Max(Color.Y, Color.Z)));
+  L.Color := Vector3(Max(0, Color.X), Max(0, Color.Y), Max(0, Color.Z)) / M;
+  L.Intensity := 1.5 * FMap.EffectiveLightScale * M;
+end;
+
+procedure TD3Game.UpdateProjectileLights;
+var
+  I: Integer;
+  P: TD3Projectile;
+  F: TD3FadingLight;
+  Pos: TVector3;
+  Frac: Single;
+begin
+  for P in FProjectiles do
+    if P.Light <> nil then
+    begin
+      { light_offset is along the flight (forward, left, up) }
+      Pos := CgeToD3(P.Position);
+      if not P.LightOffset.IsZero and not P.Velocity.IsZero then
+        Pos := Pos + AxisToWorld(AxisFromDirection(CgeToD3(P.Velocity)), P.LightOffset);
+      P.Light.Translation := D3ToCge(Pos);
+      { the volume's size, not the light's Radius (its box's corner) }
+      FMap.MoveDynamicLightVolume(P.Light, Pos, P.LightRadius);
+    end;
+  for I := FFadingLights.Count - 1 downto 0 do
+  begin
+    F := FFadingLights[I];
+    Frac := (FTime - F.Start) / Max(0.001, F.FadeTime);
+    if Frac >= 1 then
+      FFadingLights.Delete(I)
+    else
+      SetProjectileLightColor(F.Light, F.Color * (1 - Frac));
+  end;
 end;
 
 { Particles and FX ---------------------------------------------------------- }
@@ -10970,6 +11065,7 @@ end;
 procedure TD3Game.ExplodeParticles(const P: TD3Projectile; const HitWorld: Boolean; const Normal: TVector3);
 var
   Axis: TD3Axis;
+  F: TD3FadingLight;
 begin
   { idProjectile::Explode alerts the AI (the owner made the noise) }
   if P.FromPlayer then
@@ -10980,6 +11076,21 @@ begin
     Axis := AxisFromDirection(CgeToD3(Normal))
   else
     Axis := AxisFromDirection(-CgeToD3(P.Velocity));
+  { the flying light goes, the explosion's light comes (and fades) }
+  FreeAndNil(P.Light);
+  if P.ExplodeLightRadius > 0 then
+  begin
+    F := TD3FadingLight.Create;
+    F.Color := P.ExplodeLightColor;
+    F.Start := FTime;
+    F.FadeTime := P.ExplodeLightFade;
+    F.Light := NewProjectileLight(P.ExplodeLightShader, P.ExplodeLightColor, P.ExplodeLightRadius,
+      CgeToD3(P.Position));
+    FFadingLights.Add(F);
+    if FFadingLights.Count <= 3 then
+      WritelnLog('Doom3World', 'Explosion light of %s (%s, radius %.0f, fades in %.2f s)',
+        [P.DefName, P.ExplodeLightShader, P.ExplodeLightRadius, P.ExplodeLightFade]);
+  end;
   if P.DetonateModel <> '' then
     EmitSmoke(P.DetonateModel, P.Owner + ' model_detonate', P.Position, Axis);
   if P.DetonateSmoke <> '' then
@@ -13039,6 +13150,19 @@ begin
     Ball.Translation := From;
     FMap.Add(Ball);
     Result.Visual := Ball;
+    { idProjectile's light (the ball only shows where it is) }
+    Result.LightOffset := ParseVector3(Def.Values['light_offset'], TVector3.Zero);
+    Result.LightRadius := DefFloat('light_radius', 0);
+    Result.Light := NewProjectileLight(Def.Values['mtr_light_shader'],
+      ParseVector3(Def.Values['light_color'], Vector3(1, 1, 1)), DefFloat('light_radius', 0), CgeToD3(From));
+  end;
+  if DefFloat('explode_light_radius', 0) > 0 then
+  begin
+    Result.ExplodeLightShader := Def.Values['mtr_explode_light_shader'];
+    Result.ExplodeLightColor := ParseVector3(Def.Values['explode_light_color'], Vector3(1, 1, 1));
+    Result.ExplodeLightRadius := DefFloat('explode_light_radius', 0);
+    { idProjectile::Explode's default }
+    Result.ExplodeLightFade := DefFloat('explode_light_fadetime', 0.5);
   end;
   FProjectiles.Add(Result);
 end;
@@ -13354,6 +13478,7 @@ begin
       Remove;
     end;
   end;
+  UpdateProjectileLights;
 end;
 
 function TD3Game.ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean): Boolean;
