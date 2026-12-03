@@ -4,18 +4,23 @@
 #   .\tools\chocolate_ours.ps1 -Maps caverns1,caverns2 -RefDir chocolate_fresh -OutDir chocolate_fog
 # Writes <OutDir>\<map>_ours (screenshots), <map>_ours.log, <map>_compare.jpg
 # and .txt, and <OutDir>\summary.md. -Extra adds console commands before the
-# views (e.g. "O:r_skipFogLights 1").
+# views (e.g. "O:r_skipFogLights 1"). -Cfgs (default: base\ next to
+# CHOCOLATE_EXE) and -BasePath (BFG_BASE) come from tools\local_paths.txt
+# when not given (see tools\local_paths.ps1).
 param(
   [string[]] $Maps = @(),
   [string] $RefDir = "chocolate_fresh",
   [string] $OutDir = "chocolate_ours",
-  [string] $Cfgs = "F:\work\chocolate-doom3-bfg\build-mingw\base",
-  [string] $BasePath = "F:\GogGalaxyGames\DOOM 3 BFG",
+  [string] $Cfgs = "",
+  [string] $BasePath = "",
   [string] $Extra = "",
   [switch] $Classic,
   [string] $OursExe = "castle-doom3.exe"
 )
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_paths.ps1")
+if (-not $Cfgs) { $Cfgs = Join-Path (Split-Path (Resolve-LocalPath "CHOCOLATE_EXE" "" "Cfgs")) "base" }
+if ($BasePath) { $BasePath = Resolve-BasePath $BasePath } else { $BasePath = Resolve-LocalPath "BFG_BASE" "" "BasePath" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OursLog = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"
 foreach ($Map in $Maps) {

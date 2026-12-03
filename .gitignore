@@ -52,3 +52,6 @@ monster_tour*/
 dhewm3_monsters*/
 chocolate_ours*/
 chocolate_fog*/
+
+# this computer's paths for the tools (tools/local_paths.example.txt)
+tools/local_paths.txt

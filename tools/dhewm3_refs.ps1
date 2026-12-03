@@ -5,16 +5,22 @@
 #   .\tools\dhewm3_refs.ps1 -Maps mars_city2,hell1 -Logs playthrough
 # Without -Maps: every map with a log in -Logs (game_<map>.log). At the end
 # <OutDir>\summary.md is the table of all maps compared so far.
+# -Dhewm3, -BasePath (default: DOOM3_BASE) and -SavePath (DHEWM3_SHOTS)
+# come from tools\local_paths.txt when not given (see tools\local_paths.ps1).
 param(
   [string[]] $Maps = @(),
   [string] $Logs = "playthrough",
   [string] $OutDir = "dhewm3_ref",
-  [string] $Dhewm3 = "F:\work\dhewm3\dhewm3\dhewm3.exe",
-  [string] $BasePath = "F:\GogGalaxyGames\DOOM 3",
-  [string] $SavePath = "F:\work\dhewm3_shots",
+  [string] $Dhewm3 = "",
+  [string] $BasePath = "",
+  [string] $SavePath = "",
   [int] $Every = 3
 )
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_paths.ps1")
+$Dhewm3 = Resolve-LocalPath "DHEWM3_EXE" $Dhewm3 "Dhewm3"
+if ($BasePath) { $BasePath = Resolve-BasePath $BasePath } else { $BasePath = Resolve-LocalPath "DOOM3_BASE" "" "BasePath" }
+$SavePath = Resolve-LocalPath "DHEWM3_SHOTS" $SavePath "SavePath"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $Shots = Join-Path $SavePath "base\screenshots"
 if ($Maps.Count -eq 0) {

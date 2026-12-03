@@ -8,8 +8,10 @@
 # Without -Maps: every map with a log in -Logs (game_<map>.log). At the end
 # <OutDir>\summary.md is the table of all maps compared so far.
 # Chocolate DOOM-3-BFG (github.com/klaussilveira/chocolate-doom3-bfg) is
-# built with MinGW-w64 (F:\work\chocolate-doom3-bfg\BUILD_NOTES.md); its
-# save path must be the exe's folder (base\renderprogs, the cfg).
+# built with MinGW-w64 (its BUILD_NOTES.md); its save path must be the
+# exe's folder (base\renderprogs, the cfg). -Exe (default: CHOCOLATE_EXE)
+# and -BasePath (BFG_BASE) come from tools\local_paths.txt when not given
+# (see tools\local_paths.ps1).
 # -Fresh: this port also loads each map and takes the same views at once
 # (dhewm3_compare.py ours), and those are compared instead of the route's
 # mid-game screenshots: both engines' views of a fresh load. The look: by
@@ -22,8 +24,8 @@ param(
   [string[]] $Maps = @(),
   [string] $Logs = "playthrough_bfg",
   [string] $OutDir = "chocolate_ref",
-  [string] $Exe = "F:\work\chocolate-doom3-bfg\build-mingw\Doom3BFG.exe",
-  [string] $BasePath = "F:\GogGalaxyGames\DOOM 3 BFG",
+  [string] $Exe = "",
+  [string] $BasePath = "",
   [int] $Every = 3,
   # frames before the first view; maps that start with a cinematic
   # (Chocolate DOOM-3-BFG has no console skip) get $CinematicWait
@@ -35,6 +37,9 @@ param(
   [string] $OursExe = "castle-doom3.exe"
 )
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_paths.ps1")
+$Exe = Resolve-LocalPath "CHOCOLATE_EXE" $Exe "Exe"
+if ($BasePath) { $BasePath = Resolve-BasePath $BasePath } else { $BasePath = Resolve-LocalPath "BFG_BASE" "" "BasePath" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $SavePath = Split-Path $Exe
 $Shots = Join-Path $SavePath "base\screenshots"
