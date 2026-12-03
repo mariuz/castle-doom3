@@ -106,6 +106,9 @@ type
       drawn on surfaces; a light shader's stages each add a light:
       lights/rotate turns its image twice, lights/spot01_dblbright doubles) }
     RepeatStages: array of TD3ExtraStage;
+    { the later stages in the material's order: an ExtraStages index, or
+      -1 - a RepeatStages index (a light shader's stages: LightStage) }
+    LightStageOrder: array of Integer;
     { the burn-away stage (a monster skin's "if parm7 ... alphaTest 0.05 +
       0.3 * (time - parm7)"): its map (the dissolve image) and alpha test
       expression (owned); '' / nil without one }
@@ -198,6 +201,20 @@ type
       first one's image), nil without one; LightStageCount counts them all. }
     function SecondLightStage: PD3ExtraStage;
     function LightStageCount: Integer;
+    { A light shader's stage K in its order (0 the first stage, whose data
+      is StageImage, StageColorExpr...: nil; else an extra or repeat stage) }
+    function LightStage(const K: Integer): PD3ExtraStage;
+    { stage K's image, condition (nil: always on), texture matrix keywords
+      and zeroClamp }
+    function LightStageImage(const K: Integer): String;
+    function LightStageCondition(const K: Integer): TD3Expr;
+    function LightStageTexOps(const K: Integer): TD3TexOps;
+    function LightStageZeroClamp(const K: Integer): Boolean;
+    { is stage K on (its condition), its color (nil registers are 1) }
+    function LightStageOn(const K: Integer; const Ctx: TD3ExprContext): Boolean;
+    function EvalLightStageColor(const K: Integer; const Ctx: TD3ExprContext): TVector4;
+    { do stage K's color or condition change with time? }
+    function LightStageAnimated(const K: Integer): Boolean;
     { An extra stage's color (nil registers are 1) and whether it changes
       with time. }
     class function EvalExtraStageColor(const Stage: TD3ExtraStage; const Ctx: TD3ExprContext): TVector4; static;
@@ -551,18 +568,102 @@ end;
 
 function TD3Material.SecondLightStage: PD3ExtraStage;
 begin
-  if Length(ExtraStages) > 0 then
-    Result := @ExtraStages[0]
-  else
-  if Length(RepeatStages) > 0 then
-    Result := @RepeatStages[0]
-  else
-    Result := nil;
+  Result := LightStage(1);
 end;
 
 function TD3Material.LightStageCount: Integer;
 begin
-  Result := Ord(StageImage <> '') + Length(ExtraStages) + Length(RepeatStages);
+  if (StageImage <> '') or (Length(LightStageOrder) > 0) then
+    Result := 1 + Length(LightStageOrder)
+  else
+    Result := 0;
+end;
+
+function TD3Material.LightStage(const K: Integer): PD3ExtraStage;
+var
+  J: Integer;
+begin
+  Result := nil;
+  if (K < 1) or (K > Length(LightStageOrder)) then
+    Exit;
+  J := LightStageOrder[K - 1];
+  if J >= 0 then
+    Result := @ExtraStages[J]
+  else
+    Result := @RepeatStages[-1 - J];
+end;
+
+function TD3Material.LightStageImage(const K: Integer): String;
+begin
+  if K = 0 then
+    Result := StageImage
+  else
+  if LightStage(K) <> nil then
+    Result := LightStage(K)^.Image
+  else
+    Result := '';
+end;
+
+function TD3Material.LightStageCondition(const K: Integer): TD3Expr;
+begin
+  if K = 0 then
+    Result := StageCondition
+  else
+  if LightStage(K) <> nil then
+    Result := LightStage(K)^.Condition
+  else
+    Result := nil;
+end;
+
+function TD3Material.LightStageTexOps(const K: Integer): TD3TexOps;
+begin
+  if K = 0 then
+    Result := StageTexOps
+  else
+  if LightStage(K) <> nil then
+    Result := LightStage(K)^.TexOps
+  else
+    Result := nil;
+end;
+
+function TD3Material.LightStageZeroClamp(const K: Integer): Boolean;
+begin
+  if K = 0 then
+    Result := StageZeroClamp
+  else
+    Result := (LightStage(K) <> nil) and LightStage(K)^.ZeroClamp;
+end;
+
+function TD3Material.LightStageOn(const K: Integer; const Ctx: TD3ExprContext): Boolean;
+var
+  C: TD3Expr;
+begin
+  C := LightStageCondition(K);
+  Result := (C = nil) or (C.Eval(Ctx) <> 0);
+end;
+
+function TD3Material.EvalLightStageColor(const K: Integer; const Ctx: TD3ExprContext): TVector4;
+begin
+  if K = 0 then
+    Result := EvalStageColor(Ctx)
+  else
+  if LightStage(K) <> nil then
+    Result := EvalExtraStageColor(LightStage(K)^, Ctx)
+  else
+    Result := TVector4.Zero;
+end;
+
+function TD3Material.LightStageAnimated(const K: Integer): Boolean;
+var
+  C: TD3Expr;
+begin
+  C := LightStageCondition(K);
+  if (C <> nil) and C.UsesTime then
+    Exit(True);
+  if K = 0 then
+    Result := StageColorAnimated
+  else
+    Result := (LightStage(K) <> nil) and ExtraStageColorAnimated(LightStage(K)^);
 end;
 
 class function TD3Material.EvalExtraStageColor(const Stage: TD3ExtraStage; const Ctx: TD3ExprContext): TVector4;
@@ -1406,6 +1507,8 @@ begin
           Result.ExtraStages[High(Result.ExtraStages)].VertexColor := StageVC;
           Result.ExtraStages[High(Result.ExtraStages)].InverseVertexColor := StageInvVC;
           Result.ExtraStages[High(Result.ExtraStages)].ZeroClamp := StageZeroClampFlag;
+          SetLength(Result.LightStageOrder, Length(Result.LightStageOrder) + 1);
+          Result.LightStageOrder[High(Result.LightStageOrder)] := High(Result.ExtraStages);
         end else
         { a later stage with the first one's image (light shaders) }
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
@@ -1429,6 +1532,8 @@ begin
           Result.RepeatStages[High(Result.RepeatStages)].Condition := StageCond;
           StageCond := nil;
           Result.RepeatStages[High(Result.RepeatStages)].ZeroClamp := StageZeroClampFlag;
+          SetLength(Result.LightStageOrder, Length(Result.LightStageOrder) + 1);
+          Result.LightStageOrder[High(Result.LightStageOrder)] := -1 - High(Result.RepeatStages);
         end;
         { keep the color registers of the first plain stage }
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
