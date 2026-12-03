@@ -596,6 +596,10 @@ const
     half Co 0 (gray): color 0 red 255, color 1 red 128 }
   YCoCg: array [0..15] of Byte = (128, 128, 0, 0, 0, 0, 0, 0,
     $00, $FC, $00, $84, $50, $50, $50, $50);
+  { a DXT5 normal map block: alpha (x) end points 200 and 50, color 0 red
+    with green $20 (of 63), color 1 blue with green 0 }
+  Normal: array [0..15] of Byte = (200, 50, 0, 0, 0, 0, 0, 0,
+    $00, $FC, $1F, $00, $E4, $E4, $1B, $1B);
 var
   W: TBfgWriter;
   Dds: TMemoryStream;
@@ -647,6 +651,37 @@ begin
     W.Position := 0;
     Dds := BfgCompressedDds(W);
     Check(Dds = nil, 'a single level is not a compressed DDS (GL can''t make its mipmaps)');
+
+    { a normal map (DXT5, CFM_NORMAL_DXT5): only with NormalMap, its colors'
+      green flipped, the alpha (x) as it is }
+    W.Clear;
+    WriteBfgImage2(W, 8, 1, Normal, Normal);
+    W.Position := 0;
+    Dds := BfgCompressedDds(W);
+    Check(Dds = nil, 'a normal map is not a plain compressed DDS');
+    W.Position := 0;
+    Dds := BfgCompressedDds(W, nil, True);
+    Check(Dds <> nil, 'a normal map with mipmaps is a compressed normal DDS');
+    if Dds <> nil then
+    begin
+      CheckEquals(128 + 32, Dds.Size, 'the normal DDS has the header and both levels');
+      B := Dds.Memory;
+      Check((B[84] = Ord('D')) and (B[86] = Ord('T')) and (B[87] = Ord('5')), 'its FourCC is DXT5');
+      Check(CompareMem(B + 128, @Normal[0], 8), 'the alpha (x) block is copied as it is');
+      C0 := B[136] or (Word(B[137]) shl 8);
+      C1 := B[138] or (Word(B[139]) shl 8);
+      CheckEquals($F800 or ($07E0 xor $0400), C0, 'the first color''s green is flipped');
+      CheckEquals($001F or $07E0, C1, 'the second color''s green is flipped');
+      Check(CompareMem(B + 140, @Normal[12], 4), 'the indexes are as they are');
+      C0 := B[128 + 16 + 8] or (Word(B[128 + 16 + 9]) shl 8);
+      CheckEquals($F800 or ($07E0 xor $0400), C0, 'the second level is flipped too');
+    end;
+    FreeAndNil(Dds);
+    W.Clear;
+    WriteBfgImage2(W, 8, 0, Normal, Normal);
+    W.Position := 0;
+    Dds := BfgCompressedDds(W, nil, True);
+    Check(Dds = nil, 'a plain DXT5 image is not a normal map');
   finally
     Dds.Free;
     W.Free;
