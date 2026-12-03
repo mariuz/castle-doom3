@@ -3916,7 +3916,7 @@ var
   R: TFloatRectangle;
   M: TD3Material;
   ImageName, F, Bg: String;
-  Video: TD3RoqVideo;
+  Video: TD3Video;
   Dyn: TRGBAlphaImage;
   C: TD3GuiWindow;
   B: Single;

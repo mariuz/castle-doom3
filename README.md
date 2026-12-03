@@ -188,7 +188,7 @@ The Doom 3 demo (2004) has three maps of the full game, shortened: `game/demo_ma
 
 Like the full game, the demo data is id Software's: never commit it.
 
-Doom 3 BFG Edition's data works too: `-basepath "<DOOM 3 BFG folder>"` (the folder with `base\_common.resources`). Its maps, models, images, sounds and fonts are read from the `.resources` containers' binary files; its Flash menus, HUD and PDA and its Bink videos are not (the port's own HUD and menu show). Resurrection of Evil's and the Lost Mission's maps are in the same `base` (`game/erebus1`, `game/le_enpro1`...).
+Doom 3 BFG Edition's data works too: `-basepath "<DOOM 3 BFG folder>"` (the folder with `base\_common.resources`). Its maps, models, images, sounds and fonts are read from the `.resources` containers' binary files; so are its Bink videos (the screens' and PDA videos' `.bik` files); its Flash menus, HUD and PDA are not (the port's own HUD and menu show). Resurrection of Evil's and the Lost Mission's maps are in the same `base` (`game/erebus1`, `game/le_enpro1`...).
 
 On BFG data the game looks like Doom 3 BFG by default (like Chocolate DOOM-3-BFG): lights 1.5 times as strong as in the 2004 game (its `r_lightScale` 3 against 2) and its field of view (`g_fov` 80 across a 16:9 screen, 50.6 degrees high). **Classic mode** gives the 2004 game's look (dhewm3's) to the same data: its light scale and field of view (`g_fov` 90 across 4:3, 73.7 degrees high). Turn it on with `--classic` on the command line (`--no-classic` turns it off), env `CD3_CLASSIC=1`, the title menu's **Classic look** button (above "Doom 3 data...", kept in `data.cfg` as `classic=1`; autotests use that only with `--data-config`) or the console's `classic 1` (reloads the map). The 2004 data always has the classic look. The log says which look a map has (`Look: Doom 3 BFG (lights x1.5, g_fov 80, 50.5 degrees high)`).
 
@@ -243,7 +243,7 @@ The full list with details is [ROADMAP.md](docs/ROADMAP.md); the main open items
 - **Exact light images**: Doom 3's projection and falloff images as textures of the light effect (needs CGE change C) instead of the profiles measured at load.
 - **Performance**: skinning on the GPU (BFG's meshes already have the layout), shader programs cached on disk, the remaining render stalls on a first play (`game/erebus5`), the slowest maps (caverns1, hell1) at 60 FPS.
 - **The fighting bot**: fewer deaths where it still gives up (le_enpro1, le_underground2, Resurrection of Evil's deltax), and the performance budgets measured on fight runs, not only on route walks.
-- **Doom 3 BFG**: its Flash menus, HUD and PDA (`.bswf`) and Bink videos aren't read; the port's own take their place.
+- **Doom 3 BFG**: its Flash menus, HUD and PDA (`.bswf`) aren't read; the port's own take their place.
 - **Resurrection of Evil**: the envirosuit's muffled sound.
 - **Web build** (WebAssembly), as castle-doom and castle-quake2 have.
 - **Classic Doom 3** (the mod remaking Knee-Deep in the Dead): secrets, the intermission, Doom's pickups.

@@ -26,7 +26,36 @@ uses
   CastleImages;
 
 type
-  TD3RoqVideo = class
+  { A video: RoQ (Doom 3) or Bink (Doom 3 BFG, Doom3Bink). }
+  TD3Video = class
+  protected
+    FWidth, FHeight: Integer;
+    FFrameCount: Integer;
+    FFrame: Integer;
+    { Back to before the first frame. }
+    procedure Rewind; virtual; abstract;
+  public
+    { Decode the next frame (from the first after the last); False when
+      there is none. }
+    function NextFrame: Boolean; virtual; abstract;
+    { Frames a second. }
+    function FrameRate: Single; virtual; abstract;
+    { The current frame as an image (owned by the video, y up like CGE
+      images). }
+    function Image: TRGBAlphaImage; virtual; abstract;
+    { The frame at Seconds since the start (looping): decodes forward,
+      from the start when going back. }
+    procedure SeekTime(const Seconds: Single; const Loop: Boolean = True);
+    { Seconds of the whole video. }
+    function Duration: Single;
+    property Width: Integer read FWidth;
+    property Height: Integer read FHeight;
+    property FrameCount: Integer read FFrameCount;
+    { 0-based index of the decoded frame (-1 before the first) }
+    property Frame: Integer read FFrame;
+  end;
+
+  TD3RoqVideo = class(TD3Video)
   strict private
     type
       TCell2 = record
@@ -37,10 +66,6 @@ type
     var
       FData: TBytes;
       FPos, FFirstFrame: Integer;
-      FWidth, FHeight: Integer;
-      FFps: Integer;
-      FFrameCount: Integer;
-      FFrame: Integer;
       { YUV planes: [0] current, [1] the previous frame }
       FY, FU, FV: array [0..1] of TBytes;
       FCells2: array [0..255] of TCell2;
@@ -50,6 +75,7 @@ type
       FFlags: Word;
       FFlagPos: Integer;
       FChunkArg: Word;
+      FFps: Integer;
     function ReadWord(const At: Integer): Word;
     function ReadDWord(const At: Integer): Cardinal;
     function NextByte: Byte;
@@ -59,31 +85,19 @@ type
     procedure Motion(const X, Y, Size, DX, DY: Integer);
     procedure Cell2(const X, Y: Integer; const C: TCell2; const Scale: Integer);
     procedure Block4(const X, Y: Integer; const Scale: Integer; const C4: Integer);
-    procedure Rewind;
     procedure UpdateImage;
+  protected
+    procedure Rewind; override;
   public
     destructor Destroy; override;
     { Load from a stream / the d3fs file system. False when it isn't a
       RoQ (or has no frames). }
     function LoadFromStream(const S: TStream): Boolean;
     function LoadFromVfs(const Path: String): Boolean;
-    { Decode the next frame (from the first after the last); False when
-      there is none. }
-    function NextFrame: Boolean;
-    { The frame at Seconds since the start (looping): decodes forward,
-      from the start when going back. }
-    procedure SeekTime(const Seconds: Single; const Loop: Boolean = True);
-    { Seconds of the whole video. }
-    function Duration: Single;
-    { The current frame as an image (owned by the video, y up like CGE
-      images). }
-    function Image: TRGBAlphaImage;
-    property Width: Integer read FWidth;
-    property Height: Integer read FHeight;
+    function NextFrame: Boolean; override;
+    function FrameRate: Single; override;
+    function Image: TRGBAlphaImage; override;
     property Fps: Integer read FFps;
-    property FrameCount: Integer read FFrameCount;
-    { 0-based index of the decoded frame (-1 before the first) }
-    property Frame: Integer read FFrame;
   end;
 
 var
@@ -91,8 +105,10 @@ var
   RoqClock: Double;
 
 { The video of a RoQ file, decoded once and shared (nil when it can't be
-  loaded). Freed by RoqClearCache. }
-function RoqVideo(const FileName: String): TD3RoqVideo;
+  loaded). Doom 3 BFG has Bink files instead (idCinematic opens the .bik
+  of a .roq name): when the .roq isn't there, the .bik of the same name.
+  Freed by RoqClearCache. }
+function RoqVideo(const FileName: String): TD3Video;
 { idMaterial::ResetCinematicTime: the video starts again now. }
 procedure RoqResetTime(const FileName: String);
 { Seconds into the video by RoqClock (videos never reset play from 0). }
@@ -104,34 +120,52 @@ implementation
 uses
   Math, Generics.Collections,
   CastleVectors, CastleLog,
-  Doom3Files;
+  Doom3Files, Doom3Bink;
 
 type
-  TRoqVideos = specialize TObjectDictionary<String, TD3RoqVideo>;
+  TRoqVideos = specialize TObjectDictionary<String, TD3Video>;
   TRoqStarts = specialize TDictionary<String, Double>;
 
 var
   Videos: TRoqVideos;
   Starts: TRoqStarts;
 
-function RoqVideo(const FileName: String): TD3RoqVideo;
+function RoqVideo(const FileName: String): TD3Video;
 var
-  Key: String;
+  Key, BinkName: String;
+  Roq: TD3RoqVideo;
+  Bink: TD3BinkVideo;
 begin
   Key := LowerCase(FileName);
   if Videos = nil then
     Videos := TRoqVideos.Create([doOwnsValues]);
   if Videos.TryGetValue(Key, Result) then
     Exit;
-  Result := TD3RoqVideo.Create;
-  if Result.LoadFromVfs(Key) then
-    WritelnLog('Doom3Roq', 'Video "%s": %d x %d, %d frames at %d fps',
-      [Key, Result.Width, Result.Height, Result.FrameCount, Result.Fps])
-  else
+  Result := nil;
+  BinkName := ChangeFileExt(Key, '.bik');
+  if (not D3Fs.FileExists(Key)) and D3Fs.FileExists(BinkName) then
   begin
-    WritelnWarning('Doom3Roq', 'Cannot load video "%s"', [Key]);
-    FreeAndNil(Result);
+    Bink := TD3BinkVideo.Create;
+    if Bink.LoadFromVfs(BinkName) then
+    begin
+      Result := Bink;
+      WritelnLog('Doom3Roq', 'Video "%s" (Bink): %d x %d, %d frames at %.2f fps',
+        [BinkName, Bink.Width, Bink.Height, Bink.FrameCount, Bink.FrameRate]);
+    end else
+      FreeAndNil(Bink);
+  end else
+  begin
+    Roq := TD3RoqVideo.Create;
+    if Roq.LoadFromVfs(Key) then
+    begin
+      Result := Roq;
+      WritelnLog('Doom3Roq', 'Video "%s": %d x %d, %d frames at %d fps',
+        [Key, Roq.Width, Roq.Height, Roq.FrameCount, Roq.Fps]);
+    end else
+      FreeAndNil(Roq);
   end;
+  if Result = nil then
+    WritelnWarning('Doom3Roq', 'Cannot load video "%s"', [Key]);
   Videos.Add(Key, Result);
 end;
 
@@ -479,13 +513,13 @@ begin
   end;
 end;
 
-procedure TD3RoqVideo.SeekTime(const Seconds: Single; const Loop: Boolean);
+procedure TD3Video.SeekTime(const Seconds: Single; const Loop: Boolean);
 var
   Target: Integer;
 begin
   if FFrameCount = 0 then
     Exit;
-  Target := Max(0, Floor(Seconds * FFps));
+  Target := Max(0, Floor(Seconds * FrameRate));
   if Loop then
     Target := Target mod FFrameCount
   else
@@ -497,9 +531,14 @@ begin
       Break;
 end;
 
-function TD3RoqVideo.Duration: Single;
+function TD3Video.Duration: Single;
 begin
-  Result := FFrameCount / FFps;
+  Result := FFrameCount / FrameRate;
+end;
+
+function TD3RoqVideo.FrameRate: Single;
+begin
+  Result := FFps;
 end;
 
 procedure TD3RoqVideo.UpdateImage;
