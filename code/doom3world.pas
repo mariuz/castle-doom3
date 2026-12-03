@@ -2037,6 +2037,8 @@ type
       shot): where (CGE, world), its color and radius. False when there's
       none (then the built-in pistol's flash may show, SinceFire). }
     function MuzzleFlash(out Position, Color: TVector3; out Radius: Single): Boolean;
+    { the weapon's flash light shader ("mtr_flashShader", '' none) }
+    function MuzzleFlashShader: String;
     { The player's horizontal speed and the bob's sine (0..1), for tests }
     property PlayerSpeed: Single read FXYSpeed;
     { The view's bob (idPlayer::GetViewPos): add the offset (CGE) to the
@@ -2953,6 +2955,9 @@ begin
   SL.VolumeAt := SL.Light.Translation;
   SL.Volume := FMap.DynamicLightVolume(SL.Light, E.LightOrigin, R,
     FMap.PointLightProfile(E.Value('texture')));
+  { its shader's images now that it is a light volume }
+  if SL.Volume then
+    SetScriptLightShader(SL, E.Value('texture'));
   FMap.Add(SL.Light);
   FScriptLights.Add(SL);
   ApplyScriptLight(SL);
@@ -2979,6 +2984,10 @@ var
   Shader: TD3Material;
 begin
   SL.Tint := Vector3(1, 1, 1);
+  { a light volume: the shader's images from the atlas, their colors in
+    the shader (no tint) }
+  if SL.Volume and FMap.SetDynamicLightImages(SL.Light, ShaderName) then
+    Exit;
   if ShaderName = '' then
     Exit;
   Shader := Decls.Material(ShaderName);
@@ -5266,6 +5275,13 @@ begin
   Position := FMuzzleFlashPos;
   Color := W.FlashColor;
   Radius := W.FlashRadius;
+end;
+
+function TD3Game.MuzzleFlashShader: String;
+begin
+  Result := '';
+  if (FWeapon <> nil) and (FWeapon.Def <> nil) then
+    Result := FWeapon.Def.Values['mtr_flashShader'];
 end;
 
 procedure TD3Game.WeaponFrameCommand(const Sender: TD3Md5Instance; const Command: String);
@@ -10730,7 +10746,8 @@ begin
         Light.CastShadows := False;
         { a light volume like the map's (its shader's images), or every
           shape it reaches links a new shader program }
-        FMap.DynamicLightVolume(Light, Pos, Max(1, A.LightRadius), FMap.PointLightProfile(A.Data));
+        if FMap.DynamicLightVolume(Light, Pos, Max(1, A.LightRadius), FMap.PointLightProfile(A.Data)) then
+          FMap.SetDynamicLightImages(Light, A.Data);
         FMap.Add(Light);
         Fx.Actions[Index].Light := Light;
       end;

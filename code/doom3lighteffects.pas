@@ -148,6 +148,8 @@ function LightImagesAvailable: Boolean;
   zero when it has none), for the light's d3_light_tile_ (SetLightTile). }
 procedure LightAtlasClear;
 procedure LightAtlasAdd(const ImageName: String);
+{ the images added so far (before LightAtlasBuild) }
+function LightAtlasNames: Integer;
 procedure LightAtlasBuild;
 function LightAtlasTile(const ImageName: String): TVector4;
 { the atlas is used for this map (LightAtlasClear decided) }
@@ -599,6 +601,14 @@ begin
   { built-in images (_noFalloff...) aren't files: their profile }
   if FAtlasOn and (Key <> '') and (Key[1] <> '_') and (FAtlasImage = nil) then
     FAtlasNames.Add(Key);
+end;
+
+function LightAtlasNames: Integer;
+begin
+  if FAtlasNames = nil then
+    Result := 0
+  else
+    Result := FAtlasNames.Count;
 end;
 
 { The texture node of a light effect's atlas field: the atlas image (one

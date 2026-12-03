@@ -314,6 +314,11 @@ type
     FShowHud, FAlwaysRun: Boolean;
     { Resurrection of Evil's envirosuit: the light on the head }
     FEnviroLight: TCastlePointLight;
+    { its image in the light atlas ('' none) }
+    FEnviroImage: String;
+    { the muzzle flash light's shader (its images set) }
+    FMuzzleFlashShader: String;
+    FMuzzleFlashImagesSet: Boolean;
     FBaseSensH, FBaseSensV: Single;
     { the game's view when the menu opened over it: a save's screenshot }
     FMenuShot: TObject;
@@ -472,6 +477,9 @@ type
     { the flashlight's tile in the light image atlas, or its profile
       (r_lightImages 0); true when it has one }
     function SetFlashlightImage: Boolean;
+    { the view's own lights (flashlight, muzzle flash, envirosuit light)
+      get their tiles again: each map has its own atlas; the count set }
+    function UpdateViewLightImages: Integer;
     procedure UpdateEnviroLight;
     procedure UpdatePortalSky;
     { the HUD's tunnel vision and blood blobs from the game's damage }
@@ -1334,6 +1342,7 @@ begin
     Exit;
   end;
   MapName := AMapName;
+  UpdateViewLightImages;
   FreeEnvProbes;
   FGame.Health := 100;
   FGame.Armor := 0;
@@ -2846,6 +2855,13 @@ begin
       every shape a shot lights links a new shader program }
     if MuzzleFlash.InternalLightNode.Field('d3_light_matrix_') = nil then
       Map.DynamicLightVolume(MuzzleFlash, CgeToD3(P), R, Map.PointLightProfile(''));
+    { the weapon's flash shader's images (muzzleflash) }
+    if (not FMuzzleFlashImagesSet) or (FMuzzleFlashShader <> FGame.MuzzleFlashShader) then
+    begin
+      FMuzzleFlashImagesSet := True;
+      FMuzzleFlashShader := FGame.MuzzleFlashShader;
+      Map.SetDynamicLightImages(MuzzleFlash, FMuzzleFlashShader);
+    end;
     Map.MoveDynamicLightVolume(MuzzleFlash, CgeToD3(P), R);
   end else
   begin
@@ -2911,6 +2927,22 @@ begin
     end;
   end else
     Map.MoveDynamicLightVolumeMatrix(Flashlight, M, Sqrt(Sqr(Range) + 2 * Sqr(W)));
+end;
+
+function TViewPlay.UpdateViewLightImages: Integer;
+begin
+  Result := 0;
+  { the muzzle flash's next flash sets its images }
+  FMuzzleFlashImagesSet := False;
+  if SetFlashlightImage then
+    Inc(Result);
+  if (MuzzleFlash <> nil) and (MuzzleFlash.InternalLightNode.Field('d3_light_tile_') <> nil) and
+     Map.SetDynamicLightImages(MuzzleFlash, FMuzzleFlashShader) then
+    Inc(Result);
+  if (FEnviroLight <> nil) and (FEnviroImage <> '') and
+     (FEnviroLight.InternalLightNode.Field('d3_light_tile_') <> nil) and
+     Map.SetDynamicLightImageNames(FEnviroLight, FEnviroImage, '') then
+    Inc(Result);
 end;
 
 function TViewPlay.SetFlashlightImage: Boolean;
@@ -3006,7 +3038,11 @@ begin
   begin
     if not D3Fs.FileExists(Texture + '.tga') then
       Texture := '';
-    Map.DynamicLightVolumeMatrix(FEnviroLight, M, FEnviroLight.Radius, LightProfile(Texture, '', True));
+    FEnviroImage := '';
+    if Map.DynamicLightVolumeMatrix(FEnviroLight, M, FEnviroLight.Radius, LightProfile(Texture, '', True)) then
+      FEnviroImage := Texture;
+    if FEnviroImage <> '' then
+      Map.SetDynamicLightImageNames(FEnviroLight, FEnviroImage, '');
   end else
     Map.MoveDynamicLightVolumeMatrix(FEnviroLight, M, FEnviroLight.Radius);
 end;
@@ -4025,9 +4061,7 @@ begin
       profiles (0); for the next map without the atlas }
     if Args <> '' then
       LightImages := Args <> '0';
-    I := Map.SetLightImages(LightImages);
-    if SetFlashlightImage then
-      Inc(I);
+    I := Map.SetLightImages(LightImages) + UpdateViewLightImages;
     if not LightImagesAvailable then
       S := ' (not supported by this CGE)'
     else
@@ -4035,6 +4069,8 @@ begin
       S := ' (this map has no atlas: the next map)'
     else
       S := '';
+    S := Format(' (dynamic lights so far: %d with images, %d without)',
+      [Map.DynamicLightTiles, Map.DynamicLightMisses]) + S;
     Console.Print(Format('r_lightImages %s: %d lights%s', [BoolToStr(LightImages, '1', '0'), I, S]));
     WritelnLog('GameViewPlay', 'r_lightImages %s: %d lights%s', [BoolToStr(LightImages, '1', '0'), I, S]);
   end else
