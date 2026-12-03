@@ -8,7 +8,7 @@
 # Without -Maps: every map with a log in -Logs (game_<map>.log). At the end
 # <OutDir>\summary.md is the table of all maps compared so far.
 # Chocolate DOOM-3-BFG (github.com/klaussilveira/chocolate-doom3-bfg) is
-# built with MinGW-w64 (E:\Work\chocolate-doom3-bfg\BUILD_NOTES.md); its
+# built with MinGW-w64 (F:\work\chocolate-doom3-bfg\BUILD_NOTES.md); its
 # save path must be the exe's folder (base\renderprogs, the cfg).
 # -Fresh: this port also loads each map and takes the same views at once
 # (dhewm3_compare.py ours), and those are compared instead of the route's
@@ -22,8 +22,8 @@ param(
   [string[]] $Maps = @(),
   [string] $Logs = "playthrough_bfg",
   [string] $OutDir = "chocolate_ref",
-  [string] $Exe = "E:\Work\chocolate-doom3-bfg\build-mingw\Doom3BFG.exe",
-  [string] $BasePath = "E:\GOG\DOOM 3 BFG",
+  [string] $Exe = "F:\work\chocolate-doom3-bfg\build-mingw\Doom3BFG.exe",
+  [string] $BasePath = "F:\GogGalaxyGames\DOOM 3 BFG",
   [int] $Every = 3,
   # frames before the first view; maps that start with a cinematic
   # (Chocolate DOOM-3-BFG has no console skip) get $CinematicWait

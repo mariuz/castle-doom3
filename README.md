@@ -182,8 +182,8 @@ The title menu's **Doom 3 data...** button (bottom right, or F2) lists the Doom 
 The Doom 3 demo (2004) has three maps of the full game, shortened: `game/demo_mars_city1`, `game/demo_mc_underground` and `game/demo_mars_city2`. [dhewm3's install page](https://dhewm3.org/#how-to-install) links its downloads; the Linux one, `doom3-linux-1.1.1286-demo.x86.run` (485 MB), works on every system, as only its `demo/demo00.pk4` (483,535,485 bytes, MD5 `70c2c63ef1190158f1ebd6c255b22d8e`) is needed. The `.run` file is a shell script followed by a `.tar.gz`: on Linux `sh doom3-linux-1.1.1286-demo.x86.run --tar xf demo/` extracts it; elsewhere skip the script's first 373 lines and untar the rest. Then:
 
 ```powershell
-.\castle-doom3.exe -basepath "E:\Work\doom3-demo" +map game/demo_mars_city1
-.\tools\smoke_maps.ps1 -BasePath "E:\Work\doom3-demo"   # load each map, report time, stats, warnings
+.\castle-doom3.exe -basepath "F:\work\doom3-demo" +map game/demo_mars_city1
+.\tools\smoke_maps.ps1 -BasePath "F:\work\doom3-demo"   # load each map, report time, stats, warnings
 ```
 
 Like the full game, the demo data is id Software's: never commit it.
