@@ -469,6 +469,9 @@ type
       flashTime), else the built-in pistol's }
     procedure UpdateMuzzleFlash;
     procedure UpdateFlashlight;
+    { the flashlight's tile in the light image atlas, or its profile
+      (r_lightImages 0); true when it has one }
+    function SetFlashlightImage: Boolean;
     procedure UpdateEnviroLight;
     procedure UpdatePortalSky;
     { the HUD's tunnel vision and blood blobs from the game's damage }
@@ -2901,10 +2904,30 @@ begin
       Map.DynamicLightVolumeMatrix(Flashlight, M, Sqrt(Sqr(Range) + 2 * Sqr(W)),
         LightProfile('', '', True))
     else
+    begin
       Map.DynamicLightVolumeMatrix(Flashlight, M, Sqrt(Sqr(Range) + 2 * Sqr(W)),
         LightProfile(FFlashlightProfileName, '', True));
+      SetFlashlightImage;
+    end;
   end else
     Map.MoveDynamicLightVolumeMatrix(Flashlight, M, Sqrt(Sqr(Range) + 2 * Sqr(W)));
+end;
+
+function TViewPlay.SetFlashlightImage: Boolean;
+var
+  Tile: TVector4;
+begin
+  Result := (Flashlight <> nil) and (FFlashlightProfileName <> '') and
+    (FFlashlightProfileName <> '-');
+  if not Result then
+    Exit;
+  Tile := LightAtlasTile(FFlashlightProfileName);
+  Result := Tile.Z > 0;
+  if not Result then
+    Exit;
+  if not (LightImages and LightAtlasOn) then
+    Tile := TVector4.Zero;
+  Result := SetLightTile(Flashlight.InternalLightNode, Tile);
 end;
 
 procedure TViewPlay.UpdateEnviroLight;
@@ -3995,6 +4018,25 @@ begin
       S := '';
     Console.Print('r_useSoftParticles ' + BoolToStr(SoftParticles, '1', '0') + S);
     WritelnLog('GameViewPlay', 'r_useSoftParticles %s%s', [BoolToStr(SoftParticles, '1', '0'), S]);
+  end else
+  if Cmd = 'r_lightimages' then
+  begin
+    { the lights' projection images (1, the default) or their measured
+      profiles (0); for the next map without the atlas }
+    if Args <> '' then
+      LightImages := Args <> '0';
+    I := Map.SetLightImages(LightImages);
+    if SetFlashlightImage then
+      Inc(I);
+    if not LightImagesAvailable then
+      S := ' (not supported by this CGE)'
+    else
+    if not LightAtlasOn then
+      S := ' (this map has no atlas: the next map)'
+    else
+      S := '';
+    Console.Print(Format('r_lightImages %s: %d lights%s', [BoolToStr(LightImages, '1', '0'), I, S]));
+    WritelnLog('GameViewPlay', 'r_lightImages %s: %d lights%s', [BoolToStr(LightImages, '1', '0'), I, S]);
   end else
   if Cmd = 'r_nospecular' then
   begin

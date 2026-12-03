@@ -1912,6 +1912,88 @@ begin
   end;
 end;
 
+{ Exact light images (CGE change AI): the projection images in one atlas,
+  a tile per light, the atlas a field of the shared light effect. }
+procedure TestLightAtlas;
+var
+  Shared: TD3SharedLightEffects;
+  A, B: TPointLightNode;
+  M: TMatrix4;
+  Field: TX3DField;
+  Profile: TD3LightProfile;
+  Round_, Square, Missing: TVector4;
+  Effect: TEffectNode;
+begin
+  LightAtlasClear;
+  try
+    if not LightImagesAvailable then
+    begin
+      Check(not LightAtlasOn, 'no light image atlas without CGE change AI');
+      Exit;
+    end;
+    Check(LightAtlasOn, 'the light image atlas is on');
+    LightAtlasAdd('lights/round.tga');
+    LightAtlasAdd('lights/squarelight1.tga');
+    LightAtlasAdd('LIGHTS/round.tga');
+    LightAtlasAdd('lights/no_such_light.tga');
+    LightAtlasAdd('');
+    { an effect made before the build gets the atlas by it }
+    FillChar(Shared, SizeOf(Shared), 0);
+    M := PointLightMatrix(Vector3(10, 20, 30), TMatrix3.Identity, Vector3(100, 200, 50));
+    Profile := LightProfile('lights/round.tga', '', False);
+    A := TPointLightNode.Create;
+    B := TPointLightNode.Create;
+    try
+      SetLightVolume(A, Shared, 0, M, Profile);
+      LightAtlasBuild;
+      CheckEquals(2, LightAtlasCount, 'light atlas: 2 images (the same name once)');
+      CheckEquals(1, LightAtlasMissing, 'light atlas: 1 image missing');
+      Check((LightAtlasTileSize >= 32) and (LightAtlasTileSize <= 256), 'light atlas tile size');
+      CheckEquals(2 * LightAtlasTileSize, LightAtlasWidth, 'light atlas: 2 columns');
+      Round_ := LightAtlasTile('lights/round.tga');
+      Square := LightAtlasTile('Lights/SquareLight1.tga');
+      Missing := LightAtlasTile('lights/no_such_light.tga');
+      Check(Round_.Z > 0, 'the round image has a tile');
+      Check(Square.Z > 0, 'the square image has a tile');
+      Check(not TVector4.PerfectlyEquals(Round_, Square), 'two images, two tiles');
+      Check(Missing.Z = 0, 'a missing image has no tile (the profile)');
+      CheckNear(LightAtlasTileSize / LightAtlasWidth, Round_.Z, 'a tile''s width in the atlas');
+
+      Effect := TEffectNode(A.FdEffects[0]);
+      Check(Effect.SharedUniforms, 'the light effect shares its uniforms');
+      Field := Effect.Field('d3_light_atlas');
+      Check((Field is TSFNode) and (TSFNode(Field).Value is TImageTextureNode) and
+        TImageTextureNode(TSFNode(Field).Value).IsTextureImage,
+        'the effect made before the build has the atlas texture');
+      Field := Effect.Field('d3_light_atlas_inset');
+      Check(Field is TSFFloat, 'the effect has the atlas inset');
+      if Field is TSFFloat then
+        CheckNear(0.5 / LightAtlasTileSize, TSFFloat(Field).Value, 'the inset: half a texel of a tile');
+      Check(Pos('PLUG_light_color_scale', (Effect.FdParts[0] as TEffectPartNode).Contents) > 0,
+        'the shared code colors the light by its tile');
+
+      Field := A.Field('d3_light_tile_');
+      Check((Field is TSFVec4f) and TVector4.PerfectlyEquals(TSFVec4f(Field).Value, TVector4.Zero),
+        'a light starts without a tile');
+      Check(SetLightTile(A, Round_), 'SetLightTile');
+      Check(TVector4.PerfectlyEquals(TSFVec4f(A.Field('d3_light_tile_')).Value, Round_),
+        'the light''s tile field');
+
+      { the other lights share the effect }
+      SetLightVolume(B, Shared, 1, M, Profile);
+      Check(A.FdEffects[0] = B.FdEffects[0], 'lights with tiles share their effect');
+    finally
+      FreeAndNil(A);
+      FreeAndNil(B);
+    end;
+  finally
+    { the next tests' lights: no atlas }
+    LightImages := False;
+    LightAtlasClear;
+    LightImages := True;
+  end;
+end;
+
 procedure TestLightVolumes;
 var
   M: TMatrix4;
@@ -9667,6 +9749,7 @@ begin
   TestExpressions;
   TestLightVolumes;
   TestSharedLightEffects;
+  TestLightAtlas;
   TestMaterialStages;
   TestGuis;
   TestShadowCasters;
