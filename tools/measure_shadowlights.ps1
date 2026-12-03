@@ -15,9 +15,9 @@
 # the start (setviewpos; e.g. "3848 -1216 299 0" in Mars City Underground).
 #
 # Usage (from the repository root, after "castle-engine compile"):
-#   .\tools\measure_shadowlights.ps1 -BasePath "E:\Work\doom3-demo"
-#   .\tools\measure_shadowlights.ps1 -BasePath "E:\Games\Doom3" -Maps game/alphalabs1 -Lights 1,2,4,8
-#   .\tools\measure_shadowlights.ps1 -BasePath "E:\Work\doom3-demo" -Maps game/demo_mc_underground -ViewPos "3848 -1216 299 0"
+#   .\tools\measure_shadowlights.ps1 -BasePath "F:\work\doom3-demo"
+#   .\tools\measure_shadowlights.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Maps game/alphalabs1 -Lights 1,2,4,8
+#   .\tools\measure_shadowlights.ps1 -BasePath "F:\work\doom3-demo" -Maps game/demo_mc_underground -ViewPos "3848 -1216 299 0"
 # Without -Maps, the demo's 3 maps are measured when <BasePath>\demo\demo00.pk4
 # exists, otherwise a few of the full game's maps.
 

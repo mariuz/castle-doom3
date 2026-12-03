@@ -9,9 +9,9 @@ param(
   [string[]] $Maps = @(),
   [string] $Logs = "playthrough",
   [string] $OutDir = "dhewm3_ref",
-  [string] $Dhewm3 = "E:\Work\dhewm3\dhewm3\dhewm3.exe",
-  [string] $BasePath = "E:\GOG\DOOM 3",
-  [string] $SavePath = "E:\Work\dhewm3_shots",
+  [string] $Dhewm3 = "F:\work\dhewm3\dhewm3\dhewm3.exe",
+  [string] $BasePath = "F:\GogGalaxyGames\DOOM 3",
+  [string] $SavePath = "F:\work\dhewm3_shots",
   [int] $Every = 3
 )
 $ErrorActionPreference = "Stop"

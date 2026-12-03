@@ -4,9 +4,9 @@
 # data can't be bundled, so this can't run in CI.
 #
 # Usage (from the repository root, after "castle-engine compile"):
-#   .\tools\smoke_maps.ps1 -BasePath "E:\Games\Doom3"
-#   .\tools\smoke_maps.ps1 -BasePath "E:\Work\doom3-demo" -Maps game/demo_mars_city1
-#   .\tools\smoke_maps.ps1 -BasePath "E:\Games\Doom3" -Game d3xp
+#   .\tools\smoke_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3"
+#   .\tools\smoke_maps.ps1 -BasePath "F:\work\doom3-demo" -Maps game/demo_mars_city1
+#   .\tools\smoke_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Game d3xp
 # Without -Maps, the demo's 3 maps are loaded when <BasePath>\demo\demo00.pk4
 # exists, otherwise the full game's single player maps (a map missing from
 # the data shows as "(not loaded)"); with -Game d3xp (<BasePath>\d3xp over

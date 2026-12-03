@@ -9,8 +9,8 @@ param(
   [string[]] $Maps = @(),
   [string] $RefDir = "chocolate_fresh",
   [string] $OutDir = "chocolate_ours",
-  [string] $Cfgs = "E:\Work\chocolate-doom3-bfg\build-mingw\base",
-  [string] $BasePath = "E:\GOG\DOOM 3 BFG",
+  [string] $Cfgs = "F:\work\chocolate-doom3-bfg\build-mingw\base",
+  [string] $BasePath = "F:\GogGalaxyGames\DOOM 3 BFG",
   [string] $Extra = "",
   [switch] $Classic,
   [string] $OursExe = "castle-doom3.exe"
