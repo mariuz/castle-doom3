@@ -295,6 +295,7 @@ type
     FXrayCopies: specialize TObjectList<TD3XrayCopy>;
     FXrayRoot: TCastleTransform;
     FSpectrumLights: Integer;
+    FDynamicLightTiles, FDynamicLightMisses: Integer;
     { the skeleton of the model entities with a static model }
     FStubMd5: TD3Md5Model;
     { the lights of a spectrum: where (CGE), how far, their color; and
@@ -336,6 +337,12 @@ type
     { light I's atlas tiles and texture matrix (Exact) or its profiles }
     procedure ApplyLightImages(const I: Integer; const Exact: Boolean);
     procedure UpdateLightTexMatrix(const I: Integer);
+    { the atlas images of dynamic lights (FX, script lights, the muzzle
+      flash): added at the load, the atlas can't grow later }
+    procedure AddDynamicLightImages;
+    { a point light shader's images (lights/defaultpointlight's when it has none) }
+    procedure PointLightImages(const ShaderName: String; out Shader: TD3Material;
+      out ProjectionImage, FalloffImage: String);
     { Animated, TexAnimated and Stage2 from the light's shader }
     procedure SetLightStages(const I: Integer);
     { the light shader's first and second stages' colors (0 without a
@@ -699,6 +706,18 @@ type
       False (nothing changed) without shared light effects or map lights. }
     function DynamicLightVolume(const ALight: TCastlePointLight; const OriginD3: TVector3;
       const Radius: Single; const Profile: TD3LightProfile): Boolean;
+    { A dynamic light's images from the atlas (a light DynamicLightVolume
+      or DynamicLightVolumeMatrix made): a light shader's (point lights:
+      lights/defaultpointlight's without one), or images by name. True
+      when the projection image is a tile (the light's color then has no
+      tint: the image's colors are in the shader); False: the profile. }
+    function SetDynamicLightImages(const ALight: TCastlePointLight; const ShaderName: String): Boolean;
+    function SetDynamicLightImageNames(const ALight: TCastlePointLight;
+      const ProjectionImage, FalloffImage: String): Boolean;
+    { dynamic lights given their images, and those left to the profile
+      (their images weren't in the atlas: shaders only scripts name) }
+    property DynamicLightTiles: Integer read FDynamicLightTiles;
+    property DynamicLightMisses: Integer read FDynamicLightMisses;
     { A new place or size for a light DynamicLightVolume made. }
     procedure MoveDynamicLightVolume(const ALight: TCastlePointLight; const OriginD3: TVector3;
       const Radius: Single);
@@ -766,7 +785,7 @@ uses
   Math, TypInfo,
   CastleComponentSerialize, CastleLog, CastleUtils, CastleStringUtils, CastleUriUtils,
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
-  Doom3Files, Doom3Images, Doom3StaticModels;
+  Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles;
 
 var
   { the map being built has an info_portalsky: its portal sky surfaces are
@@ -1816,6 +1835,7 @@ begin
   { the flashlight's image too (TViewPlay.UpdateFlashlight) }
   if D3Fs.FileExists('lights/flashlight5.tga') then
     LightAtlasAdd('lights/flashlight5');
+  AddDynamicLightImages;
   LightAtlasBuild;
   if LightAtlasOn then
   begin
@@ -2304,9 +2324,18 @@ var
   Shader: TD3Material;
   ProjectionImage, FalloffImage: String;
 begin
+  PointLightImages(ShaderName, Shader, ProjectionImage, FalloffImage);
+  Result := LightProfile(ProjectionImage, FalloffImage, False);
+end;
+
+procedure TDoom3Map.PointLightImages(const ShaderName: String; out Shader: TD3Material;
+  out ProjectionImage, FalloffImage: String);
+begin
   Shader := nil;
   if (ShaderName <> '') and Decls.HasDecl(dtMaterial, ShaderName) then
     Shader := Decls.Material(ShaderName);
+  if (Shader <> nil) and not Shader.Defined then
+    Shader := nil;
   if (Shader = nil) and Decls.HasDecl(dtMaterial, 'lights/defaultpointlight') then
     Shader := Decls.Material('lights/defaultpointlight');
   ProjectionImage := '';
@@ -2318,7 +2347,120 @@ begin
   end;
   if (FalloffImage = '') and Decls.HasDecl(dtMaterial, 'lights/defaultpointlight') then
     FalloffImage := Decls.Material('lights/defaultpointlight').LightFalloffImage;
-  Result := LightProfile(ProjectionImage, FalloffImage, False);
+end;
+
+procedure TDoom3Map.AddDynamicLightImages;
+var
+  Names: TStringList;
+  I, J: Integer;
+  Fx: TD3FxDecl;
+  E: TD3MapEntity;
+  Shader: TD3Material;
+  P, F: String;
+  Def: TStringList;
+  Before, FxLights: Integer;
+  T0: TTimerResult;
+
+  procedure AddShader(const ShaderName: String);
+  begin
+    PointLightImages(ShaderName, Shader, P, F);
+    LightAtlasAdd(P);
+    LightAtlasAdd(F);
+  end;
+
+begin
+  FDynamicLightTiles := 0;
+  FDynamicLightMisses := 0;
+  if not LightAtlasOn then
+    Exit;
+  T0 := Timer;
+  Before := LightAtlasNames;
+  FxLights := 0;
+  { the muzzle flash, FX and script lights without a shader }
+  AddShader('');
+  { the FX decls' lights (weapons', projectiles', the map's fx entities) }
+  Names := Decls.DeclNames(dtFx);
+  try
+    for I := 0 to Names.Count - 1 do
+    begin
+      Fx := FxDecl(Names[I]);
+      if Fx = nil then
+        Continue;
+      for J := 0 to Fx.Actions.Count - 1 do
+        if (Fx.Actions[J].Kind = fxLight) and (Fx.Actions[J].Data <> '') then
+        begin
+          AddShader(Fx.Actions[J].Data);
+          Inc(FxLights);
+        end;
+    end;
+  finally
+    Names.Free;
+  end;
+  { the weapons' muzzle flash shaders (mtr_flashShader) }
+  Names := Decls.DeclNames(dtEntityDef);
+  try
+    for I := 0 to Names.Count - 1 do
+      if Copy(Names[I], 1, 7) = 'weapon_' then
+      begin
+        Def := Decls.EntityDef(Names[I]);
+        if (Def <> nil) and (Def.Values['mtr_flashShader'] <> '') then
+          AddShader(Def.Values['mtr_flashShader']);
+      end;
+  finally
+    Names.Free;
+  end;
+  { the envirosuit's light (Resurrection of Evil) }
+  Def := Decls.EntityDef('envirosuit_light');
+  if (Def <> nil) and (Def.Values['texture'] <> '') then
+    LightAtlasAdd(Def.Values['texture']);
+  { shaders the map's entities name (lights scripts spawn or change) }
+  for E in FMapFile.Entities do
+    if (E.Value('texture') <> '') and not SameText(E.ClassName_, 'light') then
+      AddShader(E.Value('texture'));
+  WritelnLog('Doom3Level', 'Dynamic light images: %d added to the atlas (%d FX lights; %.2f s)',
+    [LightAtlasNames - Before, FxLights, TimerSeconds(Timer, T0)]);
+end;
+
+function TDoom3Map.SetDynamicLightImageNames(const ALight: TCastlePointLight;
+  const ProjectionImage, FalloffImage: String): Boolean;
+var
+  Node: TAbstractLightNode;
+  Tile, FTile: TVector4;
+begin
+  Node := ALight.InternalLightNode;
+  Tile := TVector4.Zero;
+  FTile := TVector4.Zero;
+  if LightImages and LightAtlasOn then
+  begin
+    Tile := LightAtlasTile(ProjectionImage);
+    FTile := LightAtlasTile(FalloffImage);
+    if (ProjectionImage <> '') and (Copy(ProjectionImage, 1, 1) <> '_') and (Tile.Z <= 0) then
+    begin
+      Inc(FDynamicLightMisses);
+      if FDynamicLightMisses <= 5 then
+        WritelnLog('Doom3Level', 'Dynamic light image not in the atlas (the profile instead): "%s"', [ProjectionImage]);
+    end else
+    if Tile.Z > 0 then
+      Inc(FDynamicLightTiles);
+  end;
+  SetLightTile(Node, Tile);
+  SetLightFalloffTile(Node, FTile);
+  Result := Tile.Z > 0;
+end;
+
+function TDoom3Map.SetDynamicLightImages(const ALight: TCastlePointLight; const ShaderName: String): Boolean;
+var
+  Shader: TD3Material;
+  P, F: String;
+begin
+  PointLightImages(ShaderName, Shader, P, F);
+  Result := SetDynamicLightImageNames(ALight, P, F);
+  { the stage's texture matrix as it starts (not animated) }
+  if Result and (Shader <> nil) then
+    SetLightTexMatrix(ALight.InternalLightNode,
+      TD3Material.TexMatrix(Shader.StageTexOps, DefaultExprContext), Shader.StageZeroClamp)
+  else
+    SetLightTexMatrix(ALight.InternalLightNode, TMatrix4.Identity);
 end;
 
 function TDoom3Map.DynamicLightVolume(const ALight: TCastlePointLight; const OriginD3: TVector3;

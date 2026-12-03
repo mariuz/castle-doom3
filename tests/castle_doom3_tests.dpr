@@ -9028,6 +9028,17 @@ begin
       { a light volume like the map's: a box of the "light" key's size
         around the place setOrigin gave it (its matrix follows) }
       Check(SL.Volume, 'the script light is a light volume');
+      { its shader's images from the map's atlas (no shader: the default
+        point light's), not the measured profile }
+      if LightAtlasOn then
+      begin
+        Field := SL.Light.InternalLightNode.Field('d3_light_tile_');
+        Check((Field is TSFVec4f) and (TSFVec4f(Field).Value.Z > 0), 'the script light has its image''s tile');
+        Field := SL.Light.InternalLightNode.Field('d3_light_ftile_');
+        Check((Field is TSFVec4f) and (TSFVec4f(Field).Value.Z > 0), 'the script light has its falloff image''s tile');
+        Check(Map.DynamicLightTiles > 0, 'the map counts it');
+        CheckVectorNear(Vector3(1, 1, 1), SL.Tint, 'no tint: the image''s colors are in the shader', 0.001);
+      end;
       CheckNear(200, SL.VolumeRadius, 'its radius is the "light" key', 0.01);
       { the script moved it after this frame's UpdateScriptLights }
       Game.Update(0.05, Eye);
