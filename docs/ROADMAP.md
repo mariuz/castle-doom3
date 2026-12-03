@@ -1,6 +1,6 @@
 # Doom 3 comparison and roadmap
 
-Status of version 0.12.0 plus the unreleased changes in `docs/CHANGELOG.md`. "Done" items are tested against the bundled test level, and since the unreleased changes also against the free Doom 3 demo's three maps (item 1); the full game's maps are not tested yet.
+Status of version 0.14.0 plus the unreleased changes in `docs/CHANGELOG.md`. "Done" items are tested against the bundled test level (CI) and played on the retail data: the free Doom 3 demo, the full game (27 maps), Resurrection of Evil (12) and the Doom 3 BFG Edition (47, with the Lost Mission), walked and fought through by the bots (`tools/tour_maps.ps1 -Route [-Fight]`) and compared with dhewm3 and Chocolate DOOM-3-BFG. Items below marked "unreleased" were written before 0.13.0 / 0.14.0 and are released now.
 
 **Priority**: items 1 to 7 are done but for the leftovers each one lists (item 5 was rewritten 2026-11-30 from a playthrough's logs); what is next is under "After the playthroughs" (item 14), then the CGE changes still to propose upstream.
 
