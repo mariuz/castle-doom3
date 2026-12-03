@@ -273,7 +273,7 @@ end;
 
 initialization
   ApplicationProperties.ApplicationName := 'castle-doom3';
-  ApplicationProperties.Version := '0.13.0';
+  ApplicationProperties.Version := '0.14.0';
   LogFileName := 'castle-doom3.log';
   InitializeLog;
   { CD3_LOGSHADERS: log every GLSL program CGE links (counts the programs

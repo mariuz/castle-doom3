@@ -21,6 +21,13 @@ procedure SamplerStart;
 procedure SamplerStopAndReport(const Title: String);
 { Whether CD3_SAMPLE is set. }
 function SamplerWanted: Boolean;
+{ The hang watch (env CD3_HANG_SECONDS=<n>, e.g. 60): call HangWatchStart
+  once from the main thread and HangWatchBeat every frame. When no beat
+  came for n seconds, the main thread is sampled for 3 s, the report is
+  written like "sample stop" does (samples.txt: where it spins) and the
+  process ends with exit code 3. }
+procedure HangWatchStart;
+procedure HangWatchBeat;
 
 implementation
 
@@ -53,6 +60,15 @@ type
     StackLow, StackHigh: PtrUInt;
     Samples: array of TSample;
     SampleCount, SuspendFailures, ContextFailures, Loops: Integer;
+    { the hang watch's: no samples until a hang }
+    Idle: Boolean;
+  end;
+
+  THangWatchThread = class(TThread)
+  protected
+    procedure Execute; override;
+  public
+    Seconds: Integer;
   end;
 
 var
@@ -83,6 +99,11 @@ begin
   while not Terminated do
   begin
     Sleep(1);
+    if Idle then
+    begin
+      Sleep(50);
+      Continue;
+    end;
     Inc(Loops);
     if SuspendThread(Target) = DWORD(-1) then
     begin
@@ -188,7 +209,8 @@ var
   Dos: PImageDosHeader;
   Nt: PImageNtHeaders;
 begin
-  if Thread = nil then
+  { (the hang watch's idle sampler isn't a profile to report) }
+  if (Thread = nil) or Thread.Idle then
     Exit;
   Thread.Terminate;
   Thread.WaitFor;
@@ -230,7 +252,59 @@ begin
   end;
 end;
 
+var
+  LastBeat: QWord;
+  HangWatch: THangWatchThread;
+
+procedure THangWatchThread.Execute;
+begin
+  while not Terminated do
+  begin
+    Sleep(500);
+    if (LastBeat <> 0) and (GetTickCount64 - LastBeat > QWord(Seconds) * 1000) and (Thread <> nil) then
+    begin
+      { the main thread hangs: where }
+      Thread.SampleCount := 0;
+      Thread.Idle := False;
+      Sleep(3000);
+      SamplerStopAndReport(Format('Hang: no frame for %d s', [Seconds]));
+      Halt(3);
+    end;
+  end;
+end;
+
+procedure HangWatchStart;
+var
+  N: Integer;
+begin
+  N := StrToIntDef(SysUtils.GetEnvironmentVariable('CD3_HANG_SECONDS'), 0);
+  if (N <= 0) or (HangWatch <> nil) or (Thread <> nil) then
+    Exit;
+  SamplerStart;
+  if Thread = nil then
+    Exit;
+  Thread.Idle := True;
+  LastBeat := GetTickCount64;
+  HangWatch := THangWatchThread.Create(True);
+  HangWatch.Seconds := N;
+  HangWatch.FreeOnTerminate := True;
+  HangWatch.Start;
+end;
+
+procedure HangWatchBeat;
+begin
+  LastBeat := GetTickCount64;
+end;
+
 {$else}
+
+procedure HangWatchStart;
+begin
+end;
+
+procedure HangWatchBeat;
+begin
+end;
 
 function SamplerWanted: Boolean;
 begin

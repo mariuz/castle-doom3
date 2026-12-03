@@ -6,7 +6,7 @@ Capture a frame with the game started by RenderDoc (OpenGL core profile:
 --capabilities=force-modern) and the console command "renderdoc" (or
 O:renderdoc in a demo script):
 
-  renderdoccmd capture -w -c F:\\TMP\\rdc\\cap castle-doom3.exe --capabilities=force-modern
+  renderdoccmd capture -w -c C:\\TMP\\rdc\\cap castle-doom3.exe --capabilities=force-modern
       -basepath <Doom 3> --autotest <map> <prefix> --demo "...,O:renderdoc,W:2,Q"
 
 then run this inside RenderDoc's UI process (it has the replay module):

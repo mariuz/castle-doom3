@@ -17,7 +17,6 @@
    "trigger_once_1",
    "trigger_once_100",
    "trigger_once_101",
-   "trigger_once_121",
    "trigger_once_2",
    "trigger_once_3",
    "trigger_once_4",
@@ -68,7 +67,6 @@
   ],
   "script": [],
   "trigger": [
-   "trigger_once_43",
    "trigger_once_56",
    "trigger_once_57",
    "trigger_once_58",
@@ -113,10 +111,7 @@
    "erebus2_hunterintro_cam_1",
    "erebus2_vulgarintro_cam_1"
   ],
-  "elevator": [
-   "erebus2_elev1 at floor 1",
-   "start_elev at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/erebus3"
@@ -140,7 +135,6 @@
    "trigger_once_120",
    "trigger_once_121",
    "trigger_once_123",
-   "trigger_once_14",
    "trigger_once_15",
    "trigger_once_17",
    "trigger_once_20",
@@ -178,9 +172,6 @@
   "cinematic": [],
   "elevator": [
    "erebus2_elev1 at floor 1",
-   "excavation_elev_gui at floor 1",
-   "func_elevator_1 at floor 1",
-   "lift at floor 1",
    "start_elev at floor 1"
   ],
   "gui": [],
@@ -398,10 +389,7 @@
    "ber_erebus6_cinematic_cam_1",
    "func_cameraview_1"
   ],
-  "elevator": [
-   "phobos_elevator1 at floor 2",
-   "phobos_elevator3 at floor 2"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/phobos1"
@@ -533,13 +521,7 @@
    "phobos2_mcneil_camera_8",
    "phobos2_mcneil_camera_9"
   ],
-  "elevator": [
-   "phobos_elevator2 at floor 1",
-   "phobos_elevator3 at floor 2",
-   "phobos_elevator4 at floor 1",
-   "phobos_lift3 at floor 2",
-   "reactor_elevator1 at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/phobos3"
@@ -616,10 +598,7 @@
    "Experimental Teleporter",
    "Shutdown Reactor"
   ],
-  "script": [
-   "SET UP TELEPORTER3!",
-   "SETTING UP TP3!"
-  ],
+  "script": [],
   "trigger": [
    "trigger_once_1",
    "trigger_once_10",
@@ -673,23 +652,19 @@
  "game/phobos4": {
   "camera": [],
   "cinematic": [],
-  "elevator": [
-   "translift at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/deltax"
   ],
   "objective": [
-   "Activate Teleporter",
-   "Delta Teleporter"
+   "Activate Teleporter"
   ],
   "script": [
    "SET UP TELEPORTER3!",
    "SETTING UP TP3!"
   ],
   "trigger": [
-   "trigger_once_1",
    "trigger_once_2",
    "trigger_once_53",
    "trigger_once_55",
@@ -703,8 +678,7 @@
    "trigger_once_67",
    "trigger_once_70",
    "trigger_once_71",
-   "trigger_once_72",
-   "trigger_once_82"
+   "trigger_once_72"
   ]
  }
 }

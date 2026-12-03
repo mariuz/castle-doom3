@@ -1360,6 +1360,7 @@ CRATEGLOW = 'textures/test/crateglow'
 MIRROR = 'textures/test/mirror'
 BEAM = 'textures/test/beam'
 EYE = 'textures/test/eyeball'
+XRAY = 'textures/test/xray_window'
 EXPAND = 'textures/test/expand'
 MOVE = 'textures/test/move'
 
@@ -1447,6 +1448,9 @@ wall_rect(area1, HAZEWALL, 'x', 273, 1, 200, 300, 8, 100)
 wall_rect(area1, POOL, 'z', 0.5, 1, 300, 380, 120, 200)
 # a flare (deform flare 24) under light_5
 wall_rect(area1, FLARE2, 'z', 196, -1, 816, 824, -4, 4)
+# an x-ray window on the balcony (xrayRenderMap; two sided, not in the .cm):
+# xray_blob_1 behind it shows in its x-ray skin
+wall_rect(area1, XRAY, 'x', 850, -1, -200, -120, 104, 184)
 # a vertical beam 16 wide (deform tube: it turns to face the viewer)
 wall_rect(area1, BEAM, 'y', 100, -1, 552, 568, 20, 200)
 for (cx, cy) in ((448, -192), (448, 192), (640, 250)):
@@ -1697,7 +1701,7 @@ def cm_model(name, polygons, brushes=()):
 def cm_text():
     # (the mirror, the eye and the beam are decorations in front of the walls,
     # not in the collision model; the eye isn't made of quads)
-    world = list(quads_of(area0, skip=(GLOW, MIRROR, EYE))) + list(quads_of(area1, skip=(GLOW, BEAM)))
+    world = list(quads_of(area0, skip=(GLOW, MIRROR, EYE))) + list(quads_of(area1, skip=(GLOW, BEAM, XRAY)))
     # an invisible playerclip wall across the west of room A (y = 0, x -256..-120)
     clip_box = ((-256, -4, 0), (-120, 4, 192))
     world += box_quads(clip_box[0], clip_box[1], CLIP)
@@ -2019,6 +2023,17 @@ def map_text():
         # the smaller entity classes (code/doom3world_entities.inc), on the
         # balcony: two exploding barrels (one sets the other off), a pane
         # that shatters, a damagable that fires its target twice
+        # behind the x-ray window (x = 850, y -200..-120), with a light of
+        # the x-ray skin's spectrum that must light nothing else
+        {'classname': 'test_xray_blob', 'name': 'xray_blob_1', 'origin': '885 -160 96', 'angle': '180'},
+        {'classname': 'light', 'name': 'light_xray', 'origin': '880 -160 150',
+         'light_radius': '120 120 100', '_color': '1 0 0', 'texture': 'lights/test_spectrum'},
+        # a map's own monster def (hidden until activated) and a
+        # func_phantom_objects that throws moveable_barrel_1 at the player
+        {'classname': 'testmap_blob', 'name': 'mapdef_blob_1', 'origin': '760 220 96', 'angle': '180',
+         'hide': '1'},
+        {'classname': 'func_test_phantom', 'name': 'phantom_1', 'origin': '470 40 150',
+         'target': 'moveable_barrel_1'},
         {'classname': 'moveable_test_explodingbarrel', 'name': 'barrel_exp_1', 'origin': '880 -60 96'},
         {'classname': 'moveable_test_explodingbarrel', 'name': 'barrel_exp_2', 'origin': '880 -20 96'},
         {'classname': 'func_fracture', 'name': 'glass_1',
@@ -2401,6 +2416,56 @@ textures/test/mirror
 		mirrorRenderMap 256 256
 		translate 0.5 , 0.5
 		scale 0.5 , 0.5
+	}
+}
+
+/* an x-ray window (Resurrection of Evil's textures/smf/window): the x-ray
+   view (the entities with a skin_xray, in that skin, on black) at the
+   fragment's place on the screen, tinted green */
+textures/test/xray_window
+{
+	qer_editorimage textures/test/metal_d.tga
+	translucent
+	noshadows
+	nonsolid
+	twoSided
+	{
+		xrayRenderMap 256 256
+		blend	blend
+		red		0
+		green	1
+		blue	0
+		alpha	1
+		translate 0.5 , 0.5
+		scale 0.5 , 0.5
+	}
+}
+
+/* Doom 3's material for surfaces that aren't drawn (skins hide meshes
+   with it) */
+textures/common/nodraw
+{
+	nonsolid
+	noshadows
+}
+
+/* what the x-ray skin shows: lit only by lights of its spectrum in
+   Doom 3, drawn unlit in the x-ray view here */
+models/test/blob_xray
+{
+	spectrum 21
+	noshadows
+	diffusemap	models/test/blob_bmp.tga
+}
+
+/* a light of that spectrum: lights nothing else */
+lights/test_spectrum
+{
+	spectrum 21
+	{
+		map lights/round.tga
+		colored
+		zeroClamp
 	}
 }
 
@@ -2830,6 +2895,12 @@ skin skins/test/beam {
 	_default	textures/test/beamglow
 }
 
+// the x-ray view's skin of the blob (skin_xray): another material, no eye
+skin skins/test/blob_xray {
+	models/test/blob		models/test/blob_xray
+	models/test/blob_eye	textures/common/nodraw
+}
+
 skin skins/test/player {
 	models/test/player		models/test/player_armor
 }
@@ -2943,6 +3014,50 @@ entityDef test_animated_blob {
 	"remove"				"1"
 	"def_head"				"test_blob_head"
 	"head_joint"			"head"
+}
+
+entityDef test_xray_blob {
+	"editor_usage"			"A blob standing behind the x-ray window: its skin_xray shows in the x-ray view."
+	"spawnclass"			"idAnimated"
+	"model"					"test_blob"
+	"anim"					"idle"
+	"def_head"				"test_blob_head"
+	"head_joint"			"head"
+	"skin_xray"				"skins/test/blob_xray"
+	"skin_head_xray"		"skins/test/blob_xray"
+}
+
+entityDef monster_test_static {
+	"editor_usage"			"An AI with a static model (a script spawns it): its script object runs."
+	"spawnclass"			"idAI"
+	"scriptobject"			"monster_test_static"
+	"model"					"models/mapobjects/test/barrel.lwo"
+	"use_combat_bbox"		"1"
+	"mins"					"-24 -24 -24"
+	"maxs"					"24 24 24"
+	"health"				"30"
+	"team"					"1"
+}
+
+entityDef test_spawn_emitter {
+	"editor_usage"			"A particle emitter scripts spawn (like Doom 3's wraith_spawneffect)."
+	"spawnclass"			"idSpawnableEntity"
+	"model"					"test_steam.prt"
+}
+
+entityDef testmap_blob {
+	"editor_usage"			"A map's own monster def: not named monster_*, a monster by its script object."
+	"inherit"				"monster_test_scripted"
+}
+
+entityDef func_test_phantom {
+	"editor_usage"			"Throws its target moveables at the player when triggered (idPhantomObjects)."
+	"spawnclass"			"idPhantomObjects"
+	"time"					"1"
+	"speed"					"700"
+	"shake_time"			"0.2"
+	"min_wait"				"0.2"
+	"max_wait"				"0.4"
 }
 
 entityDef char_test_walker {
@@ -4677,6 +4792,121 @@ def barrel_texture():
 # --------------------------------------------------------------------------
 # Sounds
 
+class _OggBits:
+    """Vorbis packs bits from the low bit of each byte."""
+    def __init__(self):
+        self.out = bytearray()
+        self.cur = 0
+        self.n = 0
+
+    def write(self, value, bits):
+        for i in range(bits):
+            self.cur |= ((value >> i) & 1) << self.n
+            self.n += 1
+            if self.n == 8:
+                self.out.append(self.cur)
+                self.cur = 0
+                self.n = 0
+
+    def code(self, value, bits):
+        """A Huffman code: its first (top) bit first."""
+        for i in range(bits - 1, -1, -1):
+            self.write((value >> i) & 1, 1)
+
+    def bytes(self):
+        if self.n:
+            return bytes(self.out) + bytes([self.cur])
+        return bytes(self.out)
+
+
+def _ogg_crc(data):
+    crc = 0
+    for b in data:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04c11db7) & 0xffffffff if crc & 0x80000000 else (crc << 1) & 0xffffffff
+    return crc
+
+
+def _ogg_page(packets, granule, serial, seq, flags):
+    segs = bytearray()
+    for p in packets:
+        n = len(p)
+        while n >= 255:
+            segs.append(255)
+            n -= 255
+        segs.append(n)
+    body = b''.join(packets)
+    head = b'OggS' + bytes([0, flags]) + struct.pack('<qIII', granule, serial, seq, 0) + bytes([len(segs)]) + bytes(segs)
+    crc = _ogg_crc(head + body)
+    return head[:22] + struct.pack('<I', crc) + head[26:] + body
+
+
+def ogg_vorbis_tone(blocks=10, line=10, rate=22050):
+    """A small Ogg Vorbis file made by hand (no encoder): mono, blocks of 256
+    samples, a flat floor of 1 and one spectral line of 7 / 64 in every
+    block: a tone of (line + 0.5) / 256 cycles a sample. For the port's own
+    decoder (code/doom3vorbis.pas): the game needs no Vorbis library."""
+    def header(kind):
+        return bytes([kind]) + b'vorbis'
+
+    # identification: version 0, 1 channel, the rate, no bitrates, blocks of 2^8
+    ident = header(1) + struct.pack('<IBIiii', 0, 1, rate, 0, 0, 0) + bytes([0x88, 1])
+    vendor = b'castle-doom3 test'
+    comment = header(3) + struct.pack('<I', len(vendor)) + vendor + struct.pack('<I', 0) + bytes([1])
+
+    b = _OggBits()
+    b.write(2 - 1, 8)                      # 2 codebooks
+    # book 0: the residue's classifications (2 entries, 1 bit each)
+    b.write(0x564342, 24); b.write(1, 16); b.write(2, 24)
+    b.write(0, 1); b.write(0, 1)           # not ordered, not sparse
+    for _ in range(2):
+        b.write(1 - 1, 5)
+    b.write(0, 4)                          # no vectors
+    # book 1: the residue's values (16 entries of 4 bits: (entry - 8) / 64)
+    b.write(0x564342, 24); b.write(1, 16); b.write(16, 24)
+    b.write(0, 1); b.write(0, 1)
+    for _ in range(16):
+        b.write(4 - 1, 5)
+    b.write(1, 4)                          # lookup type 1
+    b.write(0x80000000 | (782 << 21) | 8, 32)   # minimum -8 / 64
+    b.write((782 << 21) | 1, 32)           # delta 1 / 64
+    b.write(4 - 1, 4); b.write(0, 1)       # 4 bit values, no sequence
+    for v in range(16):
+        b.write(v, 4)
+    b.write(0, 6); b.write(0, 16)          # one time domain transform (a placeholder)
+    # one floor of type 1: no partitions, multiplier 1, the points 0 and 128
+    b.write(0, 6); b.write(1, 16); b.write(0, 5); b.write(0, 2); b.write(7, 4)
+    # one residue of type 1: lines 0..128 in one partition, 2 classes (0: nothing, 1: book 1)
+    b.write(0, 6); b.write(1, 16); b.write(0, 24); b.write(128, 24); b.write(128 - 1, 24)
+    b.write(2 - 1, 6); b.write(0, 8)
+    b.write(0, 3); b.write(0, 1)
+    b.write(1, 3); b.write(0, 1)
+    b.write(1, 8)
+    # one mapping: one submap, no coupling, floor 0, residue 0
+    b.write(0, 6); b.write(0, 16); b.write(0, 1); b.write(0, 1); b.write(0, 2)
+    b.write(0, 8); b.write(0, 8); b.write(0, 8)
+    # one mode: short blocks, mapping 0
+    b.write(0, 6); b.write(0, 1); b.write(0, 16); b.write(0, 16); b.write(0, 8)
+    b.write(1, 1)                          # framing
+    setup = header(5) + b.bytes()
+
+    a = _OggBits()
+    a.write(0, 1)                          # an audio packet (the one mode needs no bits)
+    a.write(1, 1); a.write(255, 8); a.write(255, 8)   # the floor: 1 everywhere
+    a.code(1, 1)                           # the partition's class: 1
+    for k in range(128):
+        a.code(15 if k == line else 8, 4)  # 7 / 64 at the line, 0 elsewhere
+    audio = a.bytes()
+
+    serial = 0x43443333
+    pages = [_ogg_page([ident], 0, serial, 0, 2), _ogg_page([comment, setup], 0, serial, 1, 0)]
+    for i in range(blocks):
+        # the first block gives no samples, each next one half a block
+        pages.append(_ogg_page([audio], i * 128, serial, 2 + i, 4 if i == blocks - 1 else 0))
+    return b''.join(pages)
+
+
 def wav(samples, rate=22050):
     buf = io.BytesIO()
     w = wave.open(buf, 'wb')
@@ -4695,6 +4925,8 @@ def sounds():
     hum = [0.35 * math.sin(2 * math.pi * 55 * i / rate) + 0.2 * math.sin(2 * math.pi * 110 * i / rate)
            + 0.08 * math.sin(2 * math.pi * 165 * i / rate) for i in range(n)]
     add('sound/test/hum.wav', wav(hum, rate))
+    # an Ogg Vorbis file (the retail sounds are .ogg): decoded by the port itself
+    add('sound/test/tone.ogg', ogg_vorbis_tone())
     # door: a pneumatic hiss with a falling clank
     n = int(rate * 0.9)
     rnd = random.Random(7)
@@ -4795,6 +5027,12 @@ scriptEvent entity  spawn( string classname );
 scriptEvent void    setOrigin( vector origin );
 scriptEvent void    setModel( string modelName );
 scriptEvent void    remove();
+scriptEvent void    bind( entity master );
+scriptEvent void    unbind();
+scriptEvent void    bindToJoint( entity master, string boneName, float rotateWithMaster );
+scriptEvent void    show();
+scriptEvent void    hide();
+scriptEvent void    setShaderParm( float parm, float value );
 scriptEvent void    projectileCreateProjectile( entity owner, vector start, vector dir );
 scriptEvent void    projectileLaunchProjectile( vector start, vector dir, vector pushVelocity );
 scriptEvent float   getTime();
@@ -4814,6 +5052,8 @@ scriptEvent void    startSpline( entity spline );
 
 // AI events (idAI)
 scriptEvent void    setState( string name );
+scriptEvent void    ignoreDamage();
+scriptEvent void    allowDamage();
 scriptEvent void    setNextState( string name );
 scriptEvent void    animState( float channel, string stateFunction, float blendFrames );
 scriptEvent float   inAnimState( float channel, string stateFunc );
@@ -5136,6 +5376,20 @@ void test_spawn_light() {
     light.fadeOutLight( 0.2 );
 }
 
+// a trigger volume bound by a script: it rides with the lift from then on
+void test_bind_trigger() {
+    $trigger_flashlight_1.bind( $lift_1 );
+}
+
+// ... and to a joint of a model: it rides with the walker's body
+void test_bind_trigger_joint() {
+    $trigger_flashlight_1.bindToJoint( $test_walker_1, "body", 0 );
+}
+
+void test_unbind_trigger() {
+    $trigger_flashlight_1.unbind();
+}
+
 // a mover a script spawns (comm1's pipes): crate_1's .proc model, moved
 // up 64 in 0.5 s, then removed
 void test_spawn_mover() {
@@ -5149,6 +5403,24 @@ void test_spawn_mover() {
     sys.waitFor( m );
     sys.wait( 0.2 );
     m.remove();
+}
+
+// what scripts spawn besides monsters, lights and movers: a particle
+// emitter (the wraith's wraith_spawneffect: placed, shown, its time offset
+// set) and a static model (the guardian's seekers' light beams)
+void test_spawn_effect() {
+    entity fx;
+    entity beam;
+    sys.setSpawnArg( "name", "emitter_spawned_1" );
+    fx = sys.spawn( "test_spawn_emitter" );
+    fx.setOrigin( '420 -100 40' );
+    fx.show();
+    fx.setShaderParm( 4, -sys.getTime() );
+    sys.setSpawnArg( "name", "static_spawned_1" );
+    sys.setSpawnArg( "model", "models/mapobjects/test/barrel.lwo" );
+    sys.setSpawnArg( "noclipmodel", "1" );
+    beam = sys.spawn( "func_static" );
+    beam.setOrigin( '460 -100 0' );
 }
 
 void test_trigger_called() {
@@ -5378,6 +5650,36 @@ void monster_test::Legs_Walk() {
 // launch_missile throws it), the second time with attackMissile.
 float ranged_shots;
 float next_ranged_shot;
+
+// an AI on a static model that a script spawns (like Doom 3's
+// monster_boss_guardian_spawner): nothing hurts it until it is told to
+// take damage
+object monster_test_static : monster_test {
+    void init();
+    void state_Idle();
+};
+
+void monster_test_static::init() {
+    ignoreDamage();
+    setState( "state_Idle" );
+}
+
+void monster_test_static::state_Idle() {
+    while( 1 ) {
+        waitFrame();
+    }
+}
+
+void test_spawn_static_ai() {
+    entity e;
+    sys.setSpawnArg( "name", "static_ai_1" );
+    e = sys.spawn( "monster_test_static" );
+    e.setOrigin( '460 -160 40' );
+}
+
+void test_static_ai_allow() {
+    $static_ai_1.allowDamage();
+}
 
 object monster_test_ranged : monster_test {
     void    state_Begin();

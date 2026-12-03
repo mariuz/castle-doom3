@@ -221,6 +221,11 @@ type
 
   TD3Monster = class
     Model: TD3ModelEntity;
+    { its script's ignoreDamage (idActor::Event_IgnoreDamage, fl.takedamage
+      off) until allowDamage: nothing hurts it (the guardian, which dies
+      with its spawner; turrets; Resurrection of Evil's hunter between
+      its phases) }
+    NoDamage: Boolean;
     { set when its AI script runs it (the simple AI is off) }
     Actor: TD3Actor;
     State: TD3MonsterState;
@@ -260,6 +265,8 @@ type
       its feet's height over the floor below, checked once a second while
       it lives on its feet (FloorGapMin / Max over FloorChecks) }
     Appeared, Woke: Boolean;
+    { removed by the map or a script (func_remove, sys.remove) }
+    Removed: Boolean;
     TrackPos: TVector3;
     Travelled, Farthest, FloorCheckTime: Single;
     { seconds alive and after the player }
@@ -278,6 +285,8 @@ type
     { replaced by its demonic sound (SetSpeakerDemonic): it doesn't exist }
     DemonicOff: Boolean;
     Sound: TCastleSound;
+    { "s_global": heard everywhere, no position }
+    Global: Boolean;
     Looping: Boolean;
     { a looping speaker is on (triggers toggle it); it plays only while it
       can be heard (UpdateSoundOcclusion), so far speakers don't take the
@@ -316,6 +325,17 @@ type
     Kind: TD3TriggerKind;
     { Volume in CGE coordinates. }
     Box: TBox3D;
+    { "bind": the volume rides with this entity's transformation (nil:
+      none); the volume and the master's transformation at bind time, and
+      the master's when the volume was last placed }
+    Master: TCastleTransform;
+    BoxBase: TBox3D;
+    MasterStart, LastMaster: TMatrix4;
+    { bound to a joint of the master's md5 model ("bindToJoint"): it rides
+      with the joint; Oriented: with its rotation too, else only its place }
+    JointModel: TObject;
+    Joint: String;
+    Oriented: Boolean;
     { trigger_hurt: its def_damage }
     DamageDefName: String;
     { Seconds before firing the targets ("delay"), between firings ("wait",
@@ -668,7 +688,7 @@ type
   end;
 
   TD3MiscKind = (ekBarrel, ekFracture, ekDamagable, ekForceField, ekShaking,
-    ekEarthQuake, ekActivator, ekShockwave, ekHarvest, ekSecurityCamera);
+    ekEarthQuake, ekActivator, ekShockwave, ekHarvest, ekSecurityCamera, ekPhantom);
 
   { One of the smaller entity classes (doom3world_entities.inc):
     idExplodingBarrel, idBrittleFracture, idDamagable, idForceField,
@@ -682,6 +702,10 @@ type
     Shaken: TCastleTransform;
     Kind: TD3MiscKind;
     Health, Count: Integer;
+    { idPhantomObjects: the moveables it throws and the game time of each
+      throw (0: thrown) }
+    PhantomTargets: array of TObject; { TD3Moveable }
+    PhantomTimes: array of Single;
     { Dead: exploded / shattered / used up. On: the force field, the
       shaking, the activator, the shockwave or the random earthquake runs;
       a fracture can break. }
@@ -1076,6 +1100,13 @@ type
     FPortalSky: TD3MapEntity;
     { movers scripts spawned (comm1's pipes), for the log }
     FSpawnedMovers: Integer;
+    FSpawnedEmitters, FSpawnedStatics: Integer;
+    FStreamedSounds: Integer;
+    { what scripts spawned (sys.spawn; not owned: the map's entities), in
+      that order, and the names of those removed since (lowercase): saved
+      games make them again }
+    FScriptSpawned: specialize TList<TD3MapEntity>;
+    FRemovedSpawned: TStringList;
     { the grabber (idGrabber): on, what it holds, since when, the last throw }
     FGrabEnabled: Boolean;
     FGrabbed: TD3Moveable;
@@ -1179,6 +1210,11 @@ type
     function AddEmitter(const DeclName: String; const Origin: TVector3; const Axis: TD3Axis;
       const OneShot: Boolean; const Who: String): TD3ParticleEmitter;
     function EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
+    function SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
+    procedure BuildSpawnedEntity(const Other: TD3MapEntity; const Restoring: Boolean);
+    function NameOfTransform(const T: TCastleTransform): String;
+    procedure ActivatePhantom(const M: TD3MiscEntity);
+    procedure UpdatePhantom(const M: TD3MiscEntity);
     procedure UpdateParticles;
     procedure StartFxAction(const Fx: TD3Fx; const Index: Integer);
     procedure EndFxAction(const Fx: TD3Fx; const Index: Integer);
@@ -1332,6 +1368,14 @@ type
     function CombatNodeOf(const E: TD3MapEntity): TD3CombatNode;
     procedure UpdateBindings;
     procedure UpdateLightBindings;
+    { A trigger volume's "bind" (the map's key, a script's bind event):
+      it rides with Master from where the two are now; nil unbinds it
+      (the volume stays). False when the entity has no trigger volume. }
+    function BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform;
+      const Model: TD3ModelEntity = nil; const JointName: String = ''; const Oriented: Boolean = True): Boolean;
+    { what a bound trigger volume rides with: the master's transformation,
+      or its joint's in the map }
+    function TriggerMasterMatrix(const T: TD3Trigger): TMatrix4;
     function TransformOf(const AName: String): TCastleTransform;
     function FindBinding(const Child: TCastleTransform): TD3Binding;
     procedure Bind(const Child, Parent: TCastleTransform);
@@ -1925,15 +1969,21 @@ type
     { The fight's chasers: the nearest monster after the player within
       MaxDist of Eye that it can't see (behind a corner, a wall); names in
       Ignore are left out. }
+    function FightBoss(const Eye: TVector3; const MaxDist: Single; out Target: TVector3;
+      out TargetName: String): Boolean;
     function FightThreat(const Eye: TVector3; const MaxDist: Single; const Ignore: String;
       out Target: TVector3; out TargetName: String): Boolean;
     { The fighting bot's hazards at the player's feet Feet (CGE): a
       trigger_hurt that is on (its volume grown by Margin) or a barrel that
       can still explode (within its splash radius plus Margin); What names
       it. }
-    function HazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+    { Dormant: also the hurt volumes that are off but kill at once when
+      something turns them on (le_hell's stompers: 9999) }
+    function HazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+      const Dormant: Boolean = False): Boolean;
     { a hurt volume there that kills soon (lava: 25 or more a hit) }
-    function DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+    function DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+      const MinDamage: Integer = 25; const Dormant: Boolean = False): Boolean;
     { A monster's projectile that will pass within MissDist of the eye Eye
       (CGE) in the next Within seconds: Away is the horizontal way out of
       its path (CGE, unit), Proj the projectile. }
@@ -2173,6 +2223,12 @@ var
     game's simple AI): the object or one it derives from. }
   ScriptedMonsterObjects: array of String;
 
+{ A monster: a class named monster_*, or an idAI of another name whose
+  script object is a monster's (the maps' own defs that inherit a monster:
+  delta2a_imp, delta2a_fatty, alphalabs1_maggot3), unless it is a
+  cinematic's actor ("cinematic"). }
+function D3IsMonster(const E: TD3MapEntity): Boolean;
+
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates. }
 function D3DirPitch(const D: TVector3): Single;
 function D3DirYaw(const D: TVector3): Single;
@@ -2190,7 +2246,7 @@ uses
   CastleLog, CastleUtils, CastleQuaternions,
   Generics.Defaults,
   CastleShapes, CastleTriangles,
-  Doom3Files, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
+  Doom3Files, Doom3VorbisSound, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
   Doom3AF, Doom3Images, Doom3LightEffects, Doom3Settings,
   CastleInternalSoundFile;
 
@@ -2495,6 +2551,8 @@ begin
   FEmitters := specialize TObjectList<TD3ParticleEmitter>.Create(True);
   FScriptLights := specialize TObjectList<TD3ScriptLight>.Create(True);
   FEmitterEntities := specialize TObjectList<TD3EmitterEntity>.Create(True);
+  FScriptSpawned := specialize TList<TD3MapEntity>.Create;
+  FRemovedSpawned := TStringList.Create;
   FFx := specialize TObjectList<TD3Fx>.Create(True);
   FDecals := TD3DecalSystem.Create(nil);
   FPdas := TStringList.Create;
@@ -2542,6 +2600,8 @@ begin
   FUnsupported.Free;
   FFx.Free;
   FEmitterEntities.Free;
+  FScriptSpawned.Free;
+  FRemovedSpawned.Free;
   FEmitters.Free;
   FreeAndNil(FDecals);
   FreeAndNil(FPdas);
@@ -2609,6 +2669,11 @@ begin
   FSpawnArgs.Clear;
   SetLength(FSpawnedFx, 0);
   FSpawnedMovers := 0;
+  FSpawnedEmitters := 0;
+  FSpawnedStatics := 0;
+  FStreamedSounds := 0;
+  FScriptSpawned.Clear;
+  FRemovedSpawned.Clear;
   FPortalSky := nil;
   FBrass.Clear;
   FShatters.Clear;
@@ -2737,6 +2802,14 @@ begin
   if D3Fs.FileExists(Shader.Files[I]) then
   begin
     Result := TCastleSound.Create(nil);
+    { music and long loops are decoded while they play }
+    Result.Stream := D3SoundStreamed(Shader.Files[I]);
+    if Result.Stream then
+    begin
+      Inc(FStreamedSounds);
+      if FStreamedSounds <= 3 then
+        WritelnLog('Doom3World', 'Sound "%s" is streamed (%d KB)', [Shader.Files[I], D3Fs.FileSize(Shader.Files[I]) div 1024]);
+    end;
     Result.Url := D3FsUrl(Shader.Files[I]);
     Result.ReferenceDistance := Max(1, Shader.MinDistance) * MetersToUnits;
     Result.MaxDistance := Max(Shader.MinDistance + 1, Shader.MaxDistance) * MetersToUnits;
@@ -3173,7 +3246,8 @@ var
   Pos: TVector3;
   Direct, Path, Near: Single;
 begin
-  if (Source = nil) or (Source.Parent = nil) or not Source.Spatial then
+  if (Source = nil) or (Source.Parent = nil) or
+     not (Source.Spatial or ((Sound <> nil) and (Sound.Channels > 1))) then
     Exit;
   { the volume by the path through the portals instead of the straight
     line (Doom 3 plays it from the portal it comes through) }
@@ -3217,6 +3291,9 @@ begin
   FSoundOcclusionTime := FTime + 0.1;
   for S in FSpeakers do
   begin
+    if S.Global then
+      { no falloff }
+    else
     if S.Sound <> nil then
       OccludeSoundSource(S.Source, S.Sound.MaxDistance, S.Sound)
     else
@@ -3720,7 +3797,10 @@ begin
   S.Transform.Name := 'Speaker_' + IntToStr(FSpeakers.Count);
   S.Transform.Translation := D3ToCge(E.Origin);
   S.Source := TCastleSoundSource.Create(S.Transform);
-  S.Source.Spatial := not E.BoolValue('s_global');
+  S.Global := E.BoolValue('s_global');
+  { a stereo file has no position in OpenAL (Doom 3 doesn't pan it
+    either): not spatial, its distance falloff is OccludeSoundSource's }
+  S.Source.Spatial := not S.Global and (Snd.Channels <= 1);
   S.Transform.AddBehavior(S.Source);
   FMap.Add(S.Transform);
   Shader := Decls.SoundShader(E.Value('s_shader'));
@@ -5643,7 +5723,7 @@ var
   Zone: String;
   Scale: Single;
 begin
-  if Mon.State = msDead then
+  if (Mon.State = msDead) or Mon.NoDamage then
     Exit;
   Info := DamageInfo(DamageDefName, Amount);
   { idPlayer::DamageFeedback multiplies the player's damage by
@@ -5746,8 +5826,6 @@ end;
 function BurnEffect(const App: TAppearanceNode; out Cutoff: TSFFloat): TEffectNode;
 var
   Frag: TEffectPartNode;
-  Effects: array of TEffectNode;
-  I: Integer;
 begin
   Result := TEffectNode.Create;
   Result.Language := slGLSL;
@@ -5764,11 +5842,12 @@ begin
     '    discard;' + LineEnding +
     '}' + LineEnding;
   Result.SetParts([Frag]);
-  Effects := nil;
-  for I := 0 to App.FdEffects.Count - 1 do
-    if App.FdEffects[I] is TEffectNode then
-      Effects := Concat(Effects, [TEffectNode(App.FdEffects[I])]);
-  App.SetEffects(Concat(Effects, [Result]));
+  { added to the effects the appearance has (e.g. CompressedNormalEffect):
+    sending them again with SetEffects would first clear the field, and that
+    frees the nodes it was their last parent of (an access violation when
+    an imp burned with a compressed normal map) }
+  App.FdEffects.Add(Result);
+  App.FdEffects.Changed;
 end;
 
 procedure TD3Game.ActorBurn(const A: TD3Actor);
@@ -7053,6 +7132,7 @@ end;
 
 procedure TD3Game.Spawn;
 var
+  OwnDefs: String;
   B: TD3BrushEntity;
   ME: TD3ModelEntity;
   E: TD3MapEntity;
@@ -7094,8 +7174,7 @@ begin
       SpawnAnimated(ME);
       Continue;
     end;
-    Cls := LowerCase(ME.Entity.ClassName_);
-    if (Copy(Cls, 1, 8) <> 'monster_') or ME.Hidden then
+    if (not D3IsMonster(ME.Entity)) or ME.Hidden then
       Continue;
     SpawnMonster(ME);
   end;
@@ -7147,11 +7226,18 @@ begin
   Hidden := 0;
   Dormant := 0;
   for ME in FMap.Models do
-    if ME.Hidden and (Copy(LowerCase(ME.Entity.ClassName_), 1, 8) = 'monster_') then
+    if ME.Hidden and D3IsMonster(ME.Entity) then
       Inc(Hidden);
   for Mon in FMonsters do
     if Mon.Dormant then
       Inc(Dormant);
+  { the maps' own monster defs (D3IsMonster by their script object) }
+  OwnDefs := '';
+  for ME in FMap.Models do
+    if D3IsMonster(ME.Entity) and (Copy(LowerCase(ME.Entity.ClassName_), 1, 8) <> 'monster_') then
+      OwnDefs := OwnDefs + ' ' + ME.Entity.Name + ' (' + ME.Entity.ClassName_ + ', ' + ME.Entity.Value('scriptobject') + ')';
+  if OwnDefs <> '' then
+    WritelnLog('Doom3World', 'Monsters by their script object (classes not named monster_*):%s', [OwnDefs]);
   WritelnLog('Doom3World', 'Spawned %d movers, %d monsters (%d dormant until triggered, %d hidden), %d speakers, %d triggers, %d bound entities',
     [FMovers.Count, FMonsters.Count, Dormant, Hidden, FSpeakers.Count, FTriggers.Count, FBindings.Count]);
 end;
@@ -7171,6 +7257,9 @@ begin
   Result.Health := ME.Entity.IntValue('health', Result.Health);
   Result.Radius := 20;
   Result.Height := 72;
+  { "use_combat_bbox" with "maxs": that wide (the guardian's spawner) }
+  if ME.Entity.BoolValue('use_combat_bbox') and (ME.Entity.Value('maxs') <> '') then
+    Result.Radius := Max(8, ME.Entity.VectorValue('maxs', Vector3(20, 20, 36)).X);
   Result.Yaw := ME.Entity.Angle;
   Result.Dormant := ME.Entity.BoolValue('trigger');
   if ME.Entity.Value('anim') <> '' then
@@ -7309,7 +7398,18 @@ var
   Mon: TD3Monster;
   S: TD3Speaker;
   SL: TD3ScriptLight;
+  Trig: TD3Trigger;
 begin
+  if (FScriptSpawned.IndexOf(E) >= 0) and (FRemovedSpawned.IndexOf(LowerCase(E.Name)) < 0) then
+    FRemovedSpawned.Add(LowerCase(E.Name));
+  { a trigger volume bound to it stays where it is }
+  if TransformOf(E.Name) <> nil then
+    for Trig in FTriggers do
+      if Trig.Master = TransformOf(E.Name) then
+      begin
+        Trig.Master := nil;
+        Trig.JointModel := nil;
+      end;
   SL := ScriptLightOf(E.Name);
   if SL <> nil then
   begin
@@ -7338,6 +7438,7 @@ begin
     for Mon in FMonsters do
       if Mon.Model = ME then
       begin
+        Mon.Removed := True;
         Mon.State := msDead;
         Mon.StateTime := 1000;
       end;
@@ -7625,7 +7726,7 @@ begin
   ME := FMap.FindModelEntity(E.Name);
   { a cinematic character (idAI with "cinematic"): shows up and plays its
     "anim" once, holding the last frame (its AI script's cinematic state) }
-  if (ME <> nil) and E.BoolValue('cinematic') and (Copy(Cls, 1, 8) <> 'monster_') then
+  if (ME <> nil) and E.BoolValue('cinematic') and not D3IsMonster(E) then
   begin
     ME.Hidden := False;
     ME.Holder.Exists := True;
@@ -7638,7 +7739,7 @@ begin
     end;
     Exit;
   end;
-  if (ME <> nil) and (Copy(Cls, 1, 8) = 'monster_') then
+  if (ME <> nil) and D3IsMonster(E) then
   begin
     if ME.Hidden then
     begin
@@ -7915,11 +8016,15 @@ begin
         M.Model.Holder.Translation := M.Model.Holder.Translation - Vector3(0, M.FallSpeed * SecondsPassed, 0);
       Exit;
     end;
-    { sink into the floor, then disappear }
+    { sink into the floor, then disappear (and stop sinking: it went on
+      forever, the monster review found corpses 22000 units down) }
+    if M.StateTime > 4 then
+    begin
+      M.Model.Holder.Exists := False;
+      Exit;
+    end;
     if M.StateTime > 1.5 then
       M.Model.Holder.Translation := M.Model.Holder.Translation - Vector3(0, 30 * SecondsPassed, 0);
-    if M.StateTime > 4 then
-      M.Model.Holder.Exists := False;
     Exit;
   end;
   if M.PainTime > 0 then
@@ -9071,7 +9176,7 @@ begin
   T := FScript.FindType(E.Value('scriptobject'));
   if T = nil then
     Exit;
-  IsMonster := Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_';
+  IsMonster := D3IsMonster(E);
   if IsMonster then
   begin
     Supported := False;
@@ -9081,7 +9186,11 @@ begin
     if not Supported then
       Exit;
   end else
-  if (Character = nil) or not T.IsA(Character) then
+  { characters, and the other AI objects that aren't monsters
+    (ai_character_prone: cpu's wounded Campbell) }
+  if ((Character = nil) or not T.IsA(Character)) and
+     ((FScript.FindType('ai') = nil) or not T.IsA(FScript.FindType('ai')) or
+      ((FScript.FindType('monster_base') <> nil) and T.IsA(FScript.FindType('monster_base')))) then
     Exit;
   A := TD3Actor.Create;
   A.Model := ME;
@@ -9615,6 +9724,9 @@ begin
         A.Moving := A.SavedMoving;
       end;
     'getOrigin': EventResult := D3VectorValue(CgeToD3(A.Model.Holder.Translation));
+    { idEntity::Event_GetLinearVelocity: a flyer's velocity (the
+      guardian's seekers aim ahead of themselves with it) }
+    'getLinearVelocity': EventResult := D3VectorValue(A.Velocity);
     'getAngles': EventResult := D3VectorValue(Vector3(0, A.Yaw, 0));
     'setAngles':
       begin
@@ -9637,8 +9749,12 @@ begin
     { what the game doesn't do (yet): nothing happens }
     'setNeverDormant':
       A.Model.NeverDormant := D3ValueToFloat(Args[0]) <> 0;
+    'allowDamage', 'ignoreDamage':
+      { idActor::Event_AllowDamage / Event_IgnoreDamage }
+      if A.Monster <> nil then
+        A.Monster.NoDamage := N = 'ignoreDamage';
     'setBoneMod', 'allowMovement',
-    'allowDamage', 'ignoreDamage', 'disablePain', 'enablePain',
+    'disablePain', 'enablePain',
     'animTurn', 'becomeSolid', 'becomeNonSolid',
     'kickObstacles', 'preventPain', 'overrideAnim',
     'setBlendFrames', 'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
@@ -10271,6 +10387,34 @@ begin
   Result := AddEmitter(DeclName, CgeToD3(Position), Axis, True, Who);
 end;
 
+function D3IsMonster(const E: TD3MapEntity): Boolean;
+begin
+  { not the cinematics' actors, which borrow a monster's script object
+    (hell1_cin_guardian: "cinematic" 1, monster_zombie): they only play
+    their anims }
+  Result := (Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_') or
+    ((E.Value('spawnclass') = 'idAI') and (Copy(LowerCase(E.Value('scriptobject')), 1, 8) = 'monster_') and
+     not E.BoolValue('cinematic'));
+end;
+
+function TD3Game.SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
+begin
+  Result := TD3EmitterEntity.Create;
+  Result.Entity := E;
+  Result.Emitter := AddEmitter(ModelName, E.Origin, E.Rotation, False, E.Name);
+  if Result.Emitter = nil then
+  begin
+    FreeAndNil(Result);
+    Exit;
+  end;
+  Result.Emitter.Persistent := True;
+  Result.Emitter.EntityColor := Vector4(E.VectorValue('_color', Vector3(1, 1, 1)), 1);
+  { idFuncEmitter: start_off, or hidden until shown }
+  Result.On := not E.BoolValue('start_off') and not E.BoolValue('hide');
+  Result.Emitter.Enabled := Result.On;
+  FEmitterEntities.Add(Result);
+end;
+
 function TD3Game.EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
 begin
   for Result in FEmitterEntities do
@@ -10508,22 +10652,11 @@ begin
     { an explosion shows its particles when it goes off }
     if E.Value('spawnclass') = 'idExplodable' then
       Continue;
-    Em := TD3EmitterEntity.Create;
-    Em.Entity := E;
-    Em.Emitter := AddEmitter(ModelName, E.Origin, E.Rotation, False, E.Name);
-    if Em.Emitter = nil then
-    begin
-      Em.Free;
+    Em := SpawnEmitterEntity(E, ModelName);
+    if Em = nil then
       Continue;
-    end;
-    Em.Emitter.Persistent := True;
-    Em.Emitter.EntityColor := Vector4(E.VectorValue('_color', Vector3(1, 1, 1)), 1);
-    { idFuncEmitter: start_off, or hidden until shown }
-    Em.On := not E.BoolValue('start_off') and not E.BoolValue('hide');
-    Em.Emitter.Enabled := Em.On;
     if Em.On then
       Inc(OnCount);
-    FEmitterEntities.Add(Em);
   end;
   WritelnLog('Doom3World', 'Particles: %d emitter entities (%d on), %d fx entities (%d started)',
     [FEmitterEntities.Count, OnCount, FxCount, FxStarted]);
@@ -11213,6 +11346,7 @@ var
   Wanted: TStringList;
   Depth: Integer;
   Added: Boolean;
+  FloorDist: Single;
   Target: TD3MapEntity;
 begin
   Result := False;
@@ -11259,6 +11393,22 @@ begin
       if not Added then
         Break;
     end;
+    { no touch trigger ends the level: the player uses a GUI (an exit
+      elevator's panel: delta1). The route ends at that entity, on the
+      floor, not at the target_endlevel's own place: a point entity put
+      anywhere, and a route flying up to it passed over the triggers a
+      player walks through on the way (delta1's trigger_once_80). }
+    for Depth := 1 to Wanted.Count - 1 do
+    begin
+      E := FindEntity(Wanted[Depth]);
+      if (E <> nil) and (E.Value('gui') <> '') then
+      begin
+        Goal := E.Origin;
+        Break;
+      end;
+    end;
+    if MapRayDown(D3ToCge(Goal + Vector3(0, 0, 8)), 264, FloorDist) then
+      Goal.Z := Goal.Z + 8 - FloorDist;
   finally
     Wanted.Free;
   end;
@@ -14021,10 +14171,21 @@ end;
 procedure TD3Game.SpawnBindings;
 var
   E: TD3MapEntity;
-  N: Integer;
+  N, BoundTriggers: Integer;
+  T: TD3Trigger;
 begin
   if FMap.MapFile = nil then
     Exit;
+  { trigger volumes ride with their masters (idTrigger bound to a mover:
+    le_hell_post's teleporter traps come down onto the bridge) }
+  BoundTriggers := 0;
+  for T in FTriggers do
+    if (T.Entity.Value('bind') <> '') and (TransformOf(T.Entity.Value('bind')) <> nil) and
+       BindTrigger(T.Entity, TransformOf(T.Entity.Value('bind')), FMap.FindModelEntity(T.Entity.Value('bind')),
+         T.Entity.Value('bindToJoint'), T.Entity.BoolValue('bindOrientated', True)) then
+      Inc(BoundTriggers);
+  if BoundTriggers > 0 then
+    WritelnLog('Doom3World', 'Trigger volumes bound to movers: %d', [BoundTriggers]);
   { lights ride with their masters (FLightBindings); other entities that
     aren't brushes or models are not bound }
   for E in FMap.MapFile.Entities do
@@ -14059,8 +14220,55 @@ begin
   Result := A.Depth - B.Depth;
 end;
 
+function TD3Game.TriggerMasterMatrix(const T: TD3Trigger): TMatrix4;
+var
+  Model: TD3ModelEntity;
+  J: TMatrix4;
+begin
+  Result := T.Master.Transform;
+  Model := TD3ModelEntity(T.JointModel);
+  if (Model = nil) or (Model.Instance = nil) or not Model.Instance.JointTransform(T.Joint, J) then
+    Exit;
+  J := Model.Holder.Transform * Model.Instance.Scene.Transform * J;
+  if T.Oriented then
+    Result := J
+  else
+    Result := TranslationMatrix(J.MultPoint(TVector3.Zero));
+end;
+
+function TD3Game.BindTrigger(const E: TD3MapEntity; const Master: TCastleTransform;
+  const Model: TD3ModelEntity; const JointName: String; const Oriented: Boolean): Boolean;
+var
+  T: TD3Trigger;
+  J: TMatrix4;
+begin
+  Result := False;
+  for T in FTriggers do
+    if T.Entity = E then
+    begin
+      T.Master := Master;
+      T.JointModel := nil;
+      T.Joint := '';
+      T.Oriented := Oriented;
+      if (Master <> nil) and (Model <> nil) and (Model.Holder = Master) and (Model.Instance <> nil) and
+         (JointName <> '') and Model.Instance.JointTransform(JointName, J) then
+      begin
+        T.JointModel := Model;
+        T.Joint := JointName;
+      end;
+      if Master <> nil then
+      begin
+        T.BoxBase := T.Box;
+        T.MasterStart := TriggerMasterMatrix(T);
+        T.LastMaster := T.MasterStart;
+      end;
+      Result := True;
+    end;
+end;
+
 procedure TD3Game.UpdateLightBindings;
 var
+  T: TD3Trigger;
   I: Integer;
   M, Delta, Inv, InvDelta: TMatrix4;
 begin
@@ -14079,6 +14287,17 @@ begin
     FMap.SetLightPose(FLightBindings[I].Light, Delta.MultPoint(FLightBindings[I].Location0),
       FLightBindings[I].Matrix0 * InvDelta);
   end;
+  { the trigger volumes: the box of the moved volume }
+  for T in FTriggers do
+    if T.Master <> nil then
+    begin
+      M := TriggerMasterMatrix(T);
+      if TMatrix4.Equals(M, T.LastMaster, 0.0001) then
+        Continue;
+      T.LastMaster := M;
+      if T.MasterStart.TryInverse(Inv) then
+        T.Box := T.BoxBase.Transform(M * Inv);
+    end;
 end;
 
 procedure TD3Game.UpdateBindings;
@@ -14700,6 +14919,29 @@ begin
     Exit(False);
   if (FindActor(Target) <> nil) and ActorEvent(FindActor(Target), Thread, N, Args, EventResult) then
     Exit(True);
+  if (EmitterEntityOf(E) <> nil) and ((N = 'setOrigin') or (N = 'setWorldOrigin') or
+     (N = 'getOrigin') or (N = 'getWorldOrigin') or (N = 'setShaderParm')) then
+  begin
+    { a particle emitter entity (a script spawns the wraith's
+      wraith_spawneffect): where it is, and SHADERPARM_TIMEOFFSET (4) is
+      minus the time its particles count from (it plays again) }
+    case N of
+      'setOrigin', 'setWorldOrigin':
+        begin
+          EmitterEntityOf(E).Emitter.Origin := Args[0].V;
+          E.SetValue('origin', Format('%g %g %g', [Args[0].V.X, Args[0].V.Y, Args[0].V.Z], DefaultFormatSettings));
+        end;
+      'getOrigin', 'getWorldOrigin':
+        EventResult := D3VectorValue(EmitterEntityOf(E).Emitter.Origin);
+      else
+        if Round(ArgF(0)) = 4 then
+        begin
+          EmitterEntityOf(E).Emitter.StartTime := -ArgF(1);
+          EmitterEntityOf(E).Emitter.Stopped := False;
+        end;
+    end;
+    Exit(True);
+  end;
   if MoveableOf(E) <> nil then
   begin
     { idMoveable / idEntity physics events }
@@ -14980,6 +15222,12 @@ begin
   begin
     { bindToJoint( master, joint, orientated ) }
     Other := HandleEntity(Args[0].E);
+    { a trigger volume rides with the joint }
+    if (Other <> nil) and (TransformOf(E.Name) = nil) and (FMap.FindModelEntity(Other.Name) <> nil) and
+       BindTrigger(E, FMap.FindModelEntity(Other.Name).Holder, FMap.FindModelEntity(Other.Name),
+         D3ValueToString(Args[1]), D3ValueToFloat(Args[2]) <> 0) then
+      WritelnLog('Doom3World', 'Trigger volume %s bound to %s, joint %s', [E.Name, Other.Name, D3ValueToString(Args[1])])
+    else
     if (Other <> nil) and not BindToJoint(TransformOf(E.Name), FMap.FindModelEntity(Other.Name),
        D3ValueToString(Args[1]), D3ValueToFloat(Args[2]) <> 0) then
       WritelnLog('Doom3World', 'bindToJoint: %s has no joint "%s" (%s)', [Other.Name, D3ValueToString(Args[1]), E.Name]);
@@ -14991,6 +15239,10 @@ begin
     Other := HandleEntity(Args[0].E);
     if Other <> nil then
     begin
+      { a trigger volume rides with the master from now on }
+      if (TransformOf(E.Name) = nil) and (TransformOf(Other.Name) <> nil) and
+         BindTrigger(E, TransformOf(Other.Name)) then
+        WritelnLog('Doom3World', 'Trigger volume %s bound to %s', [E.Name, Other.Name]);
       Bind(TransformOf(E.Name), TransformOf(Other.Name));
       { a script mover's origin and angles become relative to the master }
       if FScriptMovers.TryGetValue(Target, M) and (FindBinding(M.Transform) <> nil) then
@@ -15001,6 +15253,8 @@ begin
   begin
     if N = 'unbind' then
     begin
+      if TransformOf(E.Name) = nil then
+        BindTrigger(E, nil);
       Unbind(TransformOf(E.Name));
       if FScriptMovers.TryGetValue(Target, M) then
         D3PlacementFromMatrix(M.Transform.Transform, M.Origin, M.Angles);
@@ -15898,6 +16152,7 @@ initialization
       bosses, unchecked too }
     'monster_flying_cacodemon', 'monster_flying_lostsoul',
     'monster_boss_cyberdemon', 'monster_boss_guardian', 'monster_boss_guardian_seeker',
+    'monster_boss_guardian_spawner',
     'monster_boss_sabaoth', 'monster_boss_vagary',
     { Resurrection of Evil's (d3xp): every event their scripts call is
       handled; the sentry (the player's ally) is left out }

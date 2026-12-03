@@ -122,8 +122,13 @@ begin
     if (Mon.State = msDead) or (Mon.Health <= 0) or (Mon.Model = nil) or Mon.Model.Hidden or
        not Mon.Model.Holder.Exists or Mon.Model.Dormant then
       Continue;
+    { nothing hurts it (ignoreDamage: the guardian) }
+    if Mon.NoDamage then
+      Continue;
     if Mon.Actor <> nil then
-      Awake := Mon.Actor.HasEnemy
+      { an AI on a static model has no enemy of its own (the guardian's
+        spawner: the thing to shoot while it shows) }
+      Awake := Mon.Actor.HasEnemy or (Mon.Model.Instance.Model.Meshes.Count = 0)
     else
       Awake := Mon.State in [msChase, msAttack];
     { the hunt shoots its monster asleep too }
@@ -144,7 +149,52 @@ begin
   end;
 end;
 
-function TD3Game.DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+{ A boss fight is on: a monster nothing hurts (ignoreDamage) that is after
+  the player, within MaxDist, while its part that can be hurt lives (an AI
+  on a static model: hell1's guardian and its spawner, which shows only
+  while the guardian makes new seekers). }
+function TD3Game.FightBoss(const Eye: TVector3; const MaxDist: Single; out Target: TVector3;
+  out TargetName: String): Boolean;
+var
+  Mon: TD3Monster;
+  HasPart: Boolean;
+begin
+  Result := False;
+  Target := TVector3.Zero;
+  TargetName := '';
+  HasPart := False;
+  for Mon in FMonsters do
+    if (Mon.State <> msDead) and (Mon.Health > 0) and (Mon.Actor <> nil) and (Mon.Model <> nil) and
+       (Mon.Model.Instance.Model.Meshes.Count = 0) then
+      HasPart := True;
+  if not HasPart then
+    Exit;
+  for Mon in FMonsters do
+    if Mon.NoDamage and (Mon.State <> msDead) and (Mon.Actor <> nil) and Mon.Actor.HasEnemy and
+       (Mon.Model <> nil) and not Mon.Model.Hidden and Mon.Model.Holder.Exists and
+       (Mon.Model.Instance.Model.Meshes.Count > 0) and (Mon.Actor.MoveType <> MoveTypeFly) and
+       (PointsDistance(Eye, Mon.Center) < MaxDist) then
+    begin
+      Target := Mon.Center;
+      TargetName := Mon.Model.Entity.Name;
+      Exit(True);
+    end;
+end;
+
+{ A hurt volume that counts as a hazard: on, or (Dormant) off for now but
+  one that kills at once when it comes on (a crusher's volume, enabled by
+  its script as it slams down). }
+function HurtTriggerCounts(const T: TD3Trigger; const MinDamage: Integer; const Dormant: Boolean): Boolean;
+const
+  DormantDamage = 100;
+begin
+  Result := (T.Kind = tkHurt) and not T.NoTouch and (T.Damage >= MinDamage);
+  if Result and (T.Disabled or T.WaitingForActivation) then
+    Result := Dormant and (T.Damage >= DormantDamage);
+end;
+
+function TD3Game.DeadlyHazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+  const MinDamage: Integer; const Dormant: Boolean): Boolean;
 var
   T: TD3Trigger;
   PlayerBox: TBox3D;
@@ -154,8 +204,7 @@ begin
     Feet - Vector3(PlayerRadius + Margin, Margin, PlayerRadius + Margin),
     Feet + Vector3(PlayerRadius + Margin, PlayerBodyHeight + Margin, PlayerRadius + Margin));
   for T in FTriggers do
-    if (T.Kind = tkHurt) and not T.Disabled and not T.NoTouch and not T.WaitingForActivation and
-       (T.Damage >= 25) and T.Box.Collision(PlayerBox) then
+    if HurtTriggerCounts(T, MinDamage, Dormant) and T.Box.Collision(PlayerBox) then
     begin
       What := T.Entity.Name;
       Exit(True);
@@ -163,7 +212,8 @@ begin
   Result := False;
 end;
 
-function TD3Game.HazardAt(const Feet: TVector3; const Margin: Single; out What: String): Boolean;
+function TD3Game.HazardAt(const Feet: TVector3; const Margin: Single; out What: String;
+  const Dormant: Boolean): Boolean;
 var
   T: TD3Trigger;
   M: TD3MiscEntity;
@@ -176,8 +226,7 @@ begin
     Feet - Vector3(PlayerRadius + Margin, Margin, PlayerRadius + Margin),
     Feet + Vector3(PlayerRadius + Margin, PlayerBodyHeight + Margin, PlayerRadius + Margin));
   for T in FTriggers do
-    if (T.Kind = tkHurt) and not T.Disabled and not T.NoTouch and not T.WaitingForActivation and
-       (T.Damage > 0) and T.Box.Collision(PlayerBox) then
+    if HurtTriggerCounts(T, 1, Dormant) and T.Box.Collision(PlayerBox) then
     begin
       What := T.Entity.Name;
       Exit(True);
@@ -363,11 +412,11 @@ const
   FloorTolerance = 12;
 var
   Mon: TD3Monster;
-  Total, Appeared, Woke, Dead, Alive, Never, Floating, Sunk, Still: Integer;
+  Total, Appeared, Woke, Dead, Alive, Never, Removed, Floating, Sunk, Still: Integer;
   S, Flags, Gaps: String;
 begin
   Total := 0; Appeared := 0; Woke := 0; Dead := 0; Alive := 0; Never := 0;
-  Floating := 0; Sunk := 0; Still := 0;
+  Floating := 0; Sunk := 0; Still := 0; Removed := 0;
   for Mon in FMonsters do
   begin
     if Mon.Model = nil then
@@ -375,7 +424,12 @@ begin
     Inc(Total);
     if not Mon.Appeared then
     begin
-      Inc(Never);
+      { the map took it away before it showed (delta4's third hell knight:
+        a func_remove at the start): nothing to find }
+      if Mon.Removed then
+        Inc(Removed)
+      else
+        Inc(Never);
       Continue;
     end;
     Inc(Appeared);
@@ -386,8 +440,12 @@ begin
     else
       Inc(Alive);
   end;
-  WritelnLog('Monsters', 'Monsters: %d in the map, %d appeared (%d never shown), %d woke, %d dead, %d alive',
-    [Total, Appeared, Never, Woke, Dead, Alive]);
+  if Removed > 0 then
+    S := Format(', %d removed by the map before they showed', [Removed])
+  else
+    S := '';
+  WritelnLog('Monsters', 'Monsters: %d in the map, %d appeared (%d never shown%s), %d woke, %d dead, %d alive',
+    [Total, Appeared, Never, S, Woke, Dead, Alive]);
   for Mon in FMonsters do
   begin
     if (Mon.Model = nil) or not Mon.Appeared then
@@ -432,7 +490,7 @@ begin
     [Floating, Sunk, Still]);
   S := '';
   for Mon in FMonsters do
-    if (Mon.Model <> nil) and not Mon.Appeared then
+    if (Mon.Model <> nil) and not Mon.Appeared and not Mon.Removed then
       S := S + ' ' + Mon.Model.Entity.Name;
   if S <> '' then
     WritelnLog('Monsters', 'Monsters never shown:%s', [S]);
@@ -490,8 +548,116 @@ begin
   end;
 end;
 
+{ What a script spawned entity is made of (sys.spawn, and again when a
+  saved game is loaded): an FX, an md5 model with its AI, an AI on a static
+  model, a light, a mover, a beam, a particle emitter, a static model.
+  Restoring: no FX is started and nothing is logged as new. }
+procedure TD3Game.BuildSpawnedEntity(const Other: TD3MapEntity; const Restoring: Boolean);
+var
+  ME: TD3ModelEntity;
+begin
+  if SameText(Other.ClassName_, 'func_fx') then
+  begin
+    { idEntityFx with "start": it plays where the script puts it }
+    if (not Restoring) and Other.BoolValue('start') and (Other.Value('fx') <> '') then
+    begin
+      SetLength(FSpawnedFx, Length(FSpawnedFx) + 1);
+      FSpawnedFx[High(FSpawnedFx)] := Other;
+    end;
+  end else
+  begin
+    { its entityDef's keys and md5 model; a monster gets its AI
+      (idAI's spawn), the script places it afterwards }
+    ME := FMap.SpawnModelEntity(Other);
+    { an idAI with a static model (the guardian's spawner) }
+    if (ME = nil) and (Other.Value('spawnclass') = 'idAI') then
+      ME := FMap.SpawnStaticAiEntity(Other);
+    if (ME <> nil) and (Other.Value('spawnclass') = 'idAI') then
+    begin
+      if D3IsMonster(Other) then
+        SpawnMonster(ME);
+      if SpawnActor(ME) <> nil then
+        WritelnLog('Doom3World', 'Script spawned %s (%s) with its AI', [Other.Name, Other.ClassName_])
+      else
+        WritelnLog('Doom3World', 'Script spawned %s (%s)', [Other.Name, Other.ClassName_]);
+    end else
+    if (ME = nil) and (SameText(Other.ClassName_, 'light') or (Other.Value('spawnclass') = 'idLight')) then
+      SpawnScriptLight(Other)
+    else
+    if (ME = nil) and (SameText(Other.ClassName_, 'func_mover') or (Other.Value('spawnclass') = 'idMover')) then
+    begin
+      { idMover: the script gives it a model (setModel) and moves it;
+        or it has a static model (func_mover_amodel: the guardian's
+        spawner's lightning) }
+      if FMap.SpawnStaticModelEntity(Other) = nil then
+        FMap.SpawnBrushEntity(Other);
+      Inc(FSpawnedMovers);
+      if FSpawnedMovers = 1 then
+        WritelnLog('Doom3World', 'Script spawned the mover %s (%s)', [Other.Name, Other.ClassName_]);
+    end else
+    if (ME = nil) and (SameText(Other.ClassName_, 'func_beam') or (Other.Value('spawnclass') = 'idBeam')) then
+    begin
+      { idBeam: from where the script puts it to its target }
+      FMap.SpawnBeam(Other);
+      Inc(FSpawnedStatics);
+      if FSpawnedStatics = 1 then
+        WritelnLog('Doom3World', 'Script spawned the beam %s (target "%s")', [Other.Name, Other.Value('target')]);
+    end else
+    if (ME = nil) and SameText(ExtractFileExt(Other.Value('model')), '.prt') then
+    begin
+      { a particle emitter (wraith_spawneffect): the script places
+        it, shows it and sets its time offset }
+      if SpawnEmitterEntity(Other, Other.Value('model')) <> nil then
+      begin
+        Inc(FSpawnedEmitters);
+        if FSpawnedEmitters = 1 then
+          WritelnLog('Doom3World', 'Script spawned the emitter %s (%s, %s)',
+            [Other.Name, Other.ClassName_, Other.Value('model')]);
+      end;
+    end else
+    if (ME = nil) and (FMap.SpawnStaticModelEntity(Other) <> nil) then
+    begin
+      { a static model (a func_static's .lwo: the guardian's
+        seekers' light beams) }
+      Inc(FSpawnedStatics);
+      if FSpawnedStatics = 1 then
+        WritelnLog('Doom3World', 'Script spawned the static model %s (%s, %s)',
+          [Other.Name, Other.ClassName_, Other.Value('model')]);
+    end else
+    { a target_null is only a place and a name (idTarget) }
+    if (Other.Value('spawnclass') <> 'idProjectile') and (Other.Value('spawnclass') <> 'idTarget') and
+       not SameText(Other.ClassName_, 'target_null') then
+      Unsupported('sys.spawn of ' + Other.ClassName_ + ' (the entity exists for scripts; no light or behavior is made)');
+  end;
+end;
+
+{ The entity a transform belongs to ('' when none): a brush entity's
+  scene, a model entity's holder, a script light. }
+function TD3Game.NameOfTransform(const T: TCastleTransform): String;
+var
+  B: TD3BrushEntity;
+  ME: TD3ModelEntity;
+  SL: TD3ScriptLight;
+begin
+  Result := '';
+  if T = nil then
+    Exit;
+  for B in FMap.Brushes do
+    if B.Scene = T then
+      Exit(B.Entity.Name);
+  for ME in FMap.Models do
+    if ME.Holder = T then
+      Exit(ME.Entity.Name);
+  for SL in FScriptLights do
+    if SL.Light = T then
+      Exit(SL.Entity.Name);
+end;
+
 function TD3Game.SaveState(const AMapName: String): String;
 var
+  Bnd: TD3Binding;
+  SL: TD3ScriptLight;
+  SpawnedLine: array of String;
   L: TStringList;
   I, Slot: Integer;
   D: TVector3;
@@ -595,6 +761,24 @@ begin
     for RelayPair in FRelayNext do
       Add(['relay', SaveText(RelayPair.Key), SaveFloat(RelayPair.Value)]);
 
+    { what scripts spawned (sys.spawn), in the order they did (their
+      handles are their numbers in the map's entities): made again before
+      anything else refers to them. Fields: the handle, removed or not,
+      then the keys and values. }
+    for E in FScriptSpawned do
+    begin
+      SetLength(SpawnedLine, 3 + E.Pairs.Count * 2);
+      SpawnedLine[0] := 'spawned';
+      SpawnedLine[1] := IntToStr(EntityHandle(E));
+      SpawnedLine[2] := IntToStr(Ord(FRemovedSpawned.IndexOf(LowerCase(E.Name)) >= 0));
+      for I := 0 to E.Pairs.Count - 1 do
+      begin
+        SpawnedLine[3 + I * 2] := SaveText(E.Pairs.Names[I]);
+        SpawnedLine[4 + I * 2] := SaveText(E.Pairs.ValueFromIndex[I]);
+      end;
+      Add(SpawnedLine);
+    end;
+
     { the script's threads (the weapon's is made again when it is raised)
       and the actors' objects and states }
     if FScript <> nil then
@@ -642,6 +826,25 @@ begin
       Add(['xb', B.Entity.Name, SaveVec(B.Scene.Translation), SaveRot(B.Scene.Rotation)]);
     for ME in FMap.Models do
       Add(['xm', ME.Entity.Name, SaveVec(ME.Holder.Translation), SaveRot(ME.Holder.Rotation)]);
+    { the script lights: on, color, fade, where (they are no brush or
+      model entities) }
+    for SL in FScriptLights do
+      Add(['slight', SL.Entity.Name, IntToStr(Ord(SL.On)), SaveVec(SL.Color), SaveFloat(SL.Fade),
+        SaveVec(SL.Light.Translation)]);
+    { what is bound to what (the map's "bind" keys and the scripts' bind /
+      bindToJoint), after the places: a binding is made from where the two
+      are }
+    for Bnd in FBindings do
+      if (NameOfTransform(Bnd.Child) <> '') and (NameOfTransform(Bnd.Parent) <> '') then
+        Add(['sbind', NameOfTransform(Bnd.Child), NameOfTransform(Bnd.Parent), SaveText(Bnd.Joint),
+          IntToStr(Ord(Bnd.Oriented))]);
+    { the trigger volumes that ride with a master, or were unbound from
+      the map's one: the master and the volume where it is now (after the
+      places, like the bindings) }
+    for T in FTriggers do
+      if (T.Master <> nil) or (T.Entity.Value('bind') <> '') then
+        Add(['tbind', T.Entity.Name, NameOfTransform(T.Master), SaveVec(T.Box.Data[0]), SaveVec(T.Box.Data[1]),
+          SaveText(T.Joint), IntToStr(Ord(T.Oriented))]);
     for Mov in FMovers do
       Add(['door', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.State)), SaveFloat(Mov.Progress), SaveFloat(Mov.Timer),
         IntToStr(Ord(Mov.Running)), SaveFloat(Mov.Angle), SaveFloat(Mov.Time)]);
@@ -696,7 +899,7 @@ begin
       if Mon.Model <> nil then
         Add(['monster', Mon.Model.Entity.Name, IntToStr(Mon.Health), IntToStr(Ord(Mon.State = msDead)),
           SaveVec(CgeToD3(Mon.Model.Holder.Translation)), SaveFloat(Mon.Yaw), IntToStr(Ord(Mon.Dormant)),
-          IntToStr(Ord(Mon.State))]);
+          IntToStr(Ord(Mon.State)), IntToStr(Ord(Mon.Gibbed)), IntToStr(Ord(Mon.NoDamage))]);
     { the monster review's numbers (TrackMonsters) go on after a load }
     for Mon in FMonsters do
       if (Mon.Model <> nil) and Mon.Appeared then
@@ -707,7 +910,9 @@ begin
       if Item.PickedUp then
         Add(['picked', Item.Entity.Name]);
     for T in FTriggers do
-      if T.Disabled or T.WaitingForActivation then
+      { also an armed "triggerFirst" one: the map loaded again has it
+        waiting for its activation }
+      if T.Disabled or T.WaitingForActivation or T.Entity.BoolValue('triggerFirst') then
         Add(['trigger', T.Entity.Name, IntToStr(Ord(T.Disabled)), IntToStr(Ord(T.WaitingForActivation))]);
     for Mov in FMovers do
       Add(['mover', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.Locked)), IntToStr(Ord(Mov.Disabled))]);
@@ -747,6 +952,7 @@ var
   Info: TD3LightInfo;
   Parts: TStringArray;
   WeaponObj: Boolean;
+  SL: TD3ScriptLight;
 
   function Field(const Index: Integer): String;
   begin
@@ -801,6 +1007,67 @@ begin
             FTime := LoadFloat(Field(1));
             if FScript <> nil then
               FScript.SetTime(FTime);
+          end;
+        'spawned':
+          begin
+            { an entity a script spawned: in the map's entities again (its
+              handle is its number there), and built unless it was removed }
+            E := TD3MapEntity.Create;
+            I := 3;
+            while I + 1 < Length(P) do
+            begin
+              E.SetValue(LoadText(P[I]), LoadText(P[I + 1]));
+              Inc(I, 2);
+            end;
+            FMap.MapFile.Entities.Add(E);
+            FEntities.AddOrSetValue(LowerCase(E.Name), E);
+            FHandles.AddOrSetValue(LowerCase(E.Name), FMap.MapFile.Entities.Count);
+            if FMap.MapFile.Entities.Count <> FieldInt(1) then
+              WritelnWarning('Doom3World', 'Saved game: the spawned entity %s is number %d now, was %d',
+                [E.Name, FMap.MapFile.Entities.Count, FieldInt(1)]);
+            FScriptSpawned.Add(E);
+            if FieldInt(2) <> 0 then
+              FRemovedSpawned.Add(LowerCase(E.Name))
+            else
+              BuildSpawnedEntity(E, True);
+          end;
+        'slight':
+          begin
+            SL := ScriptLightOf(Name);
+            if SL <> nil then
+            begin
+              SL.On := FieldInt(2) <> 0;
+              SL.Color := LoadVec(Field(3));
+              SL.Fade := LoadFloat(Field(4));
+              SL.FadeTime := 0;
+              SL.Light.Translation := LoadVec(Field(5));
+              ApplyScriptLight(SL);
+            end;
+          end;
+        'tbind':
+          for T in FTriggers do
+            if T.Entity.Name = Name then
+            begin
+              T.Box := Box3D(LoadVec(Field(3)), LoadVec(Field(4)));
+              if Field(2) = '' then
+                BindTrigger(T.Entity, nil)
+              else
+              if TransformOf(Field(2)) <> nil then
+                BindTrigger(T.Entity, TransformOf(Field(2)), FMap.FindModelEntity(Field(2)),
+                  LoadText(Field(5)), FieldInt(6) <> 0);
+            end;
+        'sbind':
+          begin
+            { bound again, from where the two are now (the places are
+              restored before) }
+            if (TransformOf(Name) <> nil) and (TransformOf(Field(2)) <> nil) then
+            begin
+              Unbind(TransformOf(Name));
+              if (LoadText(Field(3)) <> '') and (FMap.FindModelEntity(Field(2)) <> nil) then
+                BindToJoint(TransformOf(Name), FMap.FindModelEntity(Field(2)), LoadText(Field(3)), FieldInt(4) <> 0)
+              else
+                Bind(TransformOf(Name), TransformOf(Field(2)));
+            end;
           end;
         'program':
           begin
@@ -1176,6 +1443,8 @@ begin
           for Mon in FMonsters do
             if (Mon.Model <> nil) and (Mon.Model.Entity.Name = Name) then
             begin
+              { its script's ignoreDamage (saves before this field: off) }
+              Mon.NoDamage := (Length(P) > 9) and (FieldInt(9) <> 0);
               if FieldInt(3) <> 0 then
               begin
                 { dead: its body (unless it was gone: hidden above) lies
@@ -1186,6 +1455,22 @@ begin
                 Mon.State := msDead;
                 Mon.StateTime := 1000;
                 Mon.Dormant := False;
+                { gibbed: its body shrivelled away (saves before this field
+                  have no gibbed flag) }
+                if (Length(P) > 8) and (FieldInt(8) <> 0) then
+                begin
+                  Mon.Gibbed := True;
+                  Mon.GibTime := -1000;
+                  Mon.Model.Holder.Exists := False;
+                  Break;
+                end;
+                { hidden at spawn (shown by a trigger) but not in the save:
+                  its body is there (else no ragdoll, and it sank away) }
+                if Mon.Model.Hidden and (L.IndexOf('hidden'#9 + Name) < 0) then
+                begin
+                  Mon.Model.Hidden := False;
+                  Mon.Model.Holder.Exists := True;
+                end;
                 if not Mon.Model.Hidden and Mon.Model.Holder.Exists then
                 begin
                   if RagdollEnabled then

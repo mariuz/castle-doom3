@@ -36,6 +36,11 @@ type
     { A Doom 3 BFG ".resources" container: Stream is the open file, the
       entries' HeaderOffset is where their (uncompressed) data starts. }
     IsResources: Boolean;
+    { The bundled test level's PK4: with Doom 3 BFG data its files don't
+      hide the game's generated binaries of the same name (its
+      lights/squarelight1.tga was the default light's image on BFG data:
+      flat to the edge, every such light too strong away from its middle). }
+    Bundled: Boolean;
     { PK4: the open archive file. }
     Stream: TStream;
     { PK4: the whole archive in memory (a memory mapped file, or the memory
@@ -87,6 +92,9 @@ type
     { A file, or (Doom 3 BFG data) one that the generated binary of BfgGenerated
       stands for. }
     function FileExists(const APath: String): Boolean;
+    { A file's size (uncompressed; of the .ogg for an .ogg's other
+      names), -1 when it isn't there or is a loose file. }
+    function FileSize(const APath: String): Int64;
     { Doom 3 BFG data (".resources" containers) is mounted: source files
       (.proc, .cm, .md5mesh, .md5anim, .lwo, .ase, .tga, .wav) exist only
       as "generated/" binaries. }
@@ -154,7 +162,7 @@ var
 implementation
 
 uses
-  ZStream, CastleFilesUtils, CastleFindFiles, CastleStringUtils, CastleTimeUtils, CastleInternalZLib
+  Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleFilesUtils, CastleFindFiles, CastleStringUtils, CastleTimeUtils
   {$ifdef MSWINDOWS}, Windows{$endif}
   {$ifdef UNIX}, BaseUnix{$endif};
 
@@ -327,95 +335,15 @@ begin
   inherited Destroy;
 end;
 
-type
-  { A read-only stream over memory it doesn't own. }
-  TPointerStream = class(TCustomMemoryStream)
-  public
-    constructor Create(const P: Pointer; const ASize: PtrInt);
-  end;
-
-constructor TPointerStream.Create(const P: Pointer; const ASize: PtrInt);
-begin
-  inherited Create;
-  SetPointer(P, ASize);
-end;
-
-{$ifdef MSWINDOWS}
-type
-  { C's z_stream on Win64 is 88 bytes: CGE's TZStream (84) misses the
-    trailing padding, and zlib refuses a stream of the wrong size.
-    CGE PR 744 fixes TZStream (88), so the size passed to zlib
-    is TZStream's rounded up to the pointer size (CZStreamSize). }
-  TPaddedZStream = record
-    Z: TZStream;
-    Pad: LongWord;
-  end;
-
-const
-  CZStreamSize = (SizeOf(TZStream) + SizeOf(Pointer) - 1) and not (SizeOf(Pointer) - 1);
-
-var
-  { the C zlib can't be used (no library, or it refused our stream) }
-  CZLibFailed: Boolean;
-
-{ Inflate with the C zlib; False when it can't be used. }
-function InflateRawC(const Src: PByte; const SrcSize: PtrInt; const Dest: PByte; const DestSize: PtrInt): Boolean;
-var
-  S: TPaddedZStream;
-  Res: Integer;
-begin
-  Result := False;
-  if CZLibFailed or not CastleZLibInitialized then
-    Exit;
-  FillChar(S, SizeOf(S), 0);
-  S.Z.next_in := Src;
-  S.Z.avail_in := SrcSize;
-  S.Z.next_out := Dest;
-  S.Z.avail_out := DestSize;
-  { negative window bits: raw deflate }
-  if inflateInit2_(S.Z, -15, ZLIB_VERSION, CZStreamSize) <> Z_OK then
-  begin
-    CZLibFailed := True;
-    WritelnLog('Doom3Files', 'The C zlib refused the stream, inflating with FPC''s');
-    Exit;
-  end;
-  try
-    Res := inflate(S.Z, Z_FINISH);
-    if (Res <> Z_STREAM_END) and not ((Res = Z_BUF_ERROR) and (S.Z.avail_out = 0)) then
-      raise Exception.CreateFmt('zlib inflate failed (%d)', [Res]);
-  finally
-    inflateEnd(S.Z);
-  end;
-  Result := True;
-end;
-{$endif}
-
 { Inflate raw deflate data (no zlib header) into Dest (DestSize bytes, the
-  known uncompressed size): with the C zlib CGE loaded on Windows (several
-  times faster), else FPC's. }
+  known uncompressed size) with the port's own decoder (Doom3Inflate):
+  no C zlib, whose CGE binding has the wrong z_stream layout on 64-bit,
+  and faster than FPC's paszlib. }
 procedure InflateRaw(const Src: PByte; const SrcSize: PtrInt; const Dest: PByte; const DestSize: PtrInt);
-var
-  SrcStream: TPointerStream;
-  Inflater: TDecompressionStream;
 begin
   if DestSize = 0 then
     Exit;
-  {$ifdef MSWINDOWS}
-  if InflateRawC(Src, SrcSize, Dest, DestSize) then
-    Exit;
-  {$endif}
-  SrcStream := TPointerStream.Create(Src, SrcSize);
-  try
-    { True: raw deflate data, without a zlib header }
-    Inflater := TDecompressionStream.Create(SrcStream, True);
-    try
-      Inflater.ReadBuffer(Dest^, DestSize);
-    finally
-      Inflater.Free;
-    end;
-  finally
-    SrcStream.Free;
-  end;
+  InflateRawData(Src, SrcSize, Dest, DestSize);
 end;
 
 { TDoom3FileSystem }
@@ -791,6 +719,7 @@ begin
 
     Source := TDoom3Source.Create;
     Source.Name := AUrlOrFilename;
+    Source.Bundled := Pos('castle_doom3_test.pk4', LowerCase(AUrlOrFilename)) > 0;
     Source.Stream := Stream;
     Source.MapData;
     SourceIndex := FSources.Add(Source);
@@ -970,9 +899,51 @@ begin
   end;
 end;
 
+{ "<name>.ogg.wav": the Ogg Vorbis file <name>.ogg decoded to a WAV file
+  by Doom3Vorbis; the .ogg's path, '' for other paths. }
+function OggOfWav(const Path: String): String;
+begin
+  if (Length(Path) > 8) and SameText(Copy(Path, Length(Path) - 7, 8), '.ogg.wav') then
+    Result := Copy(Path, 1, Length(Path) - 4)
+  else
+    Result := '';
+end;
+
+{ "<name>.ogg.d3ogg": the .ogg's own bytes under a name whose extension
+  says the port's decoder reads it (Doom3VorbisSound; D3SoundFile names
+  sounds so: no Vorbis library needed); the .ogg's path, '' for others. }
+function OggOfD3Ogg(const Path: String): String;
+begin
+  if (Length(Path) > 10) and SameText(Copy(Path, Length(Path) - 9, 10), '.ogg.d3ogg') then
+    Result := Copy(Path, 1, Length(Path) - 6)
+  else
+    Result := '';
+end;
+
+function TDoom3FileSystem.FileSize(const APath: String): Int64;
+var
+  Entry: TDoom3FileEntry;
+  Path: String;
+begin
+  Path := APath;
+  if OggOfD3Ogg(Path) <> '' then
+    Path := OggOfD3Ogg(Path)
+  else
+  if OggOfWav(Path) <> '' then
+    Path := OggOfWav(Path);
+  if FindEntry(Path, Entry) then
+    Result := Entry.Size
+  else
+    Result := -1;
+end;
+
 function TDoom3FileSystem.FileExists(const APath: String): Boolean;
 begin
   Result := FIndex.ContainsKey(NormalizeD3Path(APath)) or (FBfg and (BfgGenerated(APath) <> ''));
+  if (not Result) and (OggOfWav(APath) <> '') then
+    Result := FIndex.ContainsKey(NormalizeD3Path(OggOfWav(APath)));
+  if (not Result) and (OggOfD3Ogg(APath) <> '') then
+    Result := FIndex.ContainsKey(NormalizeD3Path(OggOfD3Ogg(APath)));
 end;
 
 function TDoom3FileSystem.ReadZipEntry(const Entry: TDoom3FileEntry): TMemoryStream;
@@ -1053,11 +1024,33 @@ var
   Source: TDoom3Source;
   Mem: TMemoryStream;
   Start: TTimerResult;
+  Ogg: TStream;
 begin
   Result := nil;
-  if not FindEntry(APath, Entry) then
+  { an Ogg Vorbis sound under its name for the port's decoder }
+  if (OggOfD3Ogg(APath) <> '') and not FIndex.ContainsKey(NormalizeD3Path(APath)) then
+    Exit(OpenFile(OggOfD3Ogg(APath)));
+  { an Ogg Vorbis sound, decoded }
+  if (OggOfWav(APath) <> '') and not FIndex.ContainsKey(NormalizeD3Path(APath)) then
   begin
-    { Doom 3 BFG: an image or a sound from its generated binary }
+    Ogg := OpenFile(OggOfWav(APath));
+    if Ogg = nil then
+      Exit;
+    try
+      Start := Timer;
+      Result := OggVorbisToWav(Ogg);
+      ProfileReadSeconds := ProfileReadSeconds + TimerSeconds(Timer, Start);
+    finally
+      Ogg.Free;
+    end;
+    Exit;
+  end;
+  if (not FindEntry(APath, Entry)) or
+     (FBfg and FSources[Entry.SourceIndex].Bundled and Assigned(BfgConvertHook) and
+      (BfgGenerated(APath) <> '')) then
+  begin
+    { Doom 3 BFG: an image or a sound from its generated binary (also
+      when only the bundled test level has a file of that name) }
     if FBfg and Assigned(BfgConvertHook) and (BfgGenerated(APath) <> '') then
       Result := BfgConvertHook(NormalizeD3Path(APath));
     Exit;
@@ -1160,6 +1153,8 @@ begin
     Exit;
   RegisterUrlProtocol('d3fs', @ReadUrl, nil);
   FProtocolRegistered := True;
+  { .ogg sounds are read by the port's own decoder }
+  RegisterD3Vorbis;
 end;
 
 initialization

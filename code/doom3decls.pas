@@ -135,6 +135,18 @@ type
       textures/dynamic/camera1: GUIs show it by a material mapping it) }
     RemoteImage: String;
     MirrorColorExpr: array [0..3] of TD3Expr;
+    { The first "xrayRenderMap <width> <height>" stage (Resurrection of
+      Evil's x-ray windows): the size of the x-ray view's render (0 when
+      there is none), its blend mode and color registers (nil means 1;
+      owned). The x-ray view is the player's view with only the entities
+      that have a "skin_xray", in that skin (R_XrayRender). }
+    XrayWidth, XrayHeight: Integer;
+    XrayBlend: TD3BlendMode;
+    XrayColorExpr: array [0..3] of TD3Expr;
+    { "spectrum <n>": a light shader with it lights only the surfaces
+      of materials with the same number, and such a surface is lit only
+      by those lights (0: none; the x-ray skeletons and their lights). }
+    Spectrum: Integer;
     { "deform sprite", "deform tube"...: the deform kind, lowercase, and
       its parameters: a flare's size ("deform flare 24"), expand's and
       move's amount, turbulent's table name, range, time offset and domain
@@ -159,6 +171,8 @@ type
     DiffuseVertexColor, DiffuseInverseVertexColor: Boolean;
     { Has a mirrorRenderMap stage (MirrorWidth and MirrorHeight set)? }
     function HasMirror: Boolean;
+    { Has an xrayRenderMap stage? }
+    function HasXray: Boolean;
     { Only stages we can't draw (reflections, heat haze, mirrors, videos):
       drawn as faint glass so windows stay visible }
     function DrawAsGlass: Boolean;
@@ -291,6 +305,9 @@ function D3SoundFile(const Path: String): String;
 
 var
   Decls: TD3DeclManager;
+  { .ogg sounds are decoded by Doom3Vorbis (set from env CD3_NATIVE_VORBIS,
+    on unless it is 0) }
+  NativeVorbis: Boolean = True;
 
 implementation
 
@@ -357,6 +374,11 @@ begin
   Result := (MirrorWidth > 0) and (MirrorHeight > 0);
 end;
 
+function TD3Material.HasXray: Boolean;
+begin
+  Result := (XrayWidth > 0) and (XrayHeight > 0);
+end;
+
 function TD3Material.OverlayCount: Integer;
 begin
   Result := Length(ExtraStages);
@@ -382,6 +404,7 @@ begin
     FreeAndNil(StageColorExpr[I]);
     FreeAndNil(ReflectColorExpr[I]);
     FreeAndNil(MirrorColorExpr[I]);
+    FreeAndNil(XrayColorExpr[I]);
   end;
   for I := 0 to 1 do
     FreeAndNil(HazeScroll[I]);
@@ -675,7 +698,14 @@ function D3SoundFile(const Path: String): String;
 begin
   Result := ChangeFileExt(Path, '.ogg');
   if D3Fs.FileExists(Result) then
+  begin
+    { decoded by the port itself (Doom3Vorbis, as a sound format of the
+      engine: Doom3VorbisSound): "<name>.ogg.d3ogg"; env
+      CD3_NATIVE_VORBIS=0 leaves the .ogg to the engine's Vorbis library }
+    if NativeVorbis then
+      Result := Result + '.d3ogg';
     Exit;
+  end;
   Result := Path;
   if D3Fs.FileExists(Result) then
     Exit;
@@ -936,7 +966,7 @@ var
   StageSpecial, HasBlend, HasStageColor, StageSkyTexGen, StageVC, StageInvVC, StageMaskColor: Boolean;
   StageCubeMap: String;
   StageCameraCubeMap, StageReflectTexGen, StageHighQuality: Boolean;
-  StageMirrorW, StageMirrorH, StageRemoteW, StageRemoteH: Integer;
+  StageMirrorW, StageMirrorH, StageRemoteW, StageRemoteH, StageXrayW, StageXrayH: Integer;
   StageProgram: String;
   StageFragmentMaps: array [0..2] of String;
   StageVertexParms: array [0..1] of String;
@@ -1004,6 +1034,8 @@ begin
         StageSkyTexGen := False;
         StageReflectTexGen := False;
         StageMirrorW := 0;
+        StageXrayW := 0;
+        StageXrayH := 0;
         StageRemoteW := 0;
         StageRemoteH := 0;
         StageMirrorH := 0;
@@ -1169,6 +1201,14 @@ begin
             StageRemoteH := Lexer.ReadInt;
             StageSpecial := True;
           end else
+          if L = 'xrayrendermap' then
+          begin
+            { xrayRenderMap <width> <height>: the x-ray view at the
+              fragment's place on the screen }
+            StageXrayW := Lexer.ReadInt;
+            StageXrayH := Lexer.ReadInt;
+            StageSpecial := True;
+          end else
           if L = 'mirrorrendermap' then
           begin
             { mirrorRenderMap <width> <height>: the scene rendered from the
@@ -1251,6 +1291,21 @@ begin
             Regs[I] := nil;
           end;
         end;
+        { an x-ray window: the first xrayRenderMap stage }
+        if (StageXrayW > 0) and (StageXrayH > 0) and not Result.HasXray then
+        begin
+          Result.XrayWidth := StageXrayW;
+          Result.XrayHeight := StageXrayH;
+          if HasBlend then
+            Result.XrayBlend := StageBlendMode
+          else
+            Result.XrayBlend := bmOpaque;
+          for I := 0 to 3 do
+          begin
+            Result.XrayColorExpr[I] := Regs[I];
+            Regs[I] := nil;
+          end;
+        end;
         { a cube map is a sky only with "texgen skybox" (glass reflects one) }
         if (StageCubeMap <> '') and (StageSkyTexGen or StageCameraCubeMap) and
            (Result.SkyCubeMap = '') then
@@ -1260,7 +1315,10 @@ begin
         end;
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
            (Special <> 'specularmap') and (Special <> 'none') and not StageSpecial and
-           HasStageColor and (StageMap <> '') and (Copy(StageMap, 1, 1) <> '_') and
+           HasStageColor and (StageMap <> '') and
+           { built-in images aren't drawn, but for the x-ray view's (_scratch2) }
+           ((Copy(StageMap, 1, 1) <> '_') or SameText(StageMap, '_scratch2') or
+            (SameText(StageMap, '_white') and not HasBlend)) and
            (StageMap <> Result.StageImage) then
         begin
           SetLength(Result.ExtraStages, Length(Result.ExtraStages) + 1);
@@ -1342,8 +1400,10 @@ begin
           if Result.SpecularImage = '' then
             Result.SpecularImage := StageMap;
         end else
+        { "map _white" without a blend: the stage's color, opaque (drawn
+          without a texture; other built-in images aren't drawn) }
         if (Special <> 'none') and (StageMap <> '') and (Result.StageImage = '') and
-           (Copy(StageMap, 1, 1) <> '_') then
+           ((Copy(StageMap, 1, 1) <> '_') or (SameText(StageMap, '_white') and not HasBlend)) then
         begin
           Result.StageImage := StageMap;
           Result.StageBlend := StageBlendMode;
@@ -1467,7 +1527,10 @@ begin
       begin
         Result.PortalSky := SameText(Trim(Lexer.RestOfLine), 'portalSky');
       end else
-      if (L = 'description') or (L = 'renderbump') or (L = 'spectrum') then
+      if L = 'spectrum' then
+        Result.Spectrum := StrToIntDef(Trim(Lexer.RestOfLine), 0)
+      else
+      if (L = 'description') or (L = 'renderbump') then
         Lexer.SkipLine;
     end;
   finally
@@ -1793,6 +1856,7 @@ begin
 end;
 
 initialization
+  NativeVorbis := GetEnvironmentVariable('CD3_NATIVE_VORBIS') <> '0';
   Decls := TD3DeclManager.Create;
 finalization
   FreeAndNil(Decls);

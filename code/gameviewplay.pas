@@ -64,6 +64,19 @@ type
     FSkyCamera: TCastleCamera;
     FPortalSkyOn, FPortalSkyActive: Boolean;
     FRemoteTime: Single;
+    { the x-ray view (xrayRenderMap windows): a viewport of the map's
+      x-ray copies, rendered from the player's view into the windows'
+      texture; FXrayBlank: the texture is black and nothing shows }
+    FXrayViewport: TCastleViewport;
+    FXrayCamera: TCastleCamera;
+    FXrayBlank: Boolean;
+    { how many x-ray copies show (placed and posed in Update; the view is
+      rendered in Render, with the view's bob like the main view) }
+    FXrayShown: Integer;
+    { the x-ray view's render target and the GL texture it renders into }
+    FXrayTarget: TGLRenderToTexture;
+    FXrayTargetTexture: TGLTextureId;
+    FXrayTargetGeneration: Integer;
     FEnvProbesOn: Boolean;
     { don't prepare the map's rendering resources at load (console
       r_prepareResources 0, env CD3_PREPARE_RESOURCES=0): they are then
@@ -108,6 +121,11 @@ type
       the seconds left to stand where a teleport put the player }
     FRouteLastEye: TVector3;
     FRouteHold: Single;
+    { the trigger volume the route was in when the game last teleported the
+      player, and how many times in a row it did (a teleporter trap the
+      route visits: it would walk back into it for ever) }
+    FRouteTeleTrigger: String;
+    FRouteTeleCount: Integer;
     { The fighting playthrough (console "fight 1", then a route): the walk
       stops to shoot the monsters that come for the player, without god
       mode; the game is saved every FightSaveEvery seconds of quiet, and
@@ -123,11 +141,17 @@ type
     { waiting for a chaser out of sight (FightStep): its name, how long, the
       ones waited for long enough }
     FFightWaitFor, FFightWaitIgnore: String;
+    { the boss fight it stays for (TD3Game.FightBoss), and how long so far }
+    FFightBossName: String;
+    FFightBossTime: Single;
     FFightWait: Single;
     { hazards (TD3Game.HazardAt): the walk's way to the side of the route
       around them now and where it heads (Doom 3), the last one logged; the
       fight's last hazard stepped out of and projectile dodged }
     FRouteOffset, FRouteOffsetGoal: TVector3;
+    { how far over the route a flying fight keeps (Doom 3 units up): over
+      a hazard that kills, when there is no way around it }
+    FRouteLift: Single;
     FRouteHazardLogged, FFightHazardLogged: String;
     { a hazard the walk goes through (no way around it, or stepping out of
       it fought the walk: caverns1's barrel by the route, the player shook
@@ -407,6 +431,8 @@ type
     { a deadly hurt volume under the eye or under one of 8 points Radius
       around it }
     function LavaNear(const Eye: TVector3; const Radius: Single): Boolean;
+  private
+    FFightNoSaveWhy: String;
     function FightHazard(const Eye: TVector3; const Margin: Single; out What: String): Boolean;
     { the route's point P (Doom 3 feet) moved aside around hazards }
     function RouteAroundHazards(const P, Dir: TVector3; const Step: Single): TVector3;
@@ -448,6 +474,7 @@ type
     { the HUD's tunnel vision and blood blobs from the game's damage }
     procedure UpdateDamageView;
     procedure UpdateRemoteViews(const SecondsPassed: Single);
+    procedure UpdateXrayView;
     { walk navigation falls at Doom 3's speed (TD3Game.FallSpeed) }
     procedure UpdateFallSpeed(const SecondsPassed: Single);
     { knockback moves the camera (with collisions) }
@@ -470,6 +497,7 @@ type
     { the walk goes on from the route's point nearest to where a ride
       left the player (the route was planned from where it got on) }
     procedure RouteAfterRide;
+    procedure RoutePastTeleporter;
     procedure RideEnd;
   public
     MapName: String;
@@ -515,7 +543,7 @@ function GuiKey(const Gui: TD3Gui; const Event: TInputPressRelease): Boolean;
 implementation
 
 uses
-  Math, TypInfo,
+  Math, TypInfo, Doom3Materials, CastleProjection,
   CastleWindow, CastleLog, CastleImages, CastleUtils, CastleStringUtils, CastleRenderOptions,
   CastleInternalRenderer,
   CastleSoundEngine, CastleInternalOpenAL, CastleInternalEFX, CastleGLUtils, CastleGL,
@@ -682,6 +710,8 @@ begin
   MainViewport.OcclusionSort := sort3D;
   FPortalSkyOn := GetEnvironmentVariable('CD3_PORTAL_SKY') <> '0';
   FSkyViewport := nil;
+  FXrayViewport := nil;
+  FXrayBlank := False;
   FSkyCamera := nil;
   FPortalSkyActive := False;
   { the shadow light's lit pass adds only its light to the shapes it
@@ -1090,6 +1120,7 @@ procedure TViewPlay.Stop;
 begin
   WaitScreenshotSaved;
   FreeAndNil(FMenuShot);
+  FreeAndNil(FXrayTarget);
   { freed with FreeAtStop }
   FEnviroLight := nil;
   FPaused := False;
@@ -1257,6 +1288,7 @@ begin
   LoadProfileStart;
   if SamplerWanted then
     SamplerStart;
+  HangWatchStart;
   { keep the current level when the new one doesn't exist }
   if not TDoom3Map.MapExists(AMapName) then
   begin
@@ -2317,6 +2349,8 @@ begin
   end;
   { before the children: the viewport renders with the bob }
   ApplyViewBob;
+  { the x-ray view, from the same (bobbed) eye }
+  UpdateXrayView;
   { console "perf": the GPU time of the view (GL_TIME_ELAPSED, OpenGL 3.3) }
   FGpuQueryActive := False;
   if (FPerfLeft > 0) and Assigned(glGenQueries) and Assigned(glGetQueryObjectui64v) then
@@ -2506,6 +2540,121 @@ begin
   FSkyCamera.Perspective.FieldOfView := Camera.Perspective.FieldOfView;
   FSkyCamera.ProjectionNear := Camera.ProjectionNear;
   FSkyCamera.ProjectionFar := Camera.ProjectionFar;
+end;
+
+{ Doom 3's x-ray subview (R_XrayRender): the player's view again, with
+  only the entities that have an x-ray skin, into the image the
+  xrayRenderMap stages show at each fragment's place in the view. Here: the
+  map's x-ray copies in a viewport of their own (no world: black, like the
+  unlit world of Doom 3's x-ray view), rendered every frame one of them
+  shows with a square frustum that covers the view. }
+procedure TViewPlay.UpdateXrayView;
+var
+  Shown, I, K: Integer;
+  Fov: Single;
+  Effective: TVector2;
+  Resource: TTextureResource;
+  Names: array of TGLTextureId;
+  GLTex: TGLTextureId;
+  Known: Boolean;
+  Target: TGLRenderToTexture;
+  Dump: TRGBImage;
+begin
+  if (XraySurfaceCount = 0) or (GetEnvironmentVariable('CD3_XRAY') = '0') then
+    Exit;
+  Shown := FXrayShown;
+  if (Shown = 0) and FXrayBlank then
+    Exit;
+  { the GL textures of the stages' texture nodes (one: they share their
+    URL), once the renderer made them }
+  Names := nil;
+  for I := 0 to XraySurfaceCount - 1 do
+  begin
+    Resource := TTextureResources.Get(XrayTexture(I));
+    if Resource = nil then
+      Continue;
+    if not (Resource is T2DTextureResource) then
+      Continue;
+    GLTex := T2DTextureResource(Resource).GLName;
+    if GLTex = GLObjectNone then
+      Continue;
+    Known := False;
+    for K := 0 to High(Names) do
+      if Names[K] = GLTex then
+        Known := True;
+    if not Known then
+      Names := Concat(Names, [GLTex]);
+  end;
+  if Length(Names) = 0 then
+    Exit;
+  if FXrayViewport = nil then
+  begin
+    FXrayViewport := TCastleViewport.Create(FreeAtStop);
+    FXrayViewport.FullSize := False;
+    FXrayCamera := TCastleCamera.Create(FreeAtStop);
+    FXrayViewport.Items.Add(FXrayCamera);
+    FXrayViewport.Camera := FXrayCamera;
+    FXrayViewport.BackgroundColor := Black;
+    FXrayViewport.Items.Add(Map.XrayRoot);
+  end;
+  { a square frustum that covers the view }
+  Effective := Camera.Perspective.EffectiveFieldOfView;
+  Fov := Max(Effective.X, Effective.Y) * 1.02;
+  if Fov < 0.1 then
+    Fov := 2;
+  Fov := Min(Fov, 2.9);
+  FXrayViewport.Width := XrayTextureSize;
+  FXrayViewport.Height := XrayTextureSize;
+  FXrayCamera.ProjectionNear := Camera.ProjectionNear;
+  FXrayCamera.ProjectionType := ptPerspective;
+  FXrayCamera.Perspective.FieldOfView := Fov;
+  FXrayCamera.Perspective.FieldOfViewAxis := faVertical;
+  FXrayCamera.SetView(Camera.Translation, Camera.Direction, Camera.Up);
+  SetXrayScale(1 / Tan(Fov / 2));
+  for K := 0 to High(Names) do
+  begin
+    { the first texture's target is kept between frames (there is one
+      texture, unless the renderer didn't share them) }
+    if (K = 0) and (FXrayTarget <> nil) and (FXrayTargetTexture = Names[K]) and
+       (FXrayTargetGeneration = XrayGeneration) then
+      Target := FXrayTarget
+    else
+    begin
+      Target := TGLRenderToTexture.Create(XrayTextureSize, XrayTextureSize);
+      Target.Buffer := tbColor;
+      Target.SetTexture(Names[K], GL_TEXTURE_2D);
+      Target.GLContextOpen;
+      if K = 0 then
+      begin
+        FreeAndNil(FXrayTarget);
+        FXrayTarget := Target;
+        FXrayTargetTexture := Names[K];
+        FXrayTargetGeneration := XrayGeneration;
+      end;
+    end;
+    try
+      Target.RenderBegin;
+      Container.RenderControl(FXrayViewport, Rectangle(0, 0, XrayTextureSize, XrayTextureSize));
+      Target.RenderEnd;
+    finally
+      if Target <> FXrayTarget then
+        FreeAndNil(Target);
+    end;
+  end;
+  { env CD3_REMOTE_DUMP=<dir>: the x-ray view as a PNG (debugging) }
+  if GetEnvironmentVariable('CD3_REMOTE_DUMP') <> '' then
+  begin
+    Dump := CaptureView(Container, FXrayViewport, Camera.Translation, Camera.Direction, Camera.Up, Fov,
+      XrayTextureSize, XrayTextureSize);
+    try
+      SaveImage(Dump, InclPathDelim(GetEnvironmentVariable('CD3_REMOTE_DUMP')) + 'xray.png');
+    finally
+      Dump.Free;
+    end;
+  end;
+  if (Shown = 0) <> FXrayBlank then
+    WritelnLog('GameViewPlay', 'X-ray view: %d entities show', [Shown]);
+  FXrayBlank := Shown = 0;
 end;
 
 procedure TViewPlay.UpdateRemoteViews(const SecondsPassed: Single);
@@ -2895,6 +3044,9 @@ end;
 procedure TViewPlay.HandleConsoleCommand(const Cmd, Args: String);
 var
   Maps: TStringList;
+  Profile: TD3LightProfile;
+  ProfileImage: TCastleImage;
+  ProfileColor: TVector4;
   P: TVector3;
   I, J: Integer;
   L: TD3LightInfo;
@@ -4229,6 +4381,45 @@ begin
       WritelnLog('Lights', S);
     end;
   end else
+  if Cmd = 'lightprofile' then
+  begin
+    { lightprofile [light shader]: the measured profile of a point light's
+      images (the default light's without a name): the projection's and the
+      falloff's 9 samples from the center to the edge, the roundness, and
+      the images }
+    Profile := Map.PointLightProfile(Args);
+    S := Format('%s: projection %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f (norm %.1f), falloff %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f',
+      [Args, Profile.Projection[0], Profile.Projection[1], Profile.Projection[2], Profile.Projection[3],
+       Profile.Projection[4], Profile.Projection[5], Profile.Projection[6], Profile.Projection[7],
+       Profile.Projection[8], Profile.Norm, Profile.Falloff[0], Profile.Falloff[1], Profile.Falloff[2],
+       Profile.Falloff[3], Profile.Falloff[4], Profile.Falloff[5], Profile.Falloff[6], Profile.Falloff[7],
+       Profile.Falloff[8]]);
+    if Decls.HasDecl(dtMaterial, Args) then
+      S := S + Format(' (images %s, %s)', [Decls.Material(Args).StageImage, Decls.Material(Args).LightFalloffImage]);
+    { the projection image's pixels along its middle row }
+    if Decls.HasDecl(dtMaterial, Args) and (Decls.Material(Args).StageImage <> '') then
+    begin
+      try
+        ProfileImage := EvaluateImageProgram(Decls.Material(Args).StageImage, ikColor);
+      except
+        ProfileImage := nil;
+      end;
+      if ProfileImage <> nil then
+      try
+        S := S + Format('; %s %d x %d, middle row:', [ProfileImage.ClassName, ProfileImage.Width, ProfileImage.Height]);
+        for I := 0 to 8 do
+        begin
+          ProfileColor := ProfileImage.Colors[Min(ProfileImage.Width - 1, I * ProfileImage.Width div 8),
+            ProfileImage.Height div 2, 0];
+          S := S + Format(' %.2f/%.2f/%.2f/%.2f', [ProfileColor.X, ProfileColor.Y, ProfileColor.Z, ProfileColor.W]);
+        end;
+      finally
+        FreeAndNil(ProfileImage);
+      end;
+    end;
+    Console.Print(S);
+    WritelnLog('LightProfile', S);
+  end else
   if Cmd = 'triggers' then
   begin
     { triggers [name part]: each trigger's volume (Doom 3 coordinates) and
@@ -4739,6 +4930,11 @@ const
   { faster ones (bullets, 2000 and more) can't be dodged: sidestepping them
     only jitters (fireballs 325 to 475, rockets 300 to 700) }
   FightDodgeMaxSpeed = 1000;
+  { a boss fight (TD3Game.FightBoss): within this distance, kept this far
+    away, for this long at most }
+  FightBossDist = 2500;
+  FightBossKeepAway = 500;
+  FightBossMax = 300;
 var
   Target, Dir, Side, NewEye, Back, Away, Close: TVector3;
   TargetName, What: String;
@@ -4852,6 +5048,9 @@ begin
     FFightWait := 0;
     FFightSinceSave := 0;
     FRouteOffset := TVector3.Zero;
+    FRouteLift := 0;
+    FRouteTeleTrigger := '';
+    FRouteTeleCount := 0;
     FRouteOffsetGoal := TVector3.Zero;
     if FFightDeathsHere >= 3 then
     begin
@@ -5092,6 +5291,41 @@ begin
     FFightWait := 0;
   end;
 
+  { a boss nothing hurts (hell1's guardian: its spawner, the thing to
+    shoot, shows only while it makes new seekers): stay for the fight,
+    facing it and keeping away from it, instead of walking on }
+  if FightTactics and (FFightBossTime < FightBossMax) and
+     FGame.FightBoss(Camera.Translation, FightBossDist, Target, TargetName) then
+  begin
+    if TargetName <> FFightBossName then
+    begin
+      FFightBossName := TargetName;
+      FFightBossTime := 0;
+      WritelnLog('GameViewPlay', 'Fight: staying for the fight with %s at %s (nothing hurts it: its part that shows now and then)',
+        [TargetName, CgeToD3(Target).ToString]);
+    end;
+    FFightBossTime := FFightBossTime + SecondsPassed;
+    if FFightBossTime >= FightBossMax then
+      WritelnLog('GameViewPlay', 'Fight: leaving the fight with %s after %.0f s', [TargetName, FFightBossTime]);
+    Dir := Target - Camera.Translation;
+    Dir.Y := 0;
+    TurnViewTo(Dir, SecondsPassed, 240, 'wait', 3);
+    FViewHoldPoint := Camera.Translation + Dir;
+    FViewHoldUntil := FViewClock + 0.8;
+    if (Dir.Length < FightBossKeepAway) and (Dir.Length > 1) then
+    begin
+      Back := -Dir.Normalize;
+      NewEye := Camera.Translation + Back * (FightDodgeSpeed * Min(SecondsPassed, 0.1));
+      if CanMoveTo(NewEye, Back) then
+      begin
+        Camera.Translation := NewEye;
+        FFightAnchor := NewEye;
+      end;
+    end;
+    FRouteLastEye := Camera.Translation;
+    Exit(True);
+  end;
+
   { quiet: save now and then }
   FFightSinceSave := FFightSinceSave + SecondsPassed;
   if (FFightSinceSave >= FightSaveEvery) and not FGame.CinematicActive and (FGame.Health > 0) and
@@ -5123,7 +5357,7 @@ end;
 
 function TViewPlay.FightSafeToSave: Boolean;
 var
-  What: String;
+  What, Why: String;
   D: Single;
   N: TVector3;
 begin
@@ -5132,16 +5366,39 @@ begin
   { nor beside one (le_hellpost: a save on the boat at the dock, by the
     lava, walked back to the route through it after every load), nor while
     a mover carries the player }
-  Result := not FGame.HazardAt(Camera.Translation - Vector3(0, FGame.EyeHeight, 0), 48, What) and
-    (FRideHold <= 0) and (FRideCarried = 0) and
-    (not FRouteWalkMode or FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 24, D, N)) and
-    { inside the map's areas (cpuboss: a save on top of a wall, outside
-      them, fell 6000 units into the void on every load) }
-    (Map.AreaAt(Camera.Translation) >= 0) and
-    { nor at a ledge over lava (le_hell_post: a save at its edge, a big hit
-      after the load knocked the player in, and at 50 health or less the
-      first touch kills) }
-    not LavaNear(Camera.Translation, 96);
+  Why := '';
+  if FGame.HazardAt(Camera.Translation - Vector3(0, FGame.EyeHeight, 0), 48, What, True) then
+    Why := 'by the hazard ' + What
+  else
+  { on foot only: a noclip route doesn't wait out a ride, the hold never
+    ran out (caverns1, caverns2 and hellhole start on a lift: no save in
+    the whole run, the first death ended the fight) }
+  if FRouteWalkMode and ((FRideHold > 0) or (FRideCarried <> 0)) then
+    Why := 'on a mover'
+  else
+  if FRouteWalkMode and not FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 24, D, N) then
+    Why := 'no floor under the feet'
+  else
+  { inside the map's areas (cpuboss: a save on top of a wall, outside
+    them, fell 6000 units into the void on every load) }
+  if Map.AreaAt(Camera.Translation) < 0 then
+    Why := 'outside the map''s areas'
+  else
+  { nor at a ledge over lava (le_hell_post: a save at its edge, a big hit
+    after the load knocked the player in, and at 50 health or less the
+    first touch kills). Only on foot: a noclip route flies over the lava
+    (caverns1, caverns2 and hellhole are over lava nearly everywhere: such
+    a run never saved, and its first death ended the fight) }
+  if FRouteWalkMode and LavaNear(Camera.Translation, 96) then
+    Why := 'by lava';
+  Result := Why = '';
+  { a run that can't save for long says why (once a reason) }
+  if (not Result) and (FFightSinceSave >= 60) and (Why <> FFightNoSaveWhy) then
+  begin
+    FFightNoSaveWhy := Why;
+    WritelnLog('GameViewPlay', 'Fight: no save for %.0f s at %s: %s',
+      [FFightSinceSave, CgeToD3(Camera.Translation).ToString, Why]);
+  end;
 end;
 
 function TViewPlay.LavaNear(const Eye: TVector3; const Radius: Single): Boolean;
@@ -5170,8 +5427,9 @@ var
   Step, SegLen, Ahead, Yaw, D: Single;
   P, Q, Dir, OldDir: TVector3;
   Seg: Integer;
-  Along: Single;
+  Along, Lift: Single;
   Hop: TD3PointArray;
+  What: String;
 
   function ShakeWho: String;
   var
@@ -5277,6 +5535,7 @@ begin
     WritelnLog('GameViewPlay', 'Route: teleported to %s, back to the route in 2 s',
       [CgeToD3(Camera.Translation).ToString]);
     FRouteHold := 2;
+    RoutePastTeleporter;
     FRouteLastEye := Camera.Translation;
     FWalkSafeFloorOk := False;
   end;
@@ -5458,6 +5717,16 @@ begin
   if FRouteSeg >= High(FRoute) then
   begin
     P := FRoute[High(FRoute)];
+    { a flying fight ends where it flew, over what kills on the route's
+      floor: on the floor, le_hell's end (trigger_once_71, over the lava)
+      killed the player in the fade before the next map }
+    if FFight and not FRouteWalkMode and not FGame.God and not FGame.RouteInvulnerable then
+    begin
+      Lift := FRouteLift;
+      while (Lift < 640) and FGame.DeadlyHazardAt(D3ToCge(P + Vector3(0, 0, Lift)), 24, What, 1, True) do
+        Lift := Lift + 16;
+      P := P + Vector3(0, 0, Lift);
+    end;
     if not FRouteWalkMode then
       PlaceCamera(D3ToCge(P), CameraYaw);
     if FFight and FHunt and HuntNext then
@@ -6331,7 +6600,7 @@ begin
   What := '';
   { in god mode (given up there) nothing hurts it: the hazards don't count }
   Result := FightTactics and FFight and not FFightGod and
-    (FGame.HazardAt(Eye - Vector3(0, FGame.EyeHeight, 0), Margin, What) or DeadlyBelow(Eye, What));
+    (FGame.HazardAt(Eye - Vector3(0, FGame.EyeHeight, 0), Margin, What, True) or DeadlyBelow(Eye, What));
 end;
 
 function TViewPlay.HazardPassed(const Eye: TVector3): Boolean;
@@ -6346,12 +6615,24 @@ const
   AheadDist = 64;
   SideStep = 24;
   SideSteps = 8;
+  { flying over a hazard that kills: up in these steps, this margin around
+    the player's box }
+  LiftStep = 16;
+  LiftSteps = 40;
+  LiftMargin = 24;
 var
   Ahead, Side, Off, C, N: TVector3;
   What, W: String;
   I, S: Integer;
-  Dist: Single;
+  Dist, LiftGoal: Single;
   Found: Boolean;
+
+  { what the flying route goes over: every hurt volume (lava of 15 a hit
+    killed a fight that stopped in it), also a crusher's that is off }
+  function LiftHazard(const Feet: TVector3; out Name: String): Boolean;
+  begin
+    Result := FGame.DeadlyHazardAt(D3ToCge(Feet), LiftMargin, Name, 1, True);
+  end;
 
   function Hazard(const Feet: TVector3; const Margin: Single; out Name: String): Boolean;
   begin
@@ -6442,6 +6723,34 @@ begin
   else
     FRouteOffset := FRouteOffset + C.Normalize * Step;
   Result := P + FRouteOffset;
+  { flying (noclip), a mortal player goes over what kills on the route's
+    floor instead of through it (le_hell_post: the route is planned across
+    the lava the boat rides over) }
+  LiftGoal := 0;
+  if FFight and not FRouteWalkMode and not FGame.God and not FGame.RouteInvulnerable then
+  begin
+    if LiftHazard(Result, W) or LiftHazard(Result + Ahead * AheadDist, W) then
+    begin
+      for I := 1 to LiftSteps do
+        if not LiftHazard(Result + Vector3(0, 0, I * LiftStep), What) and
+           not LiftHazard(Result + Ahead * AheadDist + Vector3(0, 0, I * LiftStep), What) then
+        begin
+          LiftGoal := I * LiftStep;
+          Break;
+        end;
+      if (LiftGoal > 0) and (FRouteLift = 0) then
+        WritelnLog('GameViewPlay', 'Route: over %s at %s (%.0f up)', [W, P.ToString, LiftGoal]);
+    end;
+    { up fast enough to be over it within half the distance it is seen at
+      (64 ahead; at twice the walk's speed a wall 208 high was reached 80
+      too low: le_hell's trigger_hurt_17), down at the walk's }
+    if FRouteLift < LiftGoal then
+      FRouteLift := Min(LiftGoal, FRouteLift + Step * Max(2, LiftGoal / (AheadDist / 2)))
+    else
+      FRouteLift := Max(LiftGoal, FRouteLift - Step);
+  end else
+    FRouteLift := 0;
+  Result := Result + Vector3(0, 0, FRouteLift);
 end;
 
 procedure TViewPlay.ReleaseDemoKeys;
@@ -6663,6 +6972,61 @@ begin
   Console.Print(Format('%.2f ms a frame', [FPerfFrame / FPerfFrames * 1000]));
 end;
 
+{ The game teleported the player off the route. From a trigger volume
+  that did it before (a trap that sends the player back: le_hell_post's
+  trigger_multiple_1, which the route visits as a touch trigger), the route
+  goes on past the volume instead of back into it. }
+procedure TViewPlay.RoutePastTeleporter;
+const
+  { around the volume: the player's box touches it from this far }
+  Reach = 100;
+var
+  T, Found: TD3Trigger;
+  Box: TBox3D;
+  Seg: Integer;
+
+  function Inside(const Feet: TVector3): Boolean;
+  begin
+    Result := Box.Contains(D3ToCge(Feet)) or Box.Contains(D3ToCge(Feet) + Vector3(0, FGame.EyeHeight, 0));
+  end;
+
+begin
+  Found := nil;
+  for T in FGame.Triggers do
+    if (T.Kind <> tkHurt) and
+       T.Box.Collision(Box3DAroundPoint(FRouteLastEye, Reach * 2)) then
+    begin
+      Found := T;
+      Break;
+    end;
+  if (Found = nil) or (Found.Entity.Name <> FRouteTeleTrigger) then
+  begin
+    FRouteTeleCount := 0;
+    FRouteTeleTrigger := '';
+    if Found <> nil then
+      FRouteTeleTrigger := Found.Entity.Name;
+  end;
+  if Found = nil then
+    Exit;
+  Inc(FRouteTeleCount);
+  if FRouteTeleCount < 2 then
+    Exit;
+  Box := Found.Box.Grow(Reach);
+  Seg := FRouteSeg + 1;
+  while (Seg < High(FRoute)) and Inside(FRoute[Seg]) do
+    Inc(Seg);
+  WritelnLog('GameViewPlay', 'Route: %s teleported the player %d times: the route goes on past it, from %s (point %d of %d)',
+    [Found.Entity.Name, FRouteTeleCount, FRoute[Seg].ToString, Seg, Length(FRoute)]);
+  { the hold's hop starts from the segment before that point }
+  while FRouteSeg < Seg - 1 do
+  begin
+    FRouteWalked := FRouteWalked + PointsDistance(FRoute[FRouteSeg], FRoute[FRouteSeg + 1]) - FRouteAlong;
+    FRouteAlong := 0;
+    Inc(FRouteSeg);
+  end;
+  FRouteAlong := PointsDistance(FRoute[FRouteSeg], FRoute[FRouteSeg + 1]);
+end;
+
 procedure TViewPlay.RideStart;
 const
   { below the feet that still counts as standing on it }
@@ -6782,6 +7146,7 @@ var
   PartTimer: TTimerResult;
   AlwaysRunScale: Single;
 begin
+  HangWatchBeat;
   inherited Update(SecondsPassed, HandleInput);
   if FGame = nil then
     Exit;
@@ -6973,6 +7338,10 @@ begin
   Hud.Dead := FGame.PlayerDead;
   UpdateDamageView;
   UpdateRemoteViews(SecondsPassed);
+  if (XraySurfaceCount > 0) and (GetEnvironmentVariable('CD3_XRAY') <> '0') then
+    FXrayShown := Map.UpdateXrayCopies
+  else
+    FXrayShown := 0;
   if FGame.MountedFlashlight then
   begin
     Hud.FlashlightOn := FGame.MountedFlashlightOn;

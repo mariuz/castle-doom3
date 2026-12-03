@@ -57,7 +57,6 @@
    "trigger_once_45",
    "trigger_once_46",
    "trigger_once_47",
-   "trigger_once_73",
    "trigger_once_8"
   ]
  },
@@ -67,9 +66,7 @@
    "alphalabs1_cam_2",
    "alphalabs1_cam_3"
   ],
-  "elevator": [
-   "translift at floor 2"
-  ],
+  "elevator": [],
   "gui": [
    "guis/doors/uac_door.gui (func_static_2042)",
    "guis/movies/epd.gui (func_static_5462)",
@@ -222,9 +219,7 @@
  "game/alphalabs3": {
   "camera": [],
   "cinematic": [],
-  "elevator": [
-   "func_elevator_1 at floor 2"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/alphalabs4"
@@ -271,17 +266,10 @@
   "camera": [],
   "cinematic": [
    "alphalabs3_vagaryintro_cam_1",
-   "alphalabs3_vagaryintro_cam_2",
-   "enpro_exit_cam_a",
-   "enpro_exit_cam_b",
-   "enpro_exit_cam_c",
-   "enpro_exit_cam_d",
-   "enpro_exit_cam_g",
-   "enpro_exit_cam_h"
+   "alphalabs3_vagaryintro_cam_2"
   ],
   "elevator": [
-   "func_elevator_1 at floor 2",
-   "lift at floor 2"
+   "func_elevator_1 at floor 2"
   ],
   "gui": [],
   "next": [
@@ -290,7 +278,6 @@
   "objective": [],
   "script": [],
   "trigger": [
-   "fighttrig",
    "trigger_once_100",
    "trigger_once_101",
    "trigger_once_102",
@@ -315,7 +302,6 @@
    "trigger_once_69",
    "trigger_once_70",
    "trigger_once_71",
-   "trigger_once_72",
    "trigger_once_73",
    "trigger_once_77",
    "trigger_once_80",
@@ -345,7 +331,6 @@
    "c2_ie at floor 1",
    "func_elevator_1 at floor 1",
    "func_elevator_2 at floor 1",
-   "func_elevator_3 at floor 1",
    "func_elevator_3 at floor 2"
   ],
   "gui": [
@@ -483,7 +468,6 @@
   "cinematic": [],
   "elevator": [
    "delta_elevator_01 at floor 1",
-   "elev1 at floor 1",
    "func_elevator_1 at floor 1",
    "func_elevator_2 at floor 1",
    "translift at floor 1"
@@ -578,10 +562,6 @@
   "camera": [],
   "cinematic": [],
   "elevator": [
-   "delta_elevator_01 at floor 1",
-   "func_elevator_1 at floor 1",
-   "func_elevator_2 at floor 1",
-   "translift at floor 1",
    "translift at floor 2"
   ],
   "gui": [
@@ -606,7 +586,6 @@
    "callspot3_conpan_trigger_up",
    "rovertrigger1",
    "rovertrigger2",
-   "tim_trigger_once_1",
    "trigger_once_100",
    "trigger_once_101",
    "trigger_once_102",
@@ -753,9 +732,7 @@
  "game/cpuboss": {
   "camera": [],
   "cinematic": [],
-  "elevator": [
-   "c1_elevator at floor 1"
-  ],
+  "elevator": [],
   "gui": [
    "guis/movies/triggeron.gui (func_static_4583)"
   ],
@@ -819,8 +796,6 @@
   "cinematic": [],
   "elevator": [
    "de1 at floor 1",
-   "delta_elevator_01 at floor 2",
-   "delta_elevator_02 at floor 2",
    "translift at floor 1"
   ],
   "gui": [
@@ -926,10 +901,7 @@
   ],
   "elevator": [
    "delta_elevator_01 at floor 2",
-   "delta_elevator_02 at floor 2",
-   "func_elevator_1 at floor 1",
-   "func_elevator_3 at floor 1",
-   "translift at floor 1"
+   "delta_elevator_02 at floor 2"
   ],
   "gui": [
    "guis/controlpanels/cabinet.gui (func_static_2091)",
@@ -949,9 +921,7 @@
    "Power up the Teleporter",
    "Terminate Lockdown"
   ],
-  "script": [
-   "Method \"archvile_minion\" called on an entity without it"
-  ],
+  "script": [],
   "trigger": [
    "da_trigger_once_2",
    "decon_trigger1",
@@ -993,7 +963,6 @@
    "trigger_once_23",
    "trigger_once_24",
    "trigger_once_25",
-   "trigger_once_26",
    "trigger_once_28",
    "trigger_once_29",
    "trigger_once_3",
@@ -1211,7 +1180,6 @@
    "trigger_once_1",
    "trigger_once_2",
    "trigger_once_3",
-   "trigger_once_38",
    "trigger_once_4",
    "trigger_once_5"
   ]
@@ -1220,10 +1188,7 @@
   "camera": [],
   "cinematic": [],
   "elevator": [
-   "c1_elevator at floor 1",
-   "cpu_ev_2 at floor 1",
    "de1 at floor 1",
-   "elev3 at floor 2",
    "translift at floor 1"
   ],
   "gui": [],
@@ -1237,7 +1202,6 @@
    "Method \"archvile_minion\" called on an entity without it"
   ],
   "trigger": [
-   "fredfadetrig",
    "trigger_once_1",
    "trigger_once_37",
    "trigger_once_38",
@@ -1280,7 +1244,6 @@
    "trigger_once_1",
    "trigger_once_100",
    "trigger_once_101",
-   "trigger_once_121",
    "trigger_once_2",
    "trigger_once_3",
    "trigger_once_4",
@@ -1323,8 +1286,7 @@
    "enpro_wounded_cam_6"
   ],
   "elevator": [
-   "lift at floor 2",
-   "translift at floor 2"
+   "lift at floor 2"
   ],
   "gui": [],
   "next": [
@@ -1420,7 +1382,6 @@
   ],
   "script": [],
   "trigger": [
-   "trigger_once_43",
    "trigger_once_56",
    "trigger_once_57",
    "trigger_once_58",
@@ -1465,10 +1426,7 @@
    "erebus2_hunterintro_cam_1",
    "erebus2_vulgarintro_cam_1"
   ],
-  "elevator": [
-   "erebus2_elev1 at floor 1",
-   "start_elev at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/erebus3"
@@ -1493,7 +1451,6 @@
    "trigger_once_121",
    "trigger_once_123",
    "trigger_once_125",
-   "trigger_once_14",
    "trigger_once_15",
    "trigger_once_17",
    "trigger_once_20",
@@ -1531,9 +1488,6 @@
   "cinematic": [],
   "elevator": [
    "erebus2_elev1 at floor 1",
-   "excavation_elev_gui at floor 1",
-   "func_elevator_1 at floor 1",
-   "lift at floor 1",
    "start_elev at floor 1"
   ],
   "gui": [],
@@ -1749,10 +1703,7 @@
    "ber_erebus6_cinematic_cam_1",
    "func_cameraview_1"
   ],
-  "elevator": [
-   "phobos_elevator1 at floor 2",
-   "phobos_elevator3 at floor 2"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/phobos1"
@@ -1817,17 +1768,13 @@
   "cinematic": [
    "hell1_guardianintro_cam_1"
   ],
-  "elevator": [
-   "de1 at floor 1",
-   "translift at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/delta5"
   ],
   "objective": [],
   "script": [
-   "Method \"archvile_minion\" called on an entity without it",
    "Method \"setGuardian\" called on an entity without it"
   ],
   "trigger": [
@@ -1878,7 +1825,6 @@
    "trigger_once_55",
    "trigger_once_56",
    "trigger_once_57",
-   "trigger_once_59",
    "trigger_once_62",
    "trigger_once_63",
    "trigger_once_64",
@@ -1960,8 +1906,7 @@
    "enpro_wounded_cam_6"
   ],
   "elevator": [
-   "func_elevator_1 at floor 1",
-   "power_core_lift at floor 2"
+   "func_elevator_1 at floor 1"
   ],
   "gui": [
    "guis/le_enpro1/meyers_contact.gui (commvidscreen)"
@@ -1973,9 +1918,7 @@
    "Control Room Access",
    "Restore Power"
   ],
-  "script": [
-   "Method \"archvile_minion\" called on an entity without it"
-  ],
+  "script": [],
   "trigger": [
    "fighttrig",
    "trigger_once_1",
@@ -2025,10 +1968,7 @@
    "func_elevator_1 at floor 1",
    "power_core_lift at floor 2"
   ],
-  "gui": [
-   "guis/doors/dirtylock.gui (func_static_53106)",
-   "guis/doors/dirtylock.gui (func_static_53107)"
-  ],
+  "gui": [],
   "next": [
    "game/le_underground"
   ],
@@ -2078,9 +2018,7 @@
  "game/le_exis1": {
   "camera": [],
   "cinematic": [],
-  "elevator": [
-   "elevator_air_leak at floor 2"
-  ],
+  "elevator": [],
   "gui": [
    "guis/doors/uac_door_trigger.gui (func_static_55139)"
   ],
@@ -2196,7 +2134,6 @@
    "trigger_once_101",
    "trigger_once_104",
    "trigger_once_106",
-   "trigger_once_3",
    "trigger_once_36",
    "trigger_once_38",
    "trigger_once_40",
@@ -2278,7 +2215,6 @@
    "Restore Power to Service Lift"
   ],
   "script": [
-   "Method \"archvile_minion\" called on an entity without it",
    "Script warning: Unknown wakeup_target 'monster_zombie_maint_fast_1' on entity 'monster_zombie_fat_wrench_2'"
   ],
   "trigger": [
@@ -2344,9 +2280,7 @@
    "sargecam6",
    "sargecam7"
   ],
-  "elevator": [
-   "oldcommele at floor 1"
-  ],
+  "elevator": [],
   "gui": [
    "guis/doors/uac_door.gui (tim_func_door_219)",
    "guis/doors/uac_door.gui (tim_func_static_2739)",
@@ -2500,7 +2434,6 @@
    "underground_invasion_cam_9"
   ],
   "elevator": [
-   "func_elevator_1 at floor 1",
    "oldcommele at floor 1"
   ],
   "gui": [
@@ -2566,7 +2499,6 @@
    "trigger_once_142",
    "trigger_once_143",
    "trigger_once_144",
-   "trigger_once_2",
    "trigger_once_6",
    "trigger_once_64",
    "trigger_once_65",
@@ -2599,10 +2531,7 @@
    "monorail_crash_cam_1",
    "monorail_raisecommando_cam_1"
   ],
-  "elevator": [
-   "de1 at floor 1",
-   "translift at floor 1"
-  ],
+  "elevator": [],
   "gui": [
    "guis/controlpanels/cabinet.gui (func_static_9191)",
    "guis/recycle2/top_door_monorail.gui (func_static_5274)",
@@ -2769,13 +2698,7 @@
    "phobos2_mcneil_camera_8",
    "phobos2_mcneil_camera_9"
   ],
-  "elevator": [
-   "phobos_elevator2 at floor 1",
-   "phobos_elevator3 at floor 2",
-   "phobos_elevator4 at floor 1",
-   "phobos_lift3 at floor 2",
-   "reactor_elevator1 at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/phobos3"
@@ -2851,10 +2774,7 @@
    "Experimental Teleporter",
    "Shutdown Reactor"
   ],
-  "script": [
-   "SET UP TELEPORTER3!",
-   "SETTING UP TP3!"
-  ],
+  "script": [],
   "trigger": [
    "trigger_once_1",
    "trigger_once_10",
@@ -2908,23 +2828,19 @@
  "game/phobos4": {
   "camera": [],
   "cinematic": [],
-  "elevator": [
-   "translift at floor 1"
-  ],
+  "elevator": [],
   "gui": [],
   "next": [
    "game/deltax"
   ],
   "objective": [
-   "Activate Teleporter",
-   "Delta Teleporter"
+   "Activate Teleporter"
   ],
   "script": [
    "SET UP TELEPORTER3!",
    "SETTING UP TP3!"
   ],
   "trigger": [
-   "trigger_once_1",
    "trigger_once_53",
    "trigger_once_55",
    "trigger_once_56",
@@ -2937,8 +2853,7 @@
    "trigger_once_67",
    "trigger_once_70",
    "trigger_once_71",
-   "trigger_once_72",
-   "trigger_once_82"
+   "trigger_once_72"
   ]
  },
  "game/recycling1": {
@@ -2947,8 +2862,7 @@
    "recycling1_revintro_cam_1"
   ],
   "elevator": [
-   "elev1 at floor 1",
-   "lift at floor 1"
+   "elev1 at floor 1"
   ],
   "gui": [],
   "next": [
@@ -3039,7 +2953,6 @@
  "game/recycling2": {
   "camera": [],
   "cinematic": [
-   "monorail_raisecommando_cam_1",
    "recycling2_mancintro_cam_1"
   ],
   "elevator": [
@@ -3052,8 +2965,7 @@
    "guis/doors/hazard.gui (func_static_5274)",
    "guis/recycle2/outerdoor_locked.gui (func_static_3720)",
    "guis/recycle2/top_door_monorail.gui (func_static_5274)",
-   "guis/recycle2/top_door_recycling.gui (func_static_1562)",
-   "guis/recycle2/top_door_recycling_static.gui (func_static_5274)"
+   "guis/recycle2/top_door_recycling.gui (func_static_1562)"
   ],
   "next": [
    "game/monorail"
@@ -3090,8 +3002,6 @@
    "trigger_once_36",
    "trigger_once_38",
    "trigger_once_40",
-   "trigger_once_41",
-   "trigger_once_44",
    "trigger_once_47",
    "trigger_once_52",
    "trigger_once_53",
@@ -3135,12 +3045,7 @@
   "camera": [],
   "cinematic": [],
   "elevator": [
-   "bigcavelift at floor 1",
-   "c1_elevator at floor 1",
-   "c2_ie at floor 1",
-   "func_elevator_1 at floor 1",
-   "func_elevator_2 at floor 1",
-   "func_elevator_3 at floor 2"
+   "c1_elevator at floor 1"
   ],
   "gui": [],
   "next": [
@@ -3191,7 +3096,6 @@
    "trigger_once_78",
    "trigger_once_80",
    "trigger_once_81",
-   "trigger_once_82",
    "trigger_once_83",
    "trigger_once_84",
    "trigger_once_85",

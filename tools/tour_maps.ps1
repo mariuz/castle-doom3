@@ -9,10 +9,10 @@
 # For people who have Doom 3 data: it can't be bundled, so this can't run in CI.
 #
 # Usage (from the repository root, after "castle-engine compile"):
-#   .\tools\tour_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3"
-#   .\tools\tour_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Maps game/hell1 -Spots 20
-#   .\tools\tour_maps.ps1 -BasePath "F:\work\doom3-demo"
-#   .\tools\tour_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Route -OutDir playthrough
+#   .\tools\tour_maps.ps1 -BasePath "E:\GOG\DOOM 3"
+#   .\tools\tour_maps.ps1 -BasePath "E:\GOG\DOOM 3" -Maps game/hell1 -Spots 20
+#   .\tools\tour_maps.ps1 -BasePath "E:\Work\doom3-demo"
+#   .\tools\tour_maps.ps1 -BasePath "E:\GOG\DOOM 3" -Route -OutDir playthrough
 # -Route plays each map through instead (console "route all"): from the
 # start through every touch trigger and item, the nearest next, to the
 # trigger of its target_endlevel, in noclip and god mode (monsters see the

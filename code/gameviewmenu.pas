@@ -151,7 +151,7 @@ implementation
 uses
   SysUtils, Math, Process,
   CastleWindow, CastleImages, CastleLog, CastleVectors, CastleRectangles, CastleUtils, CastleTimeUtils,
-  Doom3Files, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay;
+  Doom3Files, Doom3VorbisSound, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay;
 
 const
   { software rendered (about ten full screen layers): at most this many
@@ -355,7 +355,7 @@ begin
   if (Shader <> nil) and (Shader.Files.Count > 0) and D3Fs.FileExists(Shader.Files[0]) then
   begin
     Result := TCastleSound.Create(nil);
-    Result.Stream := Pos('music', LowerCase(Shader.Files[0])) > 0;
+    Result.Stream := (Pos('music', LowerCase(Shader.Files[0])) > 0) or D3SoundStreamed(Shader.Files[0]);
     Result.Url := D3FsUrl(Shader.Files[0]);
     Result.Volume := Min(1, Power(10, Shader.Volume / 20));
   end else

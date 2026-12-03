@@ -633,42 +633,9 @@ begin
           FEntities.AddOrSetValue(LowerCase(Other.Name), Other);
           FHandles.AddOrSetValue(LowerCase(Other.Name), FMap.MapFile.Entities.Count);
           EventResult := D3EntityValue(FMap.MapFile.Entities.Count);
-          if SameText(ArgStr(0), 'func_fx') then
-          begin
-            { idEntityFx with "start": it plays where the script puts it }
-            if Other.BoolValue('start') and (Other.Value('fx') <> '') then
-            begin
-              SetLength(FSpawnedFx, Length(FSpawnedFx) + 1);
-              FSpawnedFx[High(FSpawnedFx)] := Other;
-            end;
-          end else
-          begin
-            { its entityDef's keys and md5 model; a monster gets its AI
-              (idAI's spawn), the script places it afterwards }
-            ME := FMap.SpawnModelEntity(Other);
-            if (ME <> nil) and (Other.Value('spawnclass') = 'idAI') then
-            begin
-              if Copy(LowerCase(Other.ClassName_), 1, 8) = 'monster_' then
-                SpawnMonster(ME);
-              if SpawnActor(ME) <> nil then
-                WritelnLog('Doom3World', 'Script spawned %s (%s) with its AI', [Other.Name, Other.ClassName_])
-              else
-                WritelnLog('Doom3World', 'Script spawned %s (%s)', [Other.Name, Other.ClassName_]);
-            end else
-            if (ME = nil) and (SameText(Other.ClassName_, 'light') or (Other.Value('spawnclass') = 'idLight')) then
-              SpawnScriptLight(Other)
-            else
-            if (ME = nil) and (SameText(Other.ClassName_, 'func_mover') or (Other.Value('spawnclass') = 'idMover')) then
-            begin
-              { idMover: the script gives it a model (setModel) and moves it }
-              FMap.SpawnBrushEntity(Other);
-              Inc(FSpawnedMovers);
-              if FSpawnedMovers = 1 then
-                WritelnLog('Doom3World', 'Script spawned the mover %s (%s)', [Other.Name, Other.ClassName_]);
-            end else
-            if Other.Value('spawnclass') <> 'idProjectile' then
-              Unsupported('sys.spawn of ' + ArgStr(0) + ' (the entity exists for scripts; no light or behavior is made)');
-          end;
+          { kept in the saved games (a load makes them again) }
+          FScriptSpawned.Add(Other);
+          BuildSpawnedEntity(Other, False);
         end;
       'onSignal', 'clearSignalThread', 'clearSignal':
         { signals (a blocked mover...) aren't raised here: the threads

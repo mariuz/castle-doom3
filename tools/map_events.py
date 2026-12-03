@@ -73,6 +73,11 @@ def events_of(path):
             m = LOADING.search(line)
             if m:
                 loads.append(m.group(1))
+                # the next map: what the log says from here on is that
+                # map's (its first triggers and cinematics, before the run
+                # quits), not this one's
+                if m.group(1) != loads[0]:
+                    break
                 continue
             for kind, rx in PATTERNS:
                 m = rx.search(line)

@@ -193,7 +193,9 @@ jobs:
           run_test stages testmap "W:1,O:notarget,G:640 -150 0,A:90,P:45,W:0.4,S,G:740 -200 96,A:-45,W:0.3,S,W:1,S,Q"
           grep -q 'Sky "textures/test/sky"' test_output/stages.log || { echo "::error::the skybox should be set up"; exit 1; }
           cmp -s test_output/stages_2.png test_output/stages_3.png && { echo "::error::the terminal screen should scroll"; exit 1; } || true
-          grep -q "Material stages: 2 overlays, 2 sprites, 3 glass surfaces" test_output/stages.log || { echo "::error::overlay stages, sprites and glass should be built"; exit 1; }
+          grep -q "Material stages: 2 overlays, 2 sprites, 4 glass surfaces" test_output/stages.log || { echo "::error::overlay stages, sprites and glass should be built"; exit 1; }
+          grep -q "X-ray: 1 stages (xrayRenderMap windows and _scratch2 panes), 1 entities with an x-ray skin" test_output/stages.log || { echo "::error::the x-ray window and its entity's x-ray copy should be built"; exit 1; }
+          grep -q "Lights of a spectrum (only for surfaces of that spectrum; left out): 1" test_output/stages.log || { echo "::error::the light of a spectrum should be left out"; exit 1; }
           grep -q "Special stages: 2 heat haze glass surfaces, 2 reflections" test_output/stages.log || { echo "::error::the heat haze pane and the cube map reflections should be built"; exit 1; }
           run_test guis testmap "W:1,O:notarget,G:-150 -60 0,A:180,P:10,W:0.4,S,G:385 200 0,A:90,P:22,W:0.4,S,Q"
           grep -q 'Rendered "guis/test_panel.gui" (8 windows)' test_output/guis.log || { echo "::error::the panel GUI should be rendered"; exit 1; }
@@ -217,7 +219,7 @@ jobs:
           run_test cinematic testmap "W:1,O:notarget,G:340 -340 0,A:90,W:1,S,W:3.5,S,Q"
           grep "Screenshot" test_output/cinematic.log | sed -n 1p | grep -q "cinematic test_cam_1" || { echo "::error::trigger_once_cin should start the camera test_cam_1"; exit 1; }
           grep -q 'Animated animated_blob_1 plays "walk"' test_output/cinematic.log || { echo "::error::the cinematic should start the idAnimated blob"; exit 1; }
-          grep -q "md5 models (3 with heads)" test_output/cinematic.log || { echo "::error::the idAnimated blob, test_walker_1 and test_stepper_1 should get their def_head"; exit 1; }
+          grep -q "md5 models (4 with heads)" test_output/cinematic.log || { echo "::error::the idAnimated blob, xray_blob_1, test_walker_1 and test_stepper_1 should get their def_head"; exit 1; }
           grep -q "Teleport to info_player_teleport_1" test_output/cinematic.log || { echo "::error::the camera's end should teleport the player"; exit 1; }
           grep "Screenshot" test_output/cinematic.log | sed -n 2p | grep -Eq "eye 500 (200|199.9)" || { echo "::error::the player should be at info_player_teleport_1 after the cinematic"; exit 1; }
           run_test monster testmap "W:1,O:god,G:740 300 96,A:0,W:4,O:actors,S,Q"

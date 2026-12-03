@@ -14,7 +14,7 @@ uses
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
-  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, CastleFilesUtils,
+  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3HudGui, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
@@ -88,12 +88,290 @@ begin
   end;
 end;
 
+{ The port's own Ogg Vorbis decoder (Doom3Vorbis) on the test level's
+  hand made file (a tone: one spectral line of 7 / 64 in blocks of 256
+  samples; libvorbis decodes it to the same samples), and how sounds
+  reach it: D3SoundFile names an .ogg "<name>.ogg.wav", which the file
+  system serves as a WAV file. }
+procedure TestVorbis;
+const
+  { the first samples, as libvorbis decodes them too }
+  First: array [0..7] of Integer = (2839, 3302, 3548, 3561, 3342, 2907, 2284, 1516);
+var
+  S: TStream;
+  Mem: TMemoryStream;
+  Bytes: array of Byte;
+  Pcm: TVorbisPcm;
+  Channels, Rate, I, Peak, Crossings, Got, Total: Integer;
+  Raised, Same: Boolean;
+  Vorbis: TVorbisStream;
+  Part: array of SmallInt;
+  SoundFile: TSoundFile;
+  Streamed: TStreamedSoundFile;
+
+  function WordAt(const Offset: Integer): Integer;
+  begin
+    Result := Bytes[Offset] or (Bytes[Offset + 1] shl 8);
+  end;
+
+  function SampleAt(const Index: Integer): Integer;
+  begin
+    Result := SmallInt(WordAt(44 + Index * 2));
+  end;
+
+begin
+  Check(D3Fs.FileExists('sound/test/tone.ogg'), 'the test level has an Ogg Vorbis file');
+  CheckEquals('sound/test/tone.ogg.d3ogg', D3SoundFile('sound/test/tone.wav'),
+    'a sound''s .ogg is named for the port''s decoder');
+  Check(D3Fs.FileExists('sound/test/tone.ogg.d3ogg'), 'which exists for the file system');
+  Check(D3Fs.FileExists('sound/test/tone.ogg.wav'), 'and as the WAV file it decodes to');
+  Check(not D3Fs.FileExists('sound/test/hum.ogg.wav') and not D3Fs.FileExists('sound/test/hum.ogg.d3ogg'),
+    'not without the .ogg');
+  CheckEquals(D3Fs.FileSize('sound/test/tone.ogg'), D3Fs.FileSize('sound/test/tone.ogg.d3ogg'),
+    'its size is the .ogg''s');
+  Check(D3Fs.FileSize('sound/test/tone.ogg') > 1000, 'the .ogg''s size is known');
+  Check(not D3SoundStreamed('sound/test/tone.ogg.d3ogg'), 'a short sound is loaded whole');
+  Check(D3StreamedSoundSize >= 100 * 1024, 'long ones (music, long loops) are streamed');
+  CheckEquals('sound/test/hum.wav', D3SoundFile('sound/test/hum.wav'), 'a .wav without an .ogg stays');
+  NativeVorbis := False;
+  CheckEquals('sound/test/tone.ogg', D3SoundFile('sound/test/tone.wav'), 'CD3_NATIVE_VORBIS=0: the .ogg itself');
+  NativeVorbis := True;
+
+  S := D3Fs.OpenFile('sound/test/tone.ogg.wav');
+  try
+    Check(S <> nil, 'the .ogg opens as a WAV file');
+    if S <> nil then
+    begin
+      CheckEquals(44 + 1152 * 2, S.Size, '9 half blocks of 128 samples, 16 bit (the first block gives none)');
+      SetLength(Bytes, S.Size);
+      S.ReadBuffer(Bytes[0], S.Size);
+      Check((Bytes[0] = Ord('R')) and (Bytes[8] = Ord('W')) and (Bytes[36] = Ord('d')), 'a RIFF WAVE file');
+      CheckEquals(1, WordAt(22), 'mono');
+      CheckEquals(22050, WordAt(24) or (WordAt(26) shl 16), 'the rate');
+      CheckEquals(16, WordAt(34), '16 bit');
+      Peak := 0;
+      Crossings := 0;
+      for I := 0 to 1151 do
+      begin
+        Peak := Max(Peak, Abs(SampleAt(I)));
+        if (I > 0) and ((SampleAt(I) < 0) <> (SampleAt(I - 1) < 0)) then
+          Inc(Crossings);
+      end;
+      CheckNear(7 / 64 * 32767, Peak, 'the tone''s amplitude: 7 / 64', 2);
+      { (line + 0.5) / 128 half cycles a sample: 10.5 / 128 * 1152 = 94.5 }
+      Check(Abs(Crossings - 92) <= 6, Format('the tone''s frequency (%d zero crossings)', [Crossings]));
+      for I := 0 to High(First) do
+        CheckNear(First[I], SampleAt(I), Format('sample %d like libvorbis', [I]), 1);
+    end;
+  finally
+    S.Free;
+  end;
+
+  { the decoder itself; damaged data raises or ends early, never crashes }
+  S := D3Fs.OpenFile('sound/test/tone.ogg');
+  Mem := TMemoryStream.Create;
+  try
+    Mem.CopyFrom(S, S.Size);
+    DecodeOggVorbis(Mem.Memory, Mem.Size, Channels, Rate, Pcm);
+    CheckEquals(1, Channels, 'decoded channels');
+    CheckEquals(22050, Rate, 'decoded rate');
+    CheckEquals(1152, Length(Pcm), 'decoded samples');
+    { cut inside the audio: the samples of the whole pages before }
+    DecodeOggVorbis(Mem.Memory, Mem.Size - 200, Channels, Rate, Pcm);
+    Check((Length(Pcm) > 0) and (Length(Pcm) < 1152), 'a file cut off gives the samples before the cut');
+    Raised := False;
+    try
+      DecodeOggVorbis(Mem.Memory, 40, Channels, Rate, Pcm);
+    except
+      on EDoom3Vorbis do
+        Raised := True;
+    end;
+    Check(Raised, 'a file without its headers raises');
+    Raised := False;
+    PByte(Mem.Memory)[29] := Ord('x');
+    try
+      DecodeOggVorbis(Mem.Memory, Mem.Size, Channels, Rate, Pcm);
+    except
+      on EDoom3Vorbis do
+        Raised := True;
+    end;
+    Check(Raised, 'not a Vorbis stream raises');
+  finally
+    Mem.Free;
+    S.Free;
+  end;
+
+  { streaming: the samples a few at a time are the whole file's, a rewind
+    starts again (a loop), and the stream keeps only a few blocks }
+  S := D3Fs.OpenFile('sound/test/tone.ogg');
+  Mem := TMemoryStream.Create;
+  Vorbis := nil;
+  try
+    Mem.CopyFrom(S, S.Size);
+    DecodeOggVorbis(Mem.Memory, Mem.Size, Channels, Rate, Pcm);
+    Vorbis := TVorbisStream.Create(Mem.Memory, Mem.Size);
+    CheckEquals(1152, Vorbis.TotalSamples, 'the stream knows its length');
+    SetLength(Part, 100);
+    Total := 0;
+    Same := True;
+    repeat
+      Got := Vorbis.Read(@Part[0], 100);
+      for I := 0 to Got - 1 do
+        if (Total + I > High(Pcm)) or (Part[I] <> Pcm[Total + I]) then
+          Same := False;
+      Inc(Total, Got);
+    until Got = 0;
+    CheckEquals(1152, Total, 'read 100 samples at a time: all of them');
+    Check(Same, 'the same samples as decoded at once');
+    CheckEquals(0, Vorbis.Read(@Part[0], 100), 'nothing after the end');
+    Vorbis.Rewind;
+    CheckEquals(100, Vorbis.Read(@Part[0], 100), 'after a rewind it reads again');
+    Same := True;
+    for I := 0 to 99 do
+      if Part[I] <> Pcm[I] then
+        Same := False;
+    Check(Same, 'from the start');
+  finally
+    Vorbis.Free;
+    Mem.Free;
+    S.Free;
+  end;
+
+  { the engine's sound loading reads it: whole (TSoundFile) and as a
+    stream (TStreamedSoundFile, what a streamed sound's source reads from
+    its thread) }
+  SoundFile := TSoundFile.Create(D3FsUrl('sound/test/tone.ogg.d3ogg'));
+  try
+    CheckEquals(1, SoundFile.Channels, 'the engine loads the .ogg: channels');
+    CheckEquals(1152 * 2, SoundFile.DataSize, 'its samples');
+    CheckNear(1152 / 22050, SoundFile.Duration, 'its duration', 0.001);
+    Check(SmallInt(PWord(SoundFile.Data)^) = 2839, 'its first sample');
+  finally
+    SoundFile.Free;
+  end;
+  Streamed := TStreamedSoundFile.Create(D3FsUrl('sound/test/tone.ogg.d3ogg'));
+  try
+    SetLength(Part, 2000);
+    { an odd number of bytes: a sample is split over two reads }
+    CheckEquals(333, Streamed.Read(Part[0], 333), 'a streamed read of 333 bytes');
+    CheckEquals(1152 * 2 - 333, Streamed.Read(PByte(@Part[0])[333], 4000), 'the rest');
+    Same := True;
+    for I := 0 to 1151 do
+      if Part[I] <> Pcm[I] then
+        Same := False;
+    Check(Same, 'the streamed samples are the decoded ones');
+    CheckEquals(0, Streamed.Read(Part[0], 100), 'the end');
+    Streamed.Rewind;
+    CheckEquals(200, Streamed.Read(Part[0], 200), 'rewound for a loop');
+    Check(Part[0] = Pcm[0], 'from the first sample');
+  finally
+    Streamed.Free;
+  end;
+end;
+
+{ The PK4 reader's own deflate decoder against FPC's compressor: stored,
+  fixed and dynamic blocks, long matches, and damaged data. }
+procedure TestInflate;
+
+  function RoundTrip(const Data: TBytes; const Level: TCompressionLevel): Boolean;
+  var
+    Deflated: TMemoryStream;
+    C: TCompressionStream;
+    Back: TBytes;
+  begin
+    Deflated := TMemoryStream.Create;
+    try
+      { True: raw deflate, like a ZIP entry }
+      C := TCompressionStream.Create(Level, Deflated, True);
+      try
+        C.WriteBuffer(Data[0], Length(Data));
+      finally
+        C.Free;
+      end;
+      SetLength(Back, Length(Data));
+      InflateRawData(Deflated.Memory, Deflated.Size, @Back[0], Length(Back));
+      Result := CompareMem(@Data[0], @Back[0], Length(Data));
+    finally
+      Deflated.Free;
+    end;
+  end;
+
+  function Fails(const Src: array of Byte; const DestSize: Integer): Boolean;
+  var
+    Back: TBytes;
+  begin
+    SetLength(Back, DestSize + 1);
+    try
+      InflateRawData(@Src[0], Length(Src), @Back[0], DestSize);
+      Result := False;
+    except
+      on EDoom3Inflate do
+        Result := True;
+    end;
+  end;
+
+const
+  { "a" in a fixed codes block }
+  FixedA: array [0..2] of Byte = ($4B, $04, $00);
+  { "abc" in a stored block }
+  StoredAbc: array [0..7] of Byte = ($01, $03, $00, $FC, $FF, $61, $62, $63);
+var
+  Text, Noise, Runs, Mixed: TBytes;
+  I, Seed: Integer;
+  Level: TCompressionLevel;
+  One: array [0..3] of Byte;
+begin
+  { text like the decls (dynamic codes, short matches) }
+  SetLength(Text, 200000);
+  for I := 0 to High(Text) do
+    Text[I] := Ord('a') + (I * 7 + (I div 13) * (I mod 5)) mod 23;
+  { noise (stored blocks, or codes of nearly 8 bits) }
+  SetLength(Noise, 70000);
+  Seed := 12345;
+  for I := 0 to High(Noise) do
+  begin
+    Seed := (Seed * 1103515245 + 12345) and $7FFFFFFF;
+    Noise[I] := (Seed shr 16) and 255;
+  end;
+  { long runs (matches of 258 at distance 1) and far matches }
+  SetLength(Runs, 150000);
+  for I := 0 to High(Runs) do
+    if I < 40000 then
+      Runs[I] := 7
+    else
+      Runs[I] := Noise[I mod 30000];
+  SetLength(Mixed, 3);
+  Mixed[0] := 1; Mixed[1] := 2; Mixed[2] := 3;
+
+  for Level := Low(TCompressionLevel) to High(TCompressionLevel) do
+  begin
+    Check(RoundTrip(Text, Level), Format('inflate text (level %d)', [Ord(Level)]));
+    Check(RoundTrip(Noise, Level), Format('inflate noise (level %d)', [Ord(Level)]));
+    Check(RoundTrip(Runs, Level), Format('inflate runs and far matches (level %d)', [Ord(Level)]));
+    Check(RoundTrip(Mixed, Level), Format('inflate 3 bytes (level %d)', [Ord(Level)]));
+  end;
+
+  FillChar(One, SizeOf(One), 0);
+  InflateRawData(@FixedA[0], Length(FixedA), @One[0], 1);
+  CheckEquals(Ord('a'), One[0], 'a fixed codes block');
+  InflateRawData(@StoredAbc[0], Length(StoredAbc), @One[0], 3);
+  Check((One[0] = Ord('a')) and (One[1] = Ord('b')) and (One[2] = Ord('c')) and (One[3] = 0), 'a stored block');
+
+  Check(Fails(FixedA, 2), 'data shorter than the entry''s size raises');
+  Check(Fails(StoredAbc, 2), 'data longer than the entry''s size raises');
+  Check(Fails([$4B], 1), 'cut off data raises');
+  Check(Fails([$01, $03, $00, $FC, $FE, $61, $62, $63], 3), 'a stored block''s bad length check raises');
+  Check(Fails([$07, $00], 1), 'a bad block type raises');
+  { a match before the start of the output: fixed codes, length 3, distance 1 }
+  Check(Fails([$03, $02, $00], 3), 'a distance before the output''s start raises');
+end;
+
 procedure TestFiles;
 var
   S: TStream;
   Maps: TStringList;
 begin
-  CheckEquals(124, D3Fs.FileCount, 'PK4 file count');
+  CheckEquals(125, D3Fs.FileCount, 'PK4 file count');
   Check(D3Fs.FileExists('maps/testmap.proc'), 'maps/testmap.proc exists');
   Check(D3Fs.FileExists('MAPS\TestMap.PROC'), 'lookups are case-insensitive, accept backslashes');
   Check(not D3Fs.FileExists('maps/mars_city1.proc'), 'no Doom 3 data in the test PK4');
@@ -120,10 +398,10 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(56, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(80, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(60, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(85, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
-  CheckEquals(5, Decls.DeclCount(dtSkin), 'skin count');
+  CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
   CheckEquals('models/test/player_berserk', Decls.Skin('skins/test/player_berserk').Remap('models/test/player'),
     'the berserk skin remaps the body');
@@ -945,7 +1223,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(111, MapFile.Entities.Count, 'entity count');
+    CheckEquals(115, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -1122,7 +1400,7 @@ begin
     Check(Geometry.Normal is TNormalNode, 'md5 meshes have their own normals');
     Check(Geometry.Tangent <> nil, 'md5 meshes have their own tangents');
     Normals := (Geometry.Normal as TNormalNode).FdVector.Items;
-    Tangents := Geometry.Tangent.FdVector.Items;
+    Tangents := (Geometry.Tangent as TTangentNode).FdVector.Items;
     CheckEquals(Points.Count, Normals.Count, 'a normal per vertex');
     CheckEquals(Points.Count, Tangents.Count, 'a tangent per vertex');
     { CGE's own smooth normals of the same shape, for comparison }
@@ -2812,7 +3090,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(49, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(57, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -2918,7 +3196,7 @@ begin
     Check(Blob <> nil, 'animated_blob_1 built');
     if Blob = nil then
       Exit;
-    CheckEquals(1, Game.Animated.Count, 'one idAnimated entity');
+    CheckEquals(2, Game.Animated.Count, 'two idAnimated entities (the cinematic''s, the x-ray window''s)');
     Check(not Blob.Holder.Exists, 'the idAnimated blob is hidden until triggered');
     { def_head: a head model at the "head" joint (Doom 3 z 76 = CGE y) }
     Check(Blob.HeadInstance <> nil, 'def_head built a head');
@@ -2987,7 +3265,7 @@ begin
     Check(Map.LoadMap('testmap'), 'load testmap for actors');
     Game := TD3Game.Create(Map);
     Game.Spawn;
-    CheckEquals(7, Game.Actors.Count, 'seven actors (blob_scripted_1, test_walker_1, blob_ranged_1, blob_flyer_1, blob_dodger_1, blob_thrower_1, test_stepper_1)');
+    CheckEquals(8, Game.Actors.Count, 'eight actors (mapdef_blob_1, blob_scripted_1, test_walker_1, blob_ranged_1, blob_flyer_1, blob_dodger_1, blob_thrower_1, test_stepper_1)');
     A := nil;
     for I := 0 to Game.Actors.Count - 1 do
       if Game.Actors[I].Model.Entity.Name = 'test_walker_1' then
@@ -6592,11 +6870,12 @@ begin
     Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
     M := nil;
     for I := 0 to Game.Monsters.Count - 1 do
-      if (Game.Monsters[I].State <> msDead) and (Game.Monsters[I].Actor = nil) then
+      if (Game.Monsters[I].State <> msDead) and (Game.Monsters[I].Actor = nil) and
+         not Game.Monsters[I].Model.Hidden then
         M := Game.Monsters[I];
     if M = nil then
       for I := 0 to Game.Monsters.Count - 1 do
-        if Game.Monsters[I].State <> msDead then
+        if (Game.Monsters[I].State <> msDead) and not Game.Monsters[I].Model.Hidden then
           M := Game.Monsters[I];
     Check(M <> nil, 'a live monster');
     if M <> nil then
@@ -8472,6 +8751,8 @@ var
   SL: TD3ScriptLight;
   Field: TX3DField;
   B: TD3BrushEntity;
+  BoundTrig: TD3Trigger;
+  TrigY, LiftY, Moved: Single;
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -8506,6 +8787,73 @@ begin
     end;
     Check(Game.FindEntity('ball_spawned_1') <> nil, 'the script''s projectile is an entity');
     Check(Game.Projectiles.Count > 0, 'the projectile flies');
+
+    { a trigger volume a script binds to a mover rides with it, and stays
+      where it is once unbound }
+    BoundTrig := nil;
+    for I := 0 to Game.Triggers.Count - 1 do
+      if Game.Triggers[I].Entity.Name = 'trigger_flashlight_1' then
+        BoundTrig := Game.Triggers[I];
+    Check(BoundTrig <> nil, 'find trigger_flashlight_1');
+    if (BoundTrig <> nil) and (Map.FindBrush('lift_1') <> nil) then
+    begin
+      Game.RunScriptFunction('test_bind_trigger');
+      Game.Update(0.05, Eye);
+      Check(BoundTrig.Master = Map.FindBrush('lift_1').Scene, 'the script bound the trigger volume to the lift');
+      TrigY := BoundTrig.Box.Data[0].Y;
+      LiftY := Map.FindBrush('lift_1').Scene.Translation.Y;
+      Moved := 0;
+      for I := 1 to 40 do
+      begin
+        Game.Update(0.05, Eye);
+        Moved := Max(Moved, Abs(Map.FindBrush('lift_1').Scene.Translation.Y - LiftY));
+        CheckNear(Map.FindBrush('lift_1').Scene.Translation.Y - LiftY, BoundTrig.Box.Data[0].Y - TrigY,
+          'the bound trigger volume rides with the lift', 0.01);
+      end;
+      Check(Moved > 16, 'the lift moved meanwhile');
+      Check(Pos(#10 + 'tbind' + #9 + 'trigger_flashlight_1' + #9 + 'lift_1' + #9, Game.SaveState('testmap')) > 0,
+        'the saved game has the trigger''s binding');
+      Game.RunScriptFunction('test_unbind_trigger');
+      Game.Update(0.05, Eye);
+      Check(BoundTrig.Master = nil, 'the script unbound the trigger volume');
+      TrigY := BoundTrig.Box.Data[0].Y;
+      LiftY := Map.FindBrush('lift_1').Scene.Translation.Y;
+      Moved := 0;
+      for I := 1 to 40 do
+      begin
+        Game.Update(0.05, Eye);
+        Moved := Max(Moved, Abs(Map.FindBrush('lift_1').Scene.Translation.Y - LiftY));
+      end;
+      Check(Moved > 16, 'the lift moved on');
+      CheckNear(TrigY, BoundTrig.Box.Data[0].Y, 'the unbound trigger volume stays', 0.01);
+
+      { bound to a joint of a model: it rides with the walker }
+      ME := Map.FindModelEntity('test_walker_1');
+      Check(ME <> nil, 'find test_walker_1');
+      if ME <> nil then
+      begin
+        Game.RunScriptFunction('test_bind_trigger_joint');
+        Game.Update(0.05, Eye);
+        Map.Update(0.05, RemoveMe);
+        Check(BoundTrig.Master = ME.Holder, 'the script bound the trigger volume to the walker''s joint');
+        CheckEquals('body', BoundTrig.Joint, 'the joint');
+        TrigY := BoundTrig.Box.Data[0].X;
+        LiftY := ME.Holder.Translation.X;
+        Game.Activate(Game.FindEntity('test_walker_1'));
+        for I := 1 to 60 do
+        begin
+          Game.Update(0.05, Eye);
+          Map.Update(0.05, RemoveMe);
+        end;
+        Game.Update(0.05, Eye);
+        Moved := ME.Holder.Translation.X - LiftY;
+        Check(Moved > 60, 'the walker walked east');
+        CheckNear(Moved, BoundTrig.Box.Data[0].X - TrigY, 'the trigger volume rides with the walker''s joint', 12);
+        Check(Pos(#9 + 'body' + #9 + '0', Game.SaveState('testmap')) > 0, 'the saved game has the joint');
+        Game.RunScriptFunction('test_unbind_trigger');
+        Game.Update(0.05, Eye);
+      end;
+    end;
 
     { a light a script spawns: placed, colored, faded out }
     Check(Game.ScriptLightOf('light_spawned_1') = nil, 'no script light yet');
@@ -8566,6 +8914,174 @@ begin
       Check(not B.Scene.Exists, 'remove hid it');
       Check((B.Scene.RootNode = nil) or (B.Scene.RootNode.FdChildren.Count = 0), 'remove freed its nodes');
     end;
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
+{ What the route playthroughs logged as not supported: a map's own monster
+  def (not named monster_*) activated, idPhantomObjects, and sys.spawn of
+  a particle emitter and of a static model. }
+procedure TestActivationsAndSpawns;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Eye, Before: TVector3;
+  I, Monsters, Emitters: Integer;
+  E: TD3MapEntity;
+  Mov: TD3Moveable;
+  Em: TD3EmitterEntity;
+  B: TD3BrushEntity;
+  Found: Boolean;
+  Mon: TD3Monster;
+  Saved: String;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for activations and spawns');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    Game.God := True;
+    Eye := D3ToCge(Vector3(300, -300, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Game.Update(0.05, Eye);
+
+    { a monster by its script object }
+    E := Game.FindEntity('mapdef_blob_1');
+    Check(E <> nil, 'mapdef_blob_1 is in the map');
+    if E <> nil then
+    begin
+      Check(D3IsMonster(E), 'an idAI with a monster''s script object is a monster');
+      Check(not D3IsMonster(Game.FindEntity('test_walker_1')), 'a character is not');
+      Check(D3IsMonster(Game.FindEntity('blob_1')), 'a monster_* class is');
+      Check(Map.FindModelEntity('mapdef_blob_1').Hidden, 'it is hidden until its script shows it');
+      { its AI script runs (a monster's script object): it is one of the
+        game's monsters, with its actor }
+      Found := False;
+      for Mon in Game.Monsters do
+        if (Mon.Model.Entity = E) and (Mon.Actor <> nil) then
+          Found := True;
+      Check(Found, 'mapdef_blob_1 is a monster with its AI script');
+      Monsters := Game.Monsters.Count;
+      Game.Activate(E);
+      CheckEquals(Monsters, Game.Monsters.Count, 'activating it makes no second monster');
+    end;
+
+    { idPhantomObjects throws its target at the player }
+    E := Game.FindEntity('phantom_1');
+    Mov := Game.MoveableOf(Game.FindEntity('moveable_barrel_1'));
+    Check((E <> nil) and (Mov <> nil), 'phantom_1 and its moveable');
+    if (E <> nil) and (Mov <> nil) then
+    begin
+      Check(Game.MiscOf(E) <> nil, 'idPhantomObjects is spawned');
+      Before := Mov.Origin;
+      Game.Activate(E);
+      Check(Game.MiscOf(E).On, 'activated, it runs');
+      Game.Update(0.05, Eye);
+      Check(Mov.Velocity.Length < 1, 'not thrown before shake_time');
+      for I := 1 to 6 do
+        Game.Update(0.05, Eye);
+      Check(Mov.Velocity.Length > 300, 'thrown at its speed');
+      Check(TVector3.DotProduct(Mov.Velocity, CgeToD3(Eye) - Before) > 0, 'towards the player');
+      Check(Mov.CanDamage, 'it can hurt (idMoveable::EnableDamage)');
+      Check(not Game.MiscOf(E).On, 'all thrown: done');
+    end;
+
+    { sys.spawn of a particle emitter and of a static model }
+    Emitters := Game.EmitterEntities.Count;
+    Game.RunScriptFunction('test_spawn_effect');
+    Game.Update(0.05, Eye);
+    CheckEquals(Emitters + 1, Game.EmitterEntities.Count, 'the script spawned an emitter entity');
+    Em := nil;
+    for I := 0 to Game.EmitterEntities.Count - 1 do
+      if Game.EmitterEntities[I].Entity = Game.FindEntity('emitter_spawned_1') then
+        Em := Game.EmitterEntities[I];
+    Check(Em <> nil, 'emitter_spawned_1 has its emitter');
+    if Em <> nil then
+    begin
+      CheckVectorNear(Vector3(420, -100, 40), Em.Emitter.Origin, 'setOrigin placed the emitter');
+      Check(Em.On and Em.Emitter.Enabled, 'show turned it on');
+      CheckNear(Game.Time, Em.Emitter.StartTime, 'its time offset is minus the time it starts from', 0.11);
+    end;
+    { sys.spawn of an idAI with a static model (the guardian's spawner):
+      a model entity with a skeleton of one joint, the static model under
+      its holder, a monster with its AI script; ignoreDamage / allowDamage }
+    Monsters := Game.Monsters.Count;
+    Game.RunScriptFunction('test_spawn_static_ai');
+    Game.Update(0.05, Eye);
+    Game.Update(0.05, Eye);
+    Check(Map.FindModelEntity('static_ai_1') <> nil, 'the script spawned an AI with a static model');
+    if Map.FindModelEntity('static_ai_1') <> nil then
+    begin
+      CheckEquals(0, Map.FindModelEntity('static_ai_1').Instance.Model.Meshes.Count, 'its skeleton has no meshes');
+      CheckEquals(2, Map.FindModelEntity('static_ai_1').Holder.Count, 'its holder has the skeleton''s scene and the static model');
+      Check(not Map.FindModelEntity('static_ai_1').Holder[1].BoundingBox.IsEmpty, 'the static model has surfaces');
+      CheckNear(460, CgeToD3(Map.FindModelEntity('static_ai_1').Holder.Translation).X, 'setOrigin placed it', 1);
+      CheckEquals(Monsters + 1, Game.Monsters.Count, 'it is a monster');
+      Mon := Game.Monsters[Game.Monsters.Count - 1];
+      Check((Mon.Model = Map.FindModelEntity('static_ai_1')) and (Mon.Actor <> nil), 'with its AI script');
+      CheckNear(24, Mon.Radius, 'as wide as its combat box');
+      Check(Mon.NoDamage, 'its script''s ignoreDamage');
+      Game.DamageMonster(Mon, 20, '', Vector3(1, 0, 0));
+      CheckEquals(30, Mon.Health, 'nothing hurts it');
+      Game.RunScriptFunction('test_static_ai_allow');
+      Game.Update(0.05, Eye);
+      Check(not Mon.NoDamage, 'allowDamage');
+      Game.DamageMonster(Mon, 20, '', Vector3(1, 0, 0));
+      CheckEquals(10, Mon.Health, 'now it is hurt');
+    end;
+    B := Map.FindBrush('static_spawned_1');
+    Check(B <> nil, 'the script spawned a static model');
+    if B <> nil then
+    begin
+      Check(B.Spawned, 'it is marked spawned');
+      Check(not B.Scene.BoundingBox.IsEmpty, 'it has the barrel''s surfaces');
+      Check(not B.Scene.Collides, 'it doesn''t collide');
+      CheckNear(460, CgeToD3(B.Scene.Translation).X, 'setOrigin placed it', 1);
+    end;
+
+    { a saved game has what scripts spawned: after a load (the map loaded
+      and spawned again) they are there again, with the same handles, where
+      they were, and ignoreDamage holds (static_ai_1 takes damage again
+      above: its script ignores it once more) }
+    for Mon in Game.Monsters do
+      if Mon.Model.Entity.Name = 'static_ai_1' then
+        Mon.NoDamage := True;
+    Monsters := Game.Monsters.Count;
+    Emitters := Game.EmitterEntities.Count;
+    Saved := Game.SaveState('testmap');
+    Check(Pos('spawned'#9, Saved) > 0, 'the saved game lists the spawned entities');
+    FreeAndNil(Game);
+    Check(Map.LoadMap('testmap'), 'load testmap again for the saved game');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Check(Game.FindEntity('static_ai_1') = nil, 'a fresh spawn has no spawned entities');
+    Check(Game.RestoreState(Saved), 'restore the saved game with spawned entities');
+    Check(Game.FindEntity('static_ai_1') <> nil, 'the spawned AI is there again');
+    if Game.FindEntity('static_ai_1') <> nil then
+    begin
+      Check(Map.FindModelEntity('static_ai_1') <> nil, 'built again (a model entity)');
+      CheckEquals(Monsters, Game.Monsters.Count, 'the same monsters');
+      if Map.FindModelEntity('static_ai_1') <> nil then
+        CheckNear(460, CgeToD3(Map.FindModelEntity('static_ai_1').Holder.Translation).X, 'where it was', 1);
+      Found := False;
+      for Mon in Game.Monsters do
+        if (Mon.Model.Entity.Name = 'static_ai_1') and (Mon.Actor <> nil) and Mon.NoDamage then
+          Found := True;
+      Check(Found, 'a monster with its AI script that still ignores damage');
+    end;
+    CheckEquals(Emitters, Game.EmitterEntities.Count, 'the spawned emitter is there again');
+    Check(Map.FindBrush('static_spawned_1') <> nil, 'the spawned static model is there again');
+    if Map.FindBrush('static_spawned_1') <> nil then
+      CheckNear(460, CgeToD3(Map.FindBrush('static_spawned_1').Scene.Translation).X, 'where it was', 1);
+    Game.Update(0.05, Eye);
+    Game.Update(0.05, Eye);
+    Check(True, 'the game runs on after the load');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
@@ -8870,7 +9386,11 @@ begin
         { a light's color, a projectile in flight, a monster's body, god }
         Map.SetLightParm(Map.FindLight('light_1'), 0, 0.25);
         Game.SpawnProjectile('projectile_test', 'blob_1', D3ToCge(Vector3(-100, -100, 60)), D3ToCge(Vector3(0, 1, 0)));
-        Game.DamageMonster(Game.Monsters[0], 1000, '', Vector3(1, 0, 0));
+        { a plain kill (blob_1 has 80 health; past -20 it gibs) and a gib }
+        Game.DamageMonster(Game.Monsters[0], 90, '', Vector3(1, 0, 0));
+        Check(not Game.Monsters[0].Gibbed, 'a plain kill doesn''t gib');
+        Game.DamageMonster(Game.Monsters[1], 1000, '', Vector3(1, 0, 0));
+        Check(Game.Monsters[1].Gibbed, 'a big hit gibs');
         Game.God := True;
         Game.Update(0.05, D3ToCge(Vector3(330, 0, 0)) + Vector3(0, PlayerEyeHeight, 0));
         Check(Game.Projectiles.Count > 0, 'a projectile flies before saving');
@@ -8891,6 +9411,11 @@ begin
         Game.RestorePersistentInfo(Carried);
         Check(Game.HasWeapon(2), 'the shotgun carried to the next map');
         Check(Game.Armor >= 35, 'the armor carried to the next map');
+        { as if the monster were hidden at spawn (shown by a trigger in
+          the saved game): its body must come back as a ragdoll all the
+          same (Mars City Underground's imps sank away after a load) }
+        Game.Monsters[0].Model.Hidden := True;
+        Game.Monsters[0].Model.Holder.Exists := False;
         Check(Game.RestoreState(Saved), 'restore the saved game');
         CheckEquals(61, Game.Health, 'restored health');
         Check(Game.Armor > 35, 'restored armor (the pickup''s and the given)');
@@ -8905,6 +9430,10 @@ begin
         Check(Game.God, 'god mode');
         Check(Game.Monsters[0].State = msDead, 'the monster stays dead');
         Check(Game.Monsters[0].Model.Holder.Exists and (Game.Monsters[0].Ragdoll <> nil), 'its body lies there as a ragdoll');
+        Check(not Game.Monsters[0].Model.Hidden, 'its body is shown (hidden at spawn, shown in the save)');
+        Check(Game.Monsters[1].State = msDead, 'the gibbed monster stays dead');
+        Check(Game.Monsters[1].Gibbed and not Game.Monsters[1].Model.Holder.Exists and
+          (Game.Monsters[1].Ragdoll = nil), 'the gibbed body stays gone (no ragdoll)');
         { the script goes on: its variables, threads and clock }
         CheckNear(1, Game.Script.GlobalValue('trigger_calls').F, 'the script''s variable');
         CheckEquals(Threads, Game.Script.ThreadCount, 'the script''s threads');
@@ -8919,6 +9448,129 @@ begin
       FreeAndNil(World);
     end;
   end;
+end;
+
+{ A monster without a ragdoll sinks into the floor and disappears;
+  it must stop sinking then (corpses ended 22000 units down). }
+procedure TestDeadMonsterSinkStops;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Far: TVector3;
+  Mon: TD3Monster;
+  StartY: Single;
+  I: Integer;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for a sinking corpse');
+    Game := TD3Game.Create(Map);
+    Game.RagdollEnabled := False;
+    Game.Health := 100;
+    Game.Spawn;
+    Game.NoTarget := True;
+    Far := D3ToCge(Vector3(-200, -100, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Game.Update(0.05, Far);
+    Mon := Game.Monsters[0];
+    StartY := Mon.Model.Holder.Translation.Y;
+    Game.DamageMonster(Mon, 90, '', Vector3(1, 0, 0));
+    Check(Mon.State = msDead, 'the monster died');
+    for I := 1 to 200 do
+      Game.Update(0.05, Far);
+    Check(not Mon.Model.Holder.Exists, 'the sunk corpse is gone');
+    Check(Mon.Model.Holder.Translation.Y > StartY - 100,
+      Format('the corpse stopped sinking (%.0f below its floor after 10 s)',
+        [StartY - Mon.Model.Holder.Translation.Y]));
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
+{ X-ray windows (xrayRenderMap) and spectrums: the stage and "spectrum"
+  parsed, the map's window surface, the x-ray copy of the entity with a
+  skin_xray (posed and placed like its owner), the spectrum's light left
+  out. The view itself (a render) is checked by screenshots. }
+procedure TestXray;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  M: TD3Material;
+  ME, Owner: TD3ModelEntity;
+  Ctx: TD3ExprContext;
+begin
+  M := Decls.Material('textures/test/xray_window');
+  Check(M.HasXray, 'xrayRenderMap stage parsed');
+  CheckEquals(256, M.XrayWidth, 'x-ray render width');
+  CheckEquals(256, M.XrayHeight, 'x-ray render height');
+  Check(M.XrayBlend = bmBlend, 'the x-ray stage blends');
+  Check(M.DrawAsGlass, 'a material of only an x-ray stage is drawn by GlassAppearance');
+  Check(not M.HasMirror, 'an x-ray stage is no mirror');
+  Ctx := DefaultExprContext;
+  Check((M.XrayColorExpr[0] <> nil) and (M.XrayColorExpr[1] <> nil), 'the x-ray stage''s color parsed');
+  if (M.XrayColorExpr[0] <> nil) and (M.XrayColorExpr[1] <> nil) then
+  begin
+    CheckNear(0, M.XrayColorExpr[0].Eval(Ctx), 'x-ray stage red');
+    CheckNear(1, M.XrayColorExpr[1].Eval(Ctx), 'x-ray stage green');
+  end;
+  CheckEquals(21, Decls.Material('models/test/blob_xray').Spectrum, 'spectrum of a surface material');
+  CheckEquals(21, Decls.Material('lights/test_spectrum').Spectrum, 'spectrum of a light shader');
+  CheckEquals(0, Decls.Material('textures/test/mirror').Spectrum, 'no spectrum by default');
+  Check(not Decls.Material('textures/test/mirror').HasXray, 'a mirror is no x-ray window');
+
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for the x-ray window');
+    CheckEquals(1, XraySurfaceCount, 'one x-ray window surface');
+    CheckEquals(1, Map.XrayCopyCount, 'one entity with an x-ray skin');
+    CheckEquals(-1, Map.FindLight('light_xray'), 'a light of a spectrum lights nothing here');
+    Check(Map.FindLight('light_5') >= 0, 'other lights are there');
+    Owner := nil;
+    for ME in Map.Models do
+      if ME.Entity.Name = 'xray_blob_1' then
+        Owner := ME;
+    Check(Owner <> nil, 'xray_blob_1 is a model entity');
+    CheckEquals(2, Map.XrayRoot.Count, 'the spectrum''s light and the copy are in the x-ray world');
+    Check(Map.XrayRoot[0] is TCastlePointLight, 'the x-ray view''s light (the map''s light of a spectrum)');
+    Check(not Map.XrayRoot[1].Exists, 'the copy is not shown before the first update');
+    CheckEquals(1, Map.UpdateXrayCopies, 'the copy shows with its owner');
+    Check(Map.XrayRoot[1].Exists, 'the copy exists');
+    if Owner <> nil then
+    begin
+      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[1].Translation, 'the copy is at its owner''s place');
+      Check(Map.XrayRoot[1].Parent <> Owner.Holder.Parent, 'the copy is not in the map''s world');
+      Owner.Holder.Translation := Owner.Holder.Translation + Vector3(10, 0, 0);
+      Map.UpdateXrayCopies;
+      CheckVectorNear(Owner.Holder.Translation, Map.XrayRoot[1].Translation, 'the copy follows its owner');
+      Owner.Holder.Exists := False;
+      CheckEquals(0, Map.UpdateXrayCopies, 'the copy of an owner that is gone is not shown');
+      Check(not Map.XrayRoot[1].Exists, 'the copy of an owner that is gone is not shown');
+      { hidden until a trigger shows it: its x-ray copy shows all the same }
+      Owner.Hidden := True;
+      CheckEquals(1, Map.UpdateXrayCopies, 'a hidden owner''s copy shows (like Doom 3)');
+    end;
+    { the stages' textures: one size and one URL (one GL texture, which
+      the game renders the x-ray view into) }
+    Check(XrayTexture(0).IsTextureImage, 'the window''s texture has an image');
+    if XrayTexture(0).IsTextureImage then
+      CheckEquals(XrayTextureSize, XrayTexture(0).TextureImage.Width, 'the x-ray texture''s size');
+    SetXrayScale(0.75);
+    Check(True, 'the frustum''s scale set');
+    { another load makes the window and the copy again, once }
+    Check(Map.LoadMap('testmap'), 'load testmap again');
+    CheckEquals(1, XraySurfaceCount, 'one x-ray window surface after a second load');
+    CheckEquals(1, Map.XrayCopyCount, 'one x-ray copy after a second load');
+    CheckEquals(2, Map.XrayRoot.Count, 'the old light and copy left the x-ray world');
+  finally
+    FreeAndNil(World);
+  end;
+  CheckEquals(0, XraySurfaceCount, 'the windows are forgotten with their map');
 end;
 
 { Loading a map again and again (a saved game's load does it) must not
@@ -8985,6 +9637,8 @@ begin
   Decls.LoadAll;
   TestLexer;
   TestFiles;
+  TestInflate;
+  TestVorbis;
   TestDecls;
   TestStringsAndSoundFiles;
   TestGuiLists;
@@ -9052,6 +9706,9 @@ begin
   TestCameraBeamFlashlight;
   TestFight;
   TestSaveLoad;
+  TestDeadMonsterSinkStops;
+  TestXray;
+  TestActivationsAndSpawns;
   TestReloadMemory;
   TestBfg;
   TestBfgCompressedDds;
