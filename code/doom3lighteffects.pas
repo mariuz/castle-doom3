@@ -154,6 +154,14 @@ function LightAtlasTile(const ImageName: String): TVector4;
 function LightAtlasOn: Boolean;
 { Set a light's tile (False: it has no such uniform). }
 function SetLightTile(const Light: TAbstractLightNode; const Tile: TVector4): Boolean;
+{ The light's falloff image tile (zero: the measured falloff profile). }
+function SetLightFalloffTile(const Light: TAbstractLightNode; const Tile: TVector4): Boolean;
+{ The texture matrix of the light's projection image (the light stage's
+  scroll, scale, rotate...: TD3Material.TexMatrix, for CGE's texture
+  coordinates); ZeroClamp: black outside the image (the stage's
+  zeroClamp), else its edge. }
+function SetLightTexMatrix(const Light: TAbstractLightNode; const M: TMatrix4;
+  const ZeroClamp: Boolean = False): Boolean;
 
 { An Effect enabling CGE's EyeWorldSpace shader library for a group. }
 function LightLibraryEffect: TEffectNode;
@@ -582,7 +590,8 @@ var
   Key: String;
 begin
   Key := LowerCase(Trim(ImageName));
-  if FAtlasOn and (Key <> '') and (FAtlasImage = nil) then
+  { built-in images (_noFalloff...) aren't files: their profile }
+  if FAtlasOn and (Key <> '') and (Key[1] <> '_') and (FAtlasImage = nil) then
     FAtlasNames.Add(Key);
 end;
 
@@ -633,7 +642,10 @@ begin
     begin
       Images[I] := LoadProfileImage(FAtlasNames[I]);
       if Images[I] = nil then
-        Inc(LightAtlasMissing)
+      begin
+        Inc(LightAtlasMissing);
+        WritelnLog('Doom3LightEffects', 'Light image not loaded (the profile instead): "%s"', [FAtlasNames[I]]);
+      end
       else
         Biggest := Max(Biggest, Max(Integer(Images[I].Width), Integer(Images[I].Height)));
     end;
@@ -722,11 +734,46 @@ begin
     TSFVec4f(F).Send(Tile);
 end;
 
+function SetLightFalloffTile(const Light: TAbstractLightNode; const Tile: TVector4): Boolean;
+var
+  F: TX3DField;
+begin
+  F := Light.Field('d3_light_ftile_');
+  Result := F is TSFVec4f;
+  if Result then
+    TSFVec4f(F).Send(Tile);
+end;
+
+function SetLightTexMatrix(const Light: TAbstractLightNode; const M: TMatrix4;
+  const ZeroClamp: Boolean): Boolean;
+var
+  F: TX3DField;
+  T: TMatrix3;
+begin
+  F := Light.Field('d3_light_texm_');
+  Result := F is TSFMatrix3f;
+  if not Result then
+    Exit;
+  { the 2D affine part: columns s, v and the translation }
+  T := TMatrix3.Identity;
+  T.Data[0, 0] := M.Data[0, 0];
+  T.Data[0, 1] := M.Data[0, 1];
+  T.Data[1, 0] := M.Data[1, 0];
+  T.Data[1, 1] := M.Data[1, 1];
+  T.Data[2, 0] := M.Data[3, 0];
+  T.Data[2, 1] := M.Data[3, 1];
+  { the third row is free (only s and v are used): 2 there means zeroClamp }
+  if ZeroClamp then
+    T.Data[2, 2] := 2;
+  if not TMatrix3.PerfectlyEquals(TSFMatrix3f(F).Value, T) then
+    TSFMatrix3f(F).Send(T);
+end;
+
 function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
   const Uniforms: Boolean; const NoSpecular: Boolean = False;
   const Atlas: Boolean = False): String;
 var
-  Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, ColorPlug, KeepSt: String;
+  Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, Falloff, ColorPlug, KeepSt: String;
 begin
   { renderLight_t::noSpecular: the light adds no highlights (the specular
     scale of the shared code is a per-light uniform, d3_light_spec_<N>) }
@@ -765,12 +812,15 @@ begin
     NormV := GlslFloat(Profile.Norm);
   end;
 
-  { the atlas: the tile's image (t flipped, a half texel in from its
-    edges) scales the color; the profile's projection is then 1 }
+  { the atlas: the projection tile's image (at the light stage's texture
+    matrix of (s, 1 - t): Doom 3's t is flipped; a half texel in from the
+    tile's edges) and the falloff tile's (at (q, 0.5), like Doom 3's
+    falloff texture coordinates) scale the color; the profiles are then 1 }
   AtlasDecl := '';
   ColorPlug := '';
   KeepSt := '';
   Projection := 'D3_PROFILE(' + ProjM + ', dist)';
+  Falloff := 'D3_PROFILE(' + FallM + ', p.z)';
   if Atlas then
   begin
     AtlasDecl :=
@@ -778,17 +828,29 @@ begin
       'uniform float d3_light_atlas_inset;' + LineEnding;
     Decl := Decl +
       'uniform vec4 d3_light_tile_' + N + ';' + LineEnding +
-      'vec2 d3_light_st_' + N + ';' + LineEnding;
+      'uniform vec4 d3_light_ftile_' + N + ';' + LineEnding +
+      'uniform mat3 d3_light_texm_' + N + ';' + LineEnding +
+      'vec3 d3_light_st_' + N + ';' + LineEnding;
     Projection := '(d3_light_tile_' + N + '.z > 0.0 ? 1.0 : ' + Projection + ')';
-    KeepSt := '  d3_light_st_' + N + ' = st;' + LineEnding;
+    Falloff := '(d3_light_ftile_' + N + '.z > 0.0 ? 1.0 : ' + Falloff + ')';
+    KeepSt := '  d3_light_st_' + N + ' = vec3(st, p.z);' + LineEnding;
     ColorPlug :=
       'void PLUG_light_color_scale(inout vec3 color_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
       '{' + LineEnding +
       '  if (d3_light_tile_' + N + '.z > 0.0)' + LineEnding +
       '  {' + LineEnding +
-      '    vec2 st = clamp(vec2(d3_light_st_' + N + '.x, 1.0 - d3_light_st_' + N + '.y),' + LineEnding +
-      '      vec2(d3_light_atlas_inset), vec2(1.0 - d3_light_atlas_inset));' + LineEnding +
+      '    vec3 r = d3_light_texm_' + N + ' * vec3(d3_light_st_' + N + '.x, 1.0 - d3_light_st_' + N + '.y, 1.0);' + LineEnding +
+      { zeroClamp (r.z 2): nothing outside the image }
+      '    if (r.z > 1.5 && (r.x < 0.0 || r.x > 1.0 || r.y < 0.0 || r.y > 1.0))' + LineEnding +
+      '      color_scale = vec3(0.0);' + LineEnding +
+      '    vec2 st = clamp(r.xy, vec2(d3_light_atlas_inset), vec2(1.0 - d3_light_atlas_inset));' + LineEnding +
       '    color_scale *= texture2D(d3_light_atlas, d3_light_tile_' + N + '.xy + st * d3_light_tile_' + N + '.zw).rgb;' + LineEnding +
+      '  }' + LineEnding +
+      '  if (d3_light_ftile_' + N + '.z > 0.0)' + LineEnding +
+      '  {' + LineEnding +
+      '    vec2 st = clamp(vec2(d3_light_st_' + N + '.z, 0.5),' + LineEnding +
+      '      vec2(d3_light_atlas_inset), vec2(1.0 - d3_light_atlas_inset));' + LineEnding +
+      '    color_scale *= texture2D(d3_light_atlas, d3_light_ftile_' + N + '.xy + st * d3_light_ftile_' + N + '.zw).rgb;' + LineEnding +
       '  }' + LineEnding +
       '}' + LineEnding;
   end;
@@ -833,7 +895,7 @@ begin
     '    (abs(norm - 2.0) < 0.01) ? length(d2) :' + LineEnding +
     '    pow(pow(d2.x, norm) + pow(d2.y, norm), 1.0 / norm));' + LineEnding +
     '  float projection = ' + Projection + ';' + LineEnding +
-    '  float falloff = D3_PROFILE(' + FallM + ', p.z);' + LineEnding +
+    '  float falloff = ' + Falloff + ';' + LineEnding +
     '  scale *= projection * falloff;' + LineEnding +
     '}' + LineEnding +
     ColorPlug +
@@ -946,7 +1008,11 @@ begin
   if LightSpecularScaleAvailable then
     Light.AddCustomField(TSFFloat.Create(Light, True, 'd3_light_spec_', 1 - Ord(NoSpecular)));
   if FAtlasOn then
+  begin
     Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_tile_', TVector4.Zero));
+    Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_ftile_', TVector4.Zero));
+    Light.AddCustomField(TSFMatrix3f.Create(Light, True, 'd3_light_texm_', TMatrix3.Identity));
+  end;
   Light.SetEffects([Shared[lsRound, False]]);
 end;
 

@@ -1923,6 +1923,9 @@ var
   Profile: TD3LightProfile;
   Round_, Square, Missing: TVector4;
   Effect: TEffectNode;
+  Mat: TD3Material;
+  Ctx: TD3ExprContext;
+  T: TMatrix3;
 begin
   LightAtlasClear;
   try
@@ -1937,6 +1940,8 @@ begin
     LightAtlasAdd('LIGHTS/round.tga');
     LightAtlasAdd('lights/no_such_light.tga');
     LightAtlasAdd('');
+    { a built-in image: not a file, left to the profile }
+    LightAtlasAdd('_noFalloff');
     { an effect made before the build gets the atlas by it }
     FillChar(Shared, SizeOf(Shared), 0);
     M := PointLightMatrix(Vector3(10, 20, 30), TMatrix3.Identity, Vector3(100, 200, 50));
@@ -1978,6 +1983,40 @@ begin
       Check(SetLightTile(A, Round_), 'SetLightTile');
       Check(TVector4.PerfectlyEquals(TSFVec4f(A.Field('d3_light_tile_')).Value, Round_),
         'the light''s tile field');
+
+      { the falloff image's tile }
+      Check(Pos('d3_light_ftile_', (Effect.FdParts[0] as TEffectPartNode).Contents) > 0,
+        'the shared code has the falloff tile');
+      Check(SetLightFalloffTile(A, Square), 'SetLightFalloffTile');
+      Check(TVector4.PerfectlyEquals(TSFVec4f(A.Field('d3_light_ftile_')).Value, Square),
+        'the light''s falloff tile field');
+
+      { the light stage's texture matrix: identity, then a stage's scroll
+        and rotate (CGE's v = 1 - t), and zeroClamp in the third row }
+      Field := A.Field('d3_light_texm_');
+      Check((Field is TSFMatrix3f) and TMatrix3.PerfectlyEquals(TSFMatrix3f(Field).Value, TMatrix3.Identity),
+        'a light starts with an identity texture matrix');
+      Mat := Decls.ParseMaterial('test/inline_light_rotate',
+        '{' + LineEnding + 'map lights/round.tga' + LineEnding + 'colored' + LineEnding +
+        'scroll 0.25, 0.5' + LineEnding + 'zeroClamp' + LineEnding + '}');
+      try
+        Check(Mat.StageZeroClamp, 'zeroClamp on the light stage');
+        Ctx := DefaultExprContext;
+        Check(SetLightTexMatrix(A, TD3Material.TexMatrix(Mat.StageTexOps, Ctx), Mat.StageZeroClamp),
+          'SetLightTexMatrix');
+        T := TSFMatrix3f(A.Field('d3_light_texm_')).Value;
+        CheckNear(0.25, T.Data[2, 0], 'the scroll moves s');
+        CheckNear(-0.5, T.Data[2, 1], 'the scroll moves CGE''s v the other way');
+        CheckNear(2, T.Data[2, 2], 'zeroClamp is a 2 in the third row');
+      finally
+        Mat.Free;
+      end;
+      Mat := Decls.ParseMaterial('test/inline_light_plain', '{ map lights/round.tga colored }');
+      try
+        Check(not Mat.StageZeroClamp, 'no zeroClamp without the keyword');
+      finally
+        Mat.Free;
+      end;
 
       { the other lights share the effect }
       SetLightVolume(B, Shared, 1, M, Profile);
