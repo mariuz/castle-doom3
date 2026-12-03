@@ -17,12 +17,19 @@
 // The light matrix maps CGE world coordinates to (s * w, t * w, q, w);
 // point lights have w = 1, projected lights divide by depth.
 //
-// Textures referenced only by light effects aren't bound by CGE's renderer
-// (they read as black), so the images are measured instead (LightProfile):
-// the projection image's brightness from its center to its edge (9 samples,
-// averaged over the 4 axes) and how square it is (the norm measuring the
-// distance from the center), the falloff image's brightness along q (9
-// samples). The shader interpolates them (per-light mat3 uniforms).
+// The images are measured at load (LightProfile): the projection image's
+// brightness from its center to its edge (9 samples, averaged over the 4
+// axes) and how square it is (the norm measuring the distance from the
+// center), the falloff image's brightness along q (9 samples). The shader
+// interpolates them (per-light mat3 uniforms).
+//
+// Exact light images (LightImagesAvailable, CGE change AI): the projection
+// images of a map's lights are tiles of one atlas texture, a field of the
+// effect all lights share (SharedUniforms: the texture is bound for every
+// shape, the programs are shared by code across map loads); each light's
+// tile is a per-light uniform (d3_light_tile_<N>, zero: the profile). The
+// image's colors scale the light's color (the light_color_scale plug), so
+// grates, fan blades and colored patterns show; the falloff stays measured.
 unit Doom3LightEffects;
 
 {$mode objfpc}{$H+}
@@ -128,6 +135,26 @@ function SharedLightEffectsAvailable: Boolean;
 function LightVolumeStrength(const M: TMatrix4; const Profile: TD3LightProfile;
   const WorldCge: TVector3): Single;
 
+{ This CGE sets the uniforms and textures of lights' effects with
+  SharedUniforms per shape (CGE change AI, doom3-port): the lights'
+  projection images can be one atlas texture of the shared light effect. }
+function LightImagesAvailable: Boolean;
+
+{ The light image atlas of the map being built: LightAtlasClear before its
+  lights (decides whether the atlas is used: LightImages, the CGE, shared
+  light effects), LightAtlasAdd for each light's projection image, then
+  LightAtlasBuild once (loads them, makes the texture of the effects).
+  LightAtlasTile is an image's tile (x, y, width, height in the atlas;
+  zero when it has none), for the light's d3_light_tile_ (SetLightTile). }
+procedure LightAtlasClear;
+procedure LightAtlasAdd(const ImageName: String);
+procedure LightAtlasBuild;
+function LightAtlasTile(const ImageName: String): TVector4;
+{ the atlas is used for this map (LightAtlasClear decided) }
+function LightAtlasOn: Boolean;
+{ Set a light's tile (False: it has no such uniform). }
+function SetLightTile(const Light: TAbstractLightNode; const Tile: TVector4): Boolean;
+
 { An Effect enabling CGE's EyeWorldSpace shader library for a group. }
 function LightLibraryEffect: TEffectNode;
 
@@ -140,12 +167,20 @@ var
   { Set False to give every light its own Effect even when CGE could share
     them (r_sharedLightEffects 0). }
   SharedLightEffects: Boolean = True;
+  { The lights' projection images as they are (the atlas) when CGE can;
+    False: their measured profiles (r_lightImages 0, env CD3_LIGHT_IMAGES=0
+    for the next map). }
+  LightImages: Boolean = True;
+  { The atlas of the last LightAtlasBuild: images in it, its size, the
+    tiles' size, the images that didn't load }
+  LightAtlasCount, LightAtlasWidth, LightAtlasHeight, LightAtlasTileSize,
+    LightAtlasMissing: Integer;
 
 implementation
 
 uses
-  Math, Generics.Collections,
-  CastleImages,
+  Math, Generics.Collections, Classes,
+  CastleImages, CastleLog,
   Doom3MapFile, Doom3Images;
 
 var
@@ -485,10 +520,213 @@ begin
   Result := {$if declared(LightSpecularScalePlug)} True {$else} False {$endif};
 end;
 
-function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
-  const Uniforms: Boolean; const NoSpecular: Boolean = False): String;
+function LightImagesAvailable: Boolean;
+begin
+  Result := {$if declared(LightEffectsSharedUniforms)} True {$else} False {$endif};
+end;
+
 var
-  Decl, ProjM, FallM, NormV, Spec: String;
+  { the atlas: decided by LightAtlasClear, built by LightAtlasBuild }
+  FAtlasOn: Boolean;
+  FAtlasNames: TStringList;
+  FAtlasTiles: array of TVector4;
+  FAtlasImage: TCastleImage;
+  FAtlasGeneration: Integer;
+  { the effects made before LightAtlasBuild (the map's shared effect): their
+    texture and inset are set by it }
+  FAtlasPending: TX3DNodeList;
+  { the previous map's atlas, freed at the next clear (its texture nodes
+    may live a little longer than the map) }
+  FAtlasOld: TCastleImage;
+
+function LightAtlasOn: Boolean;
+begin
+  Result := FAtlasOn;
+end;
+
+function AtlasUrl: String;
+begin
+  Result := 'd3img:/lightatlas/' + IntToStr(FAtlasGeneration) + '.png';
+end;
+
+procedure LightAtlasClear;
+begin
+  FAtlasOn := LightVolumes and SharedLightEffects and SharedLightEffectsAvailable and
+    LightImagesAvailable and LightImages and
+    (GetEnvironmentVariable('CD3_LIGHT_IMAGES') <> '0');
+  if FAtlasNames = nil then
+  begin
+    FAtlasNames := TStringList.Create;
+    FAtlasNames.Sorted := True;
+    FAtlasNames.Duplicates := dupIgnore;
+    FAtlasNames.CaseSensitive := True;
+  end;
+  FAtlasNames.Clear;
+  FAtlasTiles := nil;
+  FreeAndNil(FAtlasOld);
+  FAtlasOld := FAtlasImage;
+  FAtlasImage := nil;
+  if FAtlasPending = nil then
+    FAtlasPending := TX3DNodeList.Create(False);
+  FAtlasPending.Clear;
+  Inc(FAtlasGeneration);
+  LightAtlasCount := 0;
+  LightAtlasWidth := 0;
+  LightAtlasHeight := 0;
+  LightAtlasTileSize := 0;
+  LightAtlasMissing := 0;
+end;
+
+procedure LightAtlasAdd(const ImageName: String);
+var
+  Key: String;
+begin
+  Key := LowerCase(Trim(ImageName));
+  if FAtlasOn and (Key <> '') and (FAtlasImage = nil) then
+    FAtlasNames.Add(Key);
+end;
+
+{ The texture node of a light effect's atlas field: the atlas image (one
+  GPU texture by its URL), or waiting for LightAtlasBuild. }
+function AtlasTextureNode: TImageTextureNode;
+var
+  Props: TTexturePropertiesNode;
+begin
+  Result := TImageTextureNode.Create;
+  Props := TTexturePropertiesNode.Create;
+  { no mipmaps (they would mix the tiles); the light images are mostly
+    magnified anyway }
+  Props.MinificationFilter := minLinear;
+  Props.MagnificationFilter := magLinear;
+  Props.BoundaryModeS := bmClampToEdge;
+  Props.BoundaryModeT := bmClampToEdge;
+  Result.TextureProperties := Props;
+  Result.RepeatS := False;
+  Result.RepeatT := False;
+  if FAtlasImage <> nil then
+    Result.LoadFromImage(FAtlasImage, False, AtlasUrl);
+end;
+
+function AtlasInset: Single;
+begin
+  Result := 0.5 / Max(1, LightAtlasTileSize);
+end;
+
+procedure LightAtlasBuild;
+const
+  MaxAtlas = 4096;
+var
+  Images: array of TCastleImage;
+  I, J, X, Y, Cols, Rows, T, Biggest, Col, Row: Integer;
+  Src: TCastleImage;
+  C: TVector4;
+  P: PVector3Byte;
+  F: TX3DField;
+begin
+  if not FAtlasOn then
+    Exit;
+  SetLength(Images, FAtlasNames.Count);
+  SetLength(FAtlasTiles, FAtlasNames.Count);
+  try
+    Biggest := 0;
+    for I := 0 to FAtlasNames.Count - 1 do
+    begin
+      Images[I] := LoadProfileImage(FAtlasNames[I]);
+      if Images[I] = nil then
+        Inc(LightAtlasMissing)
+      else
+        Biggest := Max(Biggest, Max(Integer(Images[I].Width), Integer(Images[I].Height)));
+    end;
+    { tiles of one size: the biggest image's, 32 to 256, all in 4096 }
+    T := 32;
+    while (T < Biggest) and (T < 256) do
+      T := T * 2;
+    Cols := Max(1, Ceil(Sqrt(FAtlasNames.Count)));
+    Rows := Max(1, (FAtlasNames.Count + Cols - 1) div Cols);
+    while (T > 16) and ((Cols * T > MaxAtlas) or (Rows * T > MaxAtlas)) do
+      T := T div 2;
+    FAtlasImage := TRGBImage.Create(Cols * T, Rows * T);
+    FAtlasImage.Clear(Vector4Byte(0, 0, 0, 255));
+    for I := 0 to FAtlasNames.Count - 1 do
+    begin
+      FAtlasTiles[I] := TVector4.Zero;
+      if Images[I] = nil then
+        Continue;
+      Col := I mod Cols;
+      Row := I div Cols;
+      if (Integer(Images[I].Width) <> T) or (Integer(Images[I].Height) <> T) then
+        Src := Images[I].MakeResized(T, T, riBilinear)
+      else
+        Src := Images[I];
+      try
+        { rows as they are: CGE's images (and textures) start at the
+          bottom; the shader flips Doom 3's t (0 is the image's top) }
+        for Y := 0 to T - 1 do
+        begin
+          P := FAtlasImage.PixelPtr(Col * T, Row * T + Y);
+          for X := 0 to T - 1 do
+          begin
+            C := Src.Colors[X, Y, 0];
+            if Src is TGrayscaleImage then
+              C := Vector4(C.X, C.X, C.X, 1);
+            P^.X := EnsureRange(Round(C.X * 255), 0, 255);
+            P^.Y := EnsureRange(Round(C.Y * 255), 0, 255);
+            P^.Z := EnsureRange(Round(C.Z * 255), 0, 255);
+            Inc(P);
+          end;
+        end;
+      finally
+        if Src <> Images[I] then
+          Src.Free;
+      end;
+      FAtlasTiles[I] := Vector4(Col * T / FAtlasImage.Width, Row * T / FAtlasImage.Height,
+        T / FAtlasImage.Width, T / FAtlasImage.Height);
+      Inc(LightAtlasCount);
+    end;
+  finally
+    for J := 0 to High(Images) do
+      Images[J].Free;
+  end;
+  LightAtlasWidth := FAtlasImage.Width;
+  LightAtlasHeight := FAtlasImage.Height;
+  LightAtlasTileSize := T;
+  for I := 0 to FAtlasPending.Count - 1 do
+  begin
+    F := FAtlasPending[I].Field('d3_light_atlas');
+    if (F is TSFNode) and (TSFNode(F).Value is TImageTextureNode) then
+      TImageTextureNode(TSFNode(F).Value).LoadFromImage(FAtlasImage, False, AtlasUrl);
+    F := FAtlasPending[I].Field('d3_light_atlas_inset');
+    if F is TSFFloat then
+      TSFFloat(F).Send(AtlasInset);
+  end;
+  FAtlasPending.Clear;
+end;
+
+function LightAtlasTile(const ImageName: String): TVector4;
+var
+  I: Integer;
+begin
+  Result := TVector4.Zero;
+  if FAtlasOn and (FAtlasNames <> nil) and FAtlasNames.Find(LowerCase(Trim(ImageName)), I) and
+     (I < Length(FAtlasTiles)) then
+    Result := FAtlasTiles[I];
+end;
+
+function SetLightTile(const Light: TAbstractLightNode; const Tile: TVector4): Boolean;
+var
+  F: TX3DField;
+begin
+  F := Light.Field('d3_light_tile_');
+  Result := F is TSFVec4f;
+  if Result then
+    TSFVec4f(F).Send(Tile);
+end;
+
+function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
+  const Uniforms: Boolean; const NoSpecular: Boolean = False;
+  const Atlas: Boolean = False): String;
+var
+  Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, ColorPlug, KeepSt: String;
 begin
   { renderLight_t::noSpecular: the light adds no highlights (the specular
     scale of the shared code is a per-light uniform, d3_light_spec_<N>) }
@@ -527,6 +765,34 @@ begin
     NormV := GlslFloat(Profile.Norm);
   end;
 
+  { the atlas: the tile's image (t flipped, a half texel in from its
+    edges) scales the color; the profile's projection is then 1 }
+  AtlasDecl := '';
+  ColorPlug := '';
+  KeepSt := '';
+  Projection := 'D3_PROFILE(' + ProjM + ', dist)';
+  if Atlas then
+  begin
+    AtlasDecl :=
+      'uniform sampler2D d3_light_atlas;' + LineEnding +
+      'uniform float d3_light_atlas_inset;' + LineEnding;
+    Decl := Decl +
+      'uniform vec4 d3_light_tile_' + N + ';' + LineEnding +
+      'vec2 d3_light_st_' + N + ';' + LineEnding;
+    Projection := '(d3_light_tile_' + N + '.z > 0.0 ? 1.0 : ' + Projection + ')';
+    KeepSt := '  d3_light_st_' + N + ' = st;' + LineEnding;
+    ColorPlug :=
+      'void PLUG_light_color_scale(inout vec3 color_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
+      '{' + LineEnding +
+      '  if (d3_light_tile_' + N + '.z > 0.0)' + LineEnding +
+      '  {' + LineEnding +
+      '    vec2 st = clamp(vec2(d3_light_st_' + N + '.x, 1.0 - d3_light_st_' + N + '.y),' + LineEnding +
+      '      vec2(d3_light_atlas_inset), vec2(1.0 - d3_light_atlas_inset));' + LineEnding +
+      '    color_scale *= texture2D(d3_light_atlas, d3_light_tile_' + N + '.xy + st * d3_light_tile_' + N + '.zw).rgb;' + LineEnding +
+      '  }' + LineEnding +
+      '}' + LineEnding;
+  end;
+
   { On OpenGLES all fragment shader parts are glued into one source: the
     Phong shader declares castle_vertex_eye, the EyeWorldSpace library
     castle_CameraInverseMatrix, and every light's effect is in it, so the
@@ -541,6 +807,7 @@ begin
     'varying vec4 castle_vertex_eye;' + LineEnding +
     '#endif' + LineEnding +
     'vec4 position_eye_to_world_space(vec4 position_eye);' + LineEnding +
+    AtlasDecl +
     '#endif' + LineEnding +
     '#ifndef D3_PROFILE' + LineEnding +
     '#define D3_PROFILE(m, x) (' +
@@ -557,6 +824,7 @@ begin
     '  vec2 st = p.xy / p.w;' + LineEnding +
     '  if (st.x < 0.0 || st.x > 1.0 || st.y < 0.0 || st.y > 1.0 || p.z < 0.0 || p.z > 1.0)' + LineEnding +
     '  { scale = 0.0; return; }' + LineEnding +
+    KeepSt +
     '  vec2 d2 = max(abs(st * 2.0 - 1.0), vec2(1e-6));' + LineEnding +
     '  float norm = ' + NormV + ';' + LineEnding +
     { round and square images without pow (most lights; the branch is
@@ -564,11 +832,37 @@ begin
     '  float dist = min(1.0, (norm > 15.0) ? max(d2.x, d2.y) :' + LineEnding +
     '    (abs(norm - 2.0) < 0.01) ? length(d2) :' + LineEnding +
     '    pow(pow(d2.x, norm) + pow(d2.y, norm), 1.0 / norm));' + LineEnding +
-    '  float projection = D3_PROFILE(' + ProjM + ', dist);' + LineEnding +
+    '  float projection = ' + Projection + ';' + LineEnding +
     '  float falloff = D3_PROFILE(' + FallM + ', p.z);' + LineEnding +
     '  scale *= projection * falloff;' + LineEnding +
     '}' + LineEnding +
+    ColorPlug +
     Spec;
+end;
+
+{ The effect all lights share (SetLightVolume): the code, and with the
+  atlas the atlas's fields (SharedUniforms, so equal effects of other
+  scenes and later map loads share its programs). }
+function NewSharedLightEffect(const Profile: TD3LightProfile): TEffectNode;
+var
+  Part: TEffectPartNode;
+begin
+  Result := TEffectNode.Create;
+  Result.Language := slGLSL;
+  Result.UniformMissing := umIgnore;
+  if FAtlasOn then
+  begin
+    Result.SharedUniforms := True;
+    Result.AddCustomField(TSFNode.Create(Result, True, 'd3_light_atlas',
+      [TAbstractTextureNode], AtlasTextureNode));
+    Result.AddCustomField(TSFFloat.Create(Result, True, 'd3_light_atlas_inset', AtlasInset));
+    if FAtlasImage = nil then
+      FAtlasPending.Add(Result);
+  end;
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := LightEffectCodeProfile('<Light>', Profile, True, False, FAtlasOn);
+  Result.SetParts([Part]);
 end;
 
 function CreateLightEffect(const Index: Integer; const M: TMatrix4;
@@ -633,8 +927,6 @@ end;
 procedure SetLightVolume(const Light: TAbstractLightNode; var Shared: TD3SharedLightEffects;
   const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile;
   const NoSpecular: Boolean = False);
-var
-  Part: TEffectPartNode;
 begin
   if not (SharedLightEffects and SharedLightEffectsAvailable) then
   begin
@@ -643,15 +935,7 @@ begin
   end;
   { one effect for all lights (kept in the first slot) }
   if Shared[lsRound, False] = nil then
-  begin
-    Shared[lsRound, False] := TEffectNode.Create;
-    Shared[lsRound, False].Language := slGLSL;
-    Shared[lsRound, False].UniformMissing := umIgnore;
-    Part := TEffectPartNode.Create;
-    Part.ShaderType := stFragment;
-    Part.Contents := LightEffectCodeProfile('<Light>', Profile, True);
-    Shared[lsRound, False].SetParts([Part]);
-  end;
+    Shared[lsRound, False] := NewSharedLightEffect(Profile);
   { the per-light uniforms of the shared code }
   Light.AddCustomField(TSFMatrix4f.Create(Light, True, 'd3_light_matrix_', M));
   Light.AddCustomField(TSFMatrix3f.Create(Light, True, 'd3_light_proj_',
@@ -661,6 +945,8 @@ begin
   Light.AddCustomField(TSFFloat.Create(Light, True, 'd3_light_norm_', Profile.Norm));
   if LightSpecularScaleAvailable then
     Light.AddCustomField(TSFFloat.Create(Light, True, 'd3_light_spec_', 1 - Ord(NoSpecular)));
+  if FAtlasOn then
+    Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_tile_', TVector4.Zero));
   Light.SetEffects([Shared[lsRound, False]]);
 end;
 
@@ -707,4 +993,8 @@ end;
 finalization
   FreeAndNil(TintCache);
   FreeAndNil(ProfileCache);
+  FreeAndNil(FAtlasNames);
+  FreeAndNil(FAtlasImage);
+  FreeAndNil(FAtlasOld);
+  FreeAndNil(FAtlasPending);
 end.

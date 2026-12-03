@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exact light images: the lights' projection images (grates, fan blades, colored windows) light the world as they are, instead of their measured radial profiles. A map's images are tiles of one atlas texture in the effect all lights share, each light's tile a per-light uniform (CGE change AI: `SharedUniforms` for light effects, the effect's texture bound for every shape), so a saved game's load still links almost no shader programs. The flashlight's image too. Console `r_lightImages 0|1` (env `CD3_LIGHT_IMAGES=0`) compares with the profiles.
+
 ## 0.14.0
 
 The retail games played by the bots with fewer deaths, and the formats they still lacked. Since 0.13.0: the port decodes Ogg Vorbis (no Vorbis DLLs; music and long loops streamed) and PK4 archives (no zlib) itself; Resurrection of Evil's x-ray windows and the envirosuit's HUD and head light; Doom 3's menu pages Load Game, Save Game and Options with key bindings and saved settings; soft particles, compressed normal maps and `nospecular` lights (CGE changes AF, AG, AH); hell1's guardian and its spawner; trigger volumes that ride with movers and joints; saved games that keep spawned entities, bindings and armed triggers; fight routes over lava, hurt walls and crushers (the Lost Mission's le_hell and le_hell_post without such deaths).

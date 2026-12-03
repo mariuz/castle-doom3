@@ -146,6 +146,10 @@ type
     NoShadows: Boolean;
     { "nospecular": no highlights from this light }
     NoSpecular: Boolean;
+    { the projection image (the light shader's stage map, '' = none) and
+      its tile in the light image atlas (zero: none, the profile) }
+    ProjectionImage: String;
+    Tile: TVector4;
     { Color scale of idLight::FadeIn / FadeOut (1 = full). }
     Fade: Single;
   end;
@@ -693,6 +697,10 @@ type
     { console r_noSpecular: "nospecular" lights honoured (the default) or
       with highlights like the others; returns how many lights changed }
     function SetNoSpecularLights(const Honoured: Boolean): Integer;
+    { console r_lightImages: the lights' projection images from the atlas
+      (the default, when the map has one) or their measured profiles;
+      returns how many lights changed }
+    function SetLightImages(const Exact: Boolean): Integer;
     property StaticModelCount: Integer read FStaticModelCount;
   end;
 
@@ -1585,11 +1593,13 @@ var
   ProjectionImage, FalloffImage: String;
   Profile: TD3LightProfile;
   Shape: TD3LightShape;
-  SharedCount, NoSpecularCount: Integer;
+  SharedCount, NoSpecularCount, TileCount: Integer;
 begin
   N := 0;
   { the lights' shared effects (all lights are in LightScene) }
   FillChar(FSharedLightEffects, SizeOf(FSharedLightEffects), 0);
+  { their projection images in one texture, when this CGE can }
+  LightAtlasClear;
   for E in FMapFile.Entities do
   begin
     if not SameText(E.ClassName_, 'light') then
@@ -1664,6 +1674,7 @@ begin
       if (not Projected) and Decls.HasDecl(dtMaterial, 'lights/defaultpointlight') then
         FalloffImage := Decls.Material('lights/defaultpointlight').LightFalloffImage;
     Profile := LightProfile(ProjectionImage, FalloffImage, Projected);
+    LightAtlasAdd(ProjectionImage);
 
     if LightVolumes then
     begin
@@ -1765,10 +1776,36 @@ begin
     FLights[N].NoShadows := E.BoolValue('noshadows') or
       ((Shader <> nil) and Shader.NoShadows);
     FLights[N].NoSpecular := E.BoolValue('nospecular');
+    FLights[N].ProjectionImage := ProjectionImage;
+    FLights[N].Tile := TVector4.Zero;
     FLights[N].Animated := (Shader <> nil) and Shader.StageColorAnimated;
     ApplyLightColor(N, LightShaderColor(N));
     Inc(N);
   end;
+  { the atlas, then each light's tile: its image's colors instead of the
+    profile and the tint }
+  { the flashlight's image too (TViewPlay.UpdateFlashlight) }
+  if D3Fs.FileExists('lights/flashlight5.tga') then
+    LightAtlasAdd('lights/flashlight5');
+  LightAtlasBuild;
+  if LightAtlasOn then
+  begin
+    TileCount := 0;
+    for I := 0 to N - 1 do
+    begin
+      FLights[I].Tile := LightAtlasTile(FLights[I].ProjectionImage);
+      if FLights[I].Tile.Z > 0 then
+        Inc(TileCount);
+    end;
+    SetLightImages(True);
+    WritelnLog('Doom3Level', 'Light images: %d images in a %d x %d atlas (tiles %d), %d of %d lights use them, %d images missing',
+      [LightAtlasCount, LightAtlasWidth, LightAtlasHeight, LightAtlasTileSize, TileCount, N, LightAtlasMissing]);
+  end else
+  if LightVolumes and not LightImagesAvailable then
+    WritelnLog('Doom3Level', 'Light images: measured profiles (not supported by this CGE)')
+  else
+  if LightVolumes then
+    WritelnLog('Doom3Level', 'Light images: measured profiles (r_lightImages 0)');
   SharedCount := 0;
   for Shape := Low(Shape) to High(Shape) do
     for Projected := False to True do
@@ -4639,6 +4676,31 @@ begin
     if FLights[I].NoSpecular and (FLights[I].Node <> nil) and
        SetLightSpecularScale(FLights[I].Node, 1 - Ord(Honoured)) then
       Inc(Result);
+end;
+
+function TDoom3Map.SetLightImages(const Exact: Boolean): Integer;
+var
+  I: Integer;
+  Use: Boolean;
+begin
+  Result := 0;
+  for I := 0 to High(FLights) do
+  begin
+    if (FLights[I].Node = nil) or (FLights[I].Tile.Z <= 0) then
+      Continue;
+    Use := Exact and LightAtlasOn;
+    if Use then
+      SetLightTile(FLights[I].Node, FLights[I].Tile)
+    else
+      SetLightTile(FLights[I].Node, TVector4.Zero);
+    { the image's colors are the tint (in the shader) }
+    if Use then
+      FLights[I].Tint := Vector3(1, 1, 1)
+    else
+      FLights[I].Tint := ProjectionTint(FLights[I].ProjectionImage);
+    ApplyLightColor(I, LightShaderColor(I));
+    Inc(Result);
+  end;
 end;
 
 function TDoom3Map.GetLightCount: Integer;
