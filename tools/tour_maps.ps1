@@ -9,10 +9,12 @@
 # For people who have Doom 3 data: it can't be bundled, so this can't run in CI.
 #
 # Usage (from the repository root, after "castle-engine compile"):
-#   .\tools\tour_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3"
-#   .\tools\tour_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Maps game/hell1 -Spots 20
-#   .\tools\tour_maps.ps1 -BasePath "F:\work\doom3-demo"
-#   .\tools\tour_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Route -OutDir playthrough
+#   .\tools\tour_maps.ps1 -BasePath doom3
+#   .\tools\tour_maps.ps1 -BasePath doom3 -Maps game/hell1 -Spots 20
+#   .\tools\tour_maps.ps1 -BasePath demo
+#   .\tools\tour_maps.ps1 -BasePath doom3 -Route -OutDir playthrough
+# -BasePath doom3, bfg or demo: the install in tools\local_paths.txt (see
+# tools\local_paths.ps1), or a folder.
 # -Route plays each map through instead (console "route all"): from the
 # start through every touch trigger and item, the nearest next, to the
 # trigger of its target_endlevel, in noclip and god mode (monsters see the
@@ -63,6 +65,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_paths.ps1")
+$BasePath = Resolve-BasePath $BasePath
 $Exe = Join-Path (Get-Location) "castle-doom3.exe"
 if (-not (Test-Path $Exe)) { throw "Run from the repository root after compiling (castle-doom3.exe not found)" }
 $Log = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"

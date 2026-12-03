@@ -4,9 +4,11 @@
 # data can't be bundled, so this can't run in CI.
 #
 # Usage (from the repository root, after "castle-engine compile"):
-#   .\tools\smoke_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3"
-#   .\tools\smoke_maps.ps1 -BasePath "F:\work\doom3-demo" -Maps game/demo_mars_city1
-#   .\tools\smoke_maps.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Game d3xp
+#   .\tools\smoke_maps.ps1 -BasePath doom3
+#   .\tools\smoke_maps.ps1 -BasePath demo -Maps game/demo_mars_city1
+#   .\tools\smoke_maps.ps1 -BasePath doom3 -Game d3xp
+# -BasePath doom3, bfg or demo: the install in tools\local_paths.txt (see
+# tools\local_paths.ps1), or a folder.
 # Without -Maps, the demo's 3 maps are loaded when <BasePath>\demo\demo00.pk4
 # exists, otherwise the full game's single player maps (a map missing from
 # the data shows as "(not loaded)"); with -Game d3xp (<BasePath>\d3xp over
@@ -22,6 +24,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_paths.ps1")
+$BasePath = Resolve-BasePath $BasePath
 $Exe = Join-Path (Get-Location) "castle-doom3.exe"
 if (-not (Test-Path $Exe)) { throw "Run from the repository root after compiling (castle-doom3.exe not found)" }
 $Log = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"

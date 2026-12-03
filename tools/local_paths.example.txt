@@ -1,0 +1,15 @@
+# This computer's paths for tools\*.ps1 (see tools\local_paths.ps1).
+# Copy this file to tools\local_paths.txt (not in git) and fill it in;
+# an environment variable CD3_<NAME> wins over a line here.
+
+# the 2004 game (its folder has base\ and d3xp\)
+DOOM3_BASE=C:\Games\DOOM 3
+# Doom 3 BFG Edition
+BFG_BASE=C:\Games\DOOM 3 BFG
+# the Doom 3 demo (its folder has demo\demo00.pk4)
+DEMO_BASE=C:\Games\doom3-demo
+# dhewm3 (github.com/dhewm/dhewm3) and the save path for its reference shots
+DHEWM3_EXE=C:\Games\dhewm3\dhewm3.exe
+DHEWM3_SHOTS=C:\Games\dhewm3_shots
+# Chocolate DOOM-3-BFG (github.com/klaussilveira/chocolate-doom3-bfg)
+CHOCOLATE_EXE=C:\Games\chocolate-doom3-bfg\build-mingw\Doom3BFG.exe

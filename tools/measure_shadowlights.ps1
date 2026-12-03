@@ -15,9 +15,11 @@
 # the start (setviewpos; e.g. "3848 -1216 299 0" in Mars City Underground).
 #
 # Usage (from the repository root, after "castle-engine compile"):
-#   .\tools\measure_shadowlights.ps1 -BasePath "F:\work\doom3-demo"
-#   .\tools\measure_shadowlights.ps1 -BasePath "F:\GogGalaxyGames\DOOM 3" -Maps game/alphalabs1 -Lights 1,2,4,8
-#   .\tools\measure_shadowlights.ps1 -BasePath "F:\work\doom3-demo" -Maps game/demo_mc_underground -ViewPos "3848 -1216 299 0"
+#   .\tools\measure_shadowlights.ps1 -BasePath demo
+#   .\tools\measure_shadowlights.ps1 -BasePath doom3 -Maps game/alphalabs1 -Lights 1,2,4,8
+#   .\tools\measure_shadowlights.ps1 -BasePath demo -Maps game/demo_mc_underground -ViewPos "3848 -1216 299 0"
+# -BasePath doom3, bfg or demo: the install in tools\local_paths.txt (see
+# tools\local_paths.ps1), or a folder.
 # Without -Maps, the demo's 3 maps are measured when <BasePath>\demo\demo00.pk4
 # exists, otherwise a few of the full game's maps.
 
@@ -33,6 +35,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_paths.ps1")
+$BasePath = Resolve-BasePath $BasePath
 $Exe = Join-Path (Get-Location) "castle-doom3.exe"
 if (-not (Test-Path $Exe)) { throw "Run from the repository root after compiling (castle-doom3.exe not found)" }
 $Log = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"
