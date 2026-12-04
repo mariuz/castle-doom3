@@ -327,6 +327,8 @@ type
     FShowHud, FAlwaysRun: Boolean;
     { Resurrection of Evil's envirosuit: the light on the head }
     FEnviroLight: TCastlePointLight;
+    { the envirosuit's muffled sound is on (SoundEngine.LowPass) }
+    FEnviroMuffled: Boolean;
     { its image in the light atlas ('' none) }
     FEnviroImage: String;
     { the muzzle flash light's shader (its images set) }
@@ -500,6 +502,8 @@ type
       get their tiles again: each map has its own atlas; the count set }
     function UpdateViewLightImages: Integer;
     procedure UpdateEnviroLight;
+    { the envirosuit muffles every sound while it is on, not in the menus }
+    procedure UpdateEnviroSound(const Muffled: Boolean);
     procedure UpdatePortalSky;
     { the HUD's tunnel vision and blood blobs from the game's damage }
     procedure UpdateDamageView;
@@ -1153,6 +1157,7 @@ begin
   { the menu covers it all: don't draw the world under it }
   MainViewport.Exists := False;
   ReleaseDemoKeys;
+  UpdateEnviroSound(False);
 end;
 
 procedure TViewPlay.Resume;
@@ -1179,6 +1184,7 @@ begin
   ReleaseDemoKeys;
   FreeEnvProbes;
   SetReverbEffect(nil, 'leaving the game');
+  UpdateEnviroSound(False);
   FreeAndNil(FPdaGui);
   FreeAndNil(FSwfPda);
   { freed with FreeAtStop }
@@ -3178,6 +3184,33 @@ begin
   if not (LightImages and LightAtlasOn) then
     Tile := TVector4.Zero;
   Result := SetLightTile(Flashlight.InternalLightNode, Tile);
+end;
+
+procedure TViewPlay.UpdateEnviroSound(const Muffled: Boolean);
+const
+  { Doom 3 BFG (idSoundEmitterLocal::UpdateHardware): while the envirosuit is
+    on, every voice is occluded by 0.5, a low-pass filter at 1000 / 0.5 =
+    2000 Hz (XAudio2's, OneOverQ 1); OpenAL's low-pass is a gain of the
+    frequencies above 5000 Hz, where that filter lets 0.17 through }
+  EnviroGainHF = 0.17;
+begin
+  if Muffled = FEnviroMuffled then
+    Exit;
+  FEnviroMuffled := Muffled;
+  {$if declared(SoundEngineLowPass)}
+  if Muffled and (GetEnvironmentVariable('CD3_ENVIRO_MUFFLE') <> '0') then
+    SoundEngine.LowPass := EnviroGainHF
+  else
+    SoundEngine.LowPass := 1;
+  if Muffled then
+    WritelnLog('GameViewPlay', 'Envirosuit sound muffled (low-pass, high frequencies %.2f%s)',
+      [SoundEngine.LowPass, Iff(SoundEngine.LowPassSupported, '', '; not supported by the sound device')])
+  else
+    WritelnLog('GameViewPlay', 'Envirosuit sound clear');
+  {$else}
+  if Muffled then
+    WritelnLog('GameViewPlay', 'Envirosuit sound: not muffled (this CGE has no SoundEngine.LowPass)');
+  {$endif}
 end;
 
 procedure TViewPlay.UpdateEnviroLight;
@@ -7739,6 +7772,7 @@ begin
   end;
   UpdateFlashlight;
   UpdateEnviroLight;
+  UpdateEnviroSound(FGame.EnviroSuitOn);
 
   Hud.Health := FGame.Health;
   if FGame.Airless or (FGame.AirPercent < 100) then

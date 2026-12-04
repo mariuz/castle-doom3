@@ -117,6 +117,7 @@ Doom 3 pushes the engine harder than most games: hundreds of lights per map, tho
 - shadows: shadow casters that aren't drawn (**G**), silhouettes kept across animation (**F**), casters and depth bounds per light (**S**), point light shadow maps in an atlas, with cascades (**B**, **R**), lights that reach only the shapes their volume touches and one shadow light rendered like several (**AC**: the slowest maps 40 to 100% faster);
 - shader programs: per-light data in a shared light effect (**K**), the shadowed pass sharing the lit pass's programs and preparing shapes with the scene's lights (**T**), lights sorted by their shader code and unused programs kept (**U**), effects with uniforms sharing a program when they opt in (**AD**);
 - modern rendering: several environment probes and irradiance volumes (**P**, `r_envProbes`), temporal anti-aliasing (**Q**, `r_taa`).
+- sound: a low-pass filter on every sound (**AJ**, `SoundEngine.LowPass`: the envirosuit's muffled sound).
 
 ---
 
@@ -244,7 +245,6 @@ The full list with details is [ROADMAP.md](docs/ROADMAP.md); the main open items
 - **Performance**: skinning on the GPU (BFG's meshes already have the layout), shader programs cached on disk, the remaining render stalls on a first play (`game/erebus5`), the slowest maps (caverns1, hell1) at 60 FPS.
 - **The fighting bot**: fewer deaths where it still gives up (le_enpro1, le_underground2, Resurrection of Evil's deltax), and the performance budgets measured on fight runs, not only on route walks.
 - **Doom 3 BFG**: its Flash HUD, PDA, menus, dialogs and new game intros (`.bswf`) show, but not multiplayer; its credits list is the port's own.
-- **Resurrection of Evil**: the envirosuit's muffled sound.
 - **Web build** (WebAssembly), as castle-doom and castle-quake2 have.
 - **Classic Doom 3** (the mod remaking Knee-Deep in the Dead): secrets, the intermission, Doom's pickups.
 - **Features from dhewm3** players expect, and **modern rendering from RBDOOM-3-BFG** last (PBR, baked indirect light, HDR, soft shadow maps).
