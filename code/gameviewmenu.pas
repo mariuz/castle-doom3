@@ -24,7 +24,7 @@ interface
 uses
   Classes, Generics.Collections,
   CastleUIControls, CastleControls, CastleKeysMouse, CastleSoundEngine,
-  Doom3Gui, Doom3Installs, Doom3DemoDownload, Doom3SwfMenu, Doom3SwfGL;
+  Doom3Gui, Doom3Installs, Doom3DemoDownload, Doom3SwfMenu, Doom3SwfIntro, Doom3SwfGL;
 
 type
   TViewMenu = class(TCastleView)
@@ -76,6 +76,14 @@ type
     FSwfMenu: TD3SwfMenu;
     FSwfMenuGL: TD3SwfGLControl;
     FSwfAfterClose: String;
+    { Doom 3 BFG's new game intro (doomintro.bswf...) before FIntroMap
+      starts; FIntroVoice: its voice, stopped with it }
+    FSwfIntro: TD3SwfIntro;
+    FIntroMap: String;
+    FIntroVoice: TCastlePlayingSound;
+    function StartSwfIntro(const AMapName: String): Boolean;
+    procedure EndSwfIntro;
+    procedure IntroSound(const ShaderName: String);
     procedure StartSwfMenu;
     procedure UpdateSwfMenu(const SecondsPassed: Single);
     procedure SwfMenuCommand(const Command: String);
@@ -294,6 +302,7 @@ begin
   FProgressBar := nil;
   FreeAndNil(FGui);
   FreeAndNil(FSwfMenu);
+  EndSwfIntro;
   FSwfMenuGL := nil;
   FSwfAfterClose := '';
   InGame := False;
@@ -750,7 +759,9 @@ begin
           Exit;
         end;
         WritelnLog('GameViewMenu', 'New game, skill %s', [Iff(Length(Words) > 2, Words[High(Words)], '1')]);
-        StartMap(Words[1]);
+        { idMenuScreen_Shell_Difficulty: the intro first }
+        if InGame or not StartSwfIntro(Words[1]) then
+          StartMap(Words[1]);
       end;
     'loadgame':
       if Length(Words) > 1 then
@@ -785,15 +796,104 @@ begin
   end;
 end;
 
+function SwfIntroGameType(const AMapName: String): Integer;
+var
+  I: Integer;
+begin
+  { the new game types' first maps (SwfMenuNewGameMap) }
+  for I := 0 to 2 do
+    if SameText(AMapName, SwfMenuNewGameMap(I)) then
+      Exit(I);
+  Result := -1;
+end;
+
+function TViewMenu.StartSwfIntro(const AMapName: String): Boolean;
+var
+  GameType: Integer;
+begin
+  Result := False;
+  GameType := SwfIntroGameType(AMapName);
+  if (GameType < 0) or (FSwfMenuGL = nil) or (GetEnvironmentVariable('CD3_SWF_INTRO') = '0') or
+     not D3Fs.FileExists(SwfIntroMovie(GameType)) then
+    Exit;
+  FSwfIntro := TD3SwfIntro.Create;
+  FSwfIntro.OnSound := @IntroSound;
+  if not FSwfIntro.Load(GameType) then
+  begin
+    WritelnWarning('GameViewMenu', 'Cannot load the intro "%s"', [SwfIntroMovie(GameType)]);
+    FreeAndNil(FSwfIntro);
+    Exit;
+  end;
+  FIntroMap := AMapName;
+  { idMenuHandler_Shell::ShowDoomIntro: the menu's sounds stop }
+  if FMusic <> nil then
+    FMusic.Stop;
+  { nothing of ours over it }
+  if FDataButton <> nil then
+    FDataButton.Exists := False;
+  if FClassicButton <> nil then
+    FClassicButton.Exists := False;
+  Result := True;
+end;
+
+procedure TViewMenu.EndSwfIntro;
+begin
+  if FSwfIntro <> nil then
+  begin
+    if FDataButton <> nil then
+      FDataButton.Exists := True;
+    if FClassicButton <> nil then
+      FClassicButton.Exists := True;
+  end;
+  FreeAndNil(FSwfIntro);
+  FIntroMap := '';
+  if FIntroVoice <> nil then
+    FIntroVoice.Stop;
+end;
+
+procedure TViewMenu.IntroSound(const ShaderName: String);
+var
+  Sound: TCastleSound;
+begin
+  { the voice can be stopped (a skip); the teletype's characters just play }
+  if not SameText(ShaderName, 'gui/doomintro') then
+  begin
+    PlayGuiSound(ShaderName);
+    Exit;
+  end;
+  Sound := GuiSound(ShaderName);
+  if Sound = nil then
+    Exit;
+  if FIntroVoice = nil then
+    FIntroVoice := TCastlePlayingSound.Create(Self);
+  FIntroVoice.Stop;
+  FIntroVoice.Sound := Sound;
+  SoundEngine.Play(FIntroVoice);
+end;
+
 procedure TViewMenu.UpdateSwfMenu(const SecondsPassed: Single);
 var
   P: TVector2;
   W, H: Integer;
+  MapAfter: String;
 begin
   if not SwfMenuShown then
     Exit;
   W := Round(Container.Width);
   H := Round(Container.Height);
+  if FSwfIntro <> nil then
+  begin
+    FSwfIntro.Update(SecondsPassed);
+    if FSwfIntro.Done then
+    begin
+      MapAfter := FIntroMap;
+      EndSwfIntro;
+      StartMap(MapAfter);
+      Exit;
+    end;
+    FSwfIntro.Movie.RecordDraws(W, H, FSwfMenuGL.List);
+    Exit;
+  end;
   P := Container.MousePosition;
   { a demo script clicks with F:click only }
   if (FDemo.Count = 0) and not DataPanelShown then
@@ -810,6 +910,7 @@ begin
     Exit;
   end;
   FSwfMenu.Movie.RecordDraws(W, H, FSwfMenuGL.List);
+  FSwfMenu.RecordDialog(W, H, FSwfMenuGL.List);
 end;
 
 procedure TViewMenu.SwfConsole(const Args: String);
@@ -824,11 +925,20 @@ begin
     Exit;
   end;
   Words := Args.Split([' '], TStringSplitOptions.ExcludeEmpty);
+  { "skip": the new game's intro ends now }
+  if (FSwfIntro <> nil) and (Length(Words) >= 1) and SameText(Words[0], 'skip') then
+    FSwfIntro.Skip
+  else
+  if FSwfIntro <> nil then
+    WritelnLog('GameViewMenu', 'Flash intro: %s', [FSwfIntro.Describe])
+  else
   if Length(Words) >= 2 then
     case LowerCase(Words[0]) of
       'screen': FSwfMenu.SelectScreen(Words[1]);
       'option': FSwfMenu.SelectOption(StrToIntDef(Words[1], -1));
       'focus': FSwfMenu.FocusOption(StrToIntDef(Words[1], -1));
+      { the shown dialog's option n }
+      'dialog': FSwfMenu.DialogSelect(StrToIntDef(Words[1], -1));
       'key':
         case LowerCase(Words[1]) of
           'up': FSwfMenu.Key(keyArrowUp);
@@ -1316,6 +1426,14 @@ begin
   Result := inherited Press(Event);
   if Result then
     Exit;
+  { the new game's intro: Escape skips it (Doom 3 BFG can't), the rest
+    waits }
+  if SwfMenuShown and (FSwfIntro <> nil) then
+  begin
+    if Event.IsKey(keyEscape) then
+      FSwfIntro.Skip;
+    Exit(True);
+  end;
   { F2: the data panel }
   if Event.IsKey(keyF2) then
   begin
@@ -1344,7 +1462,8 @@ begin
   if SwfMenuShown and (Event.EventType = itKey) then
   begin
     { Tab: our map list }
-    if Event.IsKey(keyTab) and not InGame then
+    if Event.IsKey(keyTab) and not InGame and
+       not ((FSwfMenu.Dialog <> nil) and FSwfMenu.Dialog.Active) then
     begin
       FSwfMenuGL.Exists := False;
       RootGroup.Exists := True;
