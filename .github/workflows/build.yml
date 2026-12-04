@@ -1,4 +1,5 @@
-# Native builds (Windows x86_64, Linux x86_64) using the Castle Game Engine
+# Native builds (Windows x86_64, Linux x86_64; macOS aarch64 and x86_64 on
+# GitHub's macOS runners, job build-macos) using the Castle Game Engine
 # Docker image with FPC and cross-compilers, but no engine ("cge-none"):
 # tools/ci_cge.sh gets Castle Game Engine and builds its build tool: the
 # doom3-port branch of mariuz/castle-engine (CGE master with the pull requests
@@ -58,6 +59,76 @@ jobs:
           name: castle-doom3-linux
           path: "*-linux-x86_64.tar.gz"
           if-no-files-found: error
+
+  # macOS: one runner per CPU (the FPC that castle-build-ci installs compiles
+  # for the runner's own CPU only, so no universal binary); the package is
+  # the .app zipped (castle-doom3-<version>-darwin-<cpu>.zip), unsigned.
+  build-macos:
+    name: Package macOS (${{ matrix.cpu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            cpu: aarch64
+          - runner: macos-15-intel
+            cpu: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FPC (castle-build-ci)
+        run: |
+          brew install gnu-sed coreutils
+          cd "${RUNNER_TEMP}"
+          git clone https://github.com/castle-engine/castle-build-ci.git --depth=1 --single-branch --branch=master
+          castle-build-ci/setup_castle_engine --install-castle-engine=false --os=darwin --cpu=${{ matrix.cpu }}
+
+      - name: Get Castle Game Engine (doom3-port branch)
+        run: bash tools/ci_cge.sh
+
+      - name: Show versions
+        run: |
+          castle-engine --version
+          fpc -iV
+          fpc -iTP
+
+      - name: Package macOS (${{ matrix.cpu }})
+        run: castle-engine package --os=darwin --cpu=${{ matrix.cpu }} --mode=release --verbose
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: castle-doom3-macos-${{ matrix.cpu }}
+          path: "*-darwin-${{ matrix.cpu }}.zip"
+          if-no-files-found: error
+
+      # Not required yet: whether the runners' virtual GPUs give OpenGL 4.1
+      # core to a windowed app is to be seen; the log and screenshots are kept.
+      - name: Autotest (test level and menu)
+        continue-on-error: true
+        run: |
+          set -u
+          castle-engine compile --os=darwin --cpu=${{ matrix.cpu }} --mode=release
+          mkdir -p test_output
+          status=0
+          gtimeout 300 ./castle-doom3 --mute --autotest testmap test_output/start --demo "W:3,S,T:-45,S,Q" > test_output/start.log 2>&1 || status=$?
+          tail -n 60 test_output/start.log
+          gtimeout 300 ./castle-doom3 --mute --autotest MENU test_output/menu --demo "W:2,S,Q" > test_output/menu.log 2>&1 || status=$?
+          tail -n 20 test_output/menu.log
+          ls -l test_output
+          grep -q "Screenshot" test_output/start.log || { echo "::warning::macOS ${{ matrix.cpu }}: the test level took no screenshot"; status=1; }
+          if grep -q "Exception\|shader not compiled" test_output/start.log test_output/menu.log; then echo "::warning::macOS ${{ matrix.cpu }}: exception or shader error"; status=1; fi
+          exit $status
+
+      - name: Upload macOS autotest output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autotest-macos-${{ matrix.cpu }}
+          path: test_output/
+          if-no-files-found: ignore
 
   autotest:
     name: Tests and autotest (Linux, Mesa software OpenGL)
@@ -312,7 +383,7 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build-native
+    needs: [build-native, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -320,6 +391,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: castle-doom3-*
           merge-multiple: true
           path: packages
       - name: List packages

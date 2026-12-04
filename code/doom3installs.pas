@@ -333,6 +333,9 @@ begin
     Home := GetUserDir;
     Steams.Add(Home + '.steam/steam');
     Steams.Add(Home + '.local/share/Steam');
+    {$ifdef DARWIN}
+    Steams.Add(Home + 'Library/Application Support/Steam');
+    {$endif}
     {$endif}
     for P in Steams do
     begin
