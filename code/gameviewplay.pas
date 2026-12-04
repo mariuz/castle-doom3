@@ -11,7 +11,7 @@ uses
   CastleVectors, CastleUIControls, CastleControls, CastleKeysMouse, CastleViewport,
   CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages,
   Doom3Level, Doom3World, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
-  Doom3GuiGL, Doom3SwfHud, Doom3SwfGL;
+  Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL;
 
 type
   { d3xp's portal sky (idPlayerView::SingleView renders it before the
@@ -476,6 +476,7 @@ type
     procedure UpdatePdaGui(const SecondsPassed: Single);
     procedure UpdateHudGui(const SecondsPassed: Single);
     procedure FreeHudGui;
+    procedure ConsoleSwfDump(const Args: String);
     procedure HandleConsoleCommand(const Cmd, Args: String);
     { fire the weapon: Once from a demo script, else the button is held }
     procedure Fire(const Once: Boolean);
@@ -3161,6 +3162,46 @@ begin
     Result := '(none)';
 end;
 
+procedure TViewPlay.ConsoleSwfDump(const Args: String);
+var
+  Movie: TD3Swf;
+  FileName, Rest: String;
+  P: Integer;
+begin
+  P := Pos(' ', Args);
+  if P = 0 then
+  begin
+    FileName := Args;
+    Rest := '';
+  end else
+  begin
+    FileName := Copy(Args, 1, P - 1);
+    Rest := Trim(Copy(Args, P + 1, MaxInt));
+  end;
+  if FileName = '' then
+  begin
+    Console.Print('swfdump <generated/swf/name.bswf> [depth] [sprite names]');
+    Exit;
+  end;
+  if Pos('/', FileName) = 0 then
+    FileName := 'generated/swf/' + FileName;
+  if ExtractFileExt(FileName) = '' then
+    FileName := FileName + '.bswf';
+  Movie := TD3Swf.Create;
+  try
+    if not Movie.Load(FileName) then
+    begin
+      Console.Print('swfdump: no movie ' + FileName);
+      Exit;
+    end;
+    Movie.Update(0);
+    LogSwfSprites(Movie, Rest);
+    Console.Print(Format('swfdump: %s, %d dictionary entries (sprites in the log)', [FileName, Movie.DictCount]));
+  finally
+    Movie.Free;
+  end;
+end;
+
 procedure TViewPlay.HandleConsoleCommand(const Cmd, Args: String);
 var
   Maps: TStringList;
@@ -3904,6 +3945,12 @@ begin
         [Iff(FUseSwfHud, '1', '0'), FSwfRecords, FSwfRecordSeconds / FSwfRecords * 1000]))
     else
       Console.Print('g_swfHud ' + Iff(FUseSwfHud, '1', '0') + ' (generated/swf/hud.bswf when the data has it)');
+  end else
+  if Cmd = 'swfdump' then
+  begin
+    { any Doom 3 BFG Flash movie's sprites into the log after its first
+      frame: "swfdump <file.bswf> [depth] [name...]" }
+    ConsoleSwfDump(Trim(Args));
   end else
   if Cmd = 'g_hudgui' then
   begin

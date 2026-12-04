@@ -178,6 +178,16 @@ begin
     for I := 0 to List.VertexCount - 1 do
       MinX := Min(MinX, List.Vertices[I].Position.X);
     CheckNear(100 + 20, MinX, 'Flash: scaled by the height, centered');
+    { idSWF::HitTest: a mouse target's shapes under the point }
+    Check(Movie.HitTest(20, 30, 100, 100) = nil, 'Flash: no mouse target, no hit');
+    Movie.Root.MouseTarget := True;
+    Check(Movie.HitTest(25, 28, 100, 100) = Movie.Root, 'Flash: the square hits its mouse target');
+    Check(Movie.HitTest(50, 50, 100, 100) = nil, 'Flash: beside the square, no hit');
+    Check(Movie.HitTest(150, 56, 400, 200) = Movie.Root, 'Flash: hit on a bigger screen, scaled and centered');
+    Check(Movie.HitTest(20, 30, 400, 200) = nil, 'Flash: the bars beside the movie hit nothing');
+    CheckNear(20, Movie.ScreenToMovie(140, 60, 400, 200).X, 'Flash: the screen point in the movie, x');
+    CheckNear(30, Movie.ScreenToMovie(140, 60, 400, 200).Y, 'Flash: the screen point in the movie, y');
+    Movie.Root.MouseTarget := False;
 
     Panel.SetVisible(True);
     Movie.Root.StopFrame('gone');

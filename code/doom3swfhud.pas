@@ -73,6 +73,9 @@ type
     procedure LogSprites(const Args: String);
   end;
 
+{ a movie's sprites into the log: Args "[depth] [name name...]" }
+procedure LogSwfSprites(const Movie: TD3Swf; const Args: String);
+
 implementation
 
 uses
@@ -148,6 +151,11 @@ begin
 end;
 
 procedure TD3SwfHud.LogSprites(const Args: String);
+begin
+  LogSwfSprites(FMovie, Args);
+end;
+
+procedure LogSwfSprites(const Movie: TD3Swf; const Args: String);
 var
   Parts, Lines: TStringList;
   Depth: Integer;
@@ -175,17 +183,17 @@ begin
         Path[High(Path)] := Parts[I];
       end;
     if Length(Path) > 0 then
-      Start := FMovie.Nested(Path)
+      Start := Movie.Nested(Path)
     else
-      Start := FMovie.Root;
+      Start := Movie.Root;
     if Start = nil then
     begin
-      WritelnLog('Doom3SwfHud', 'Flash HUD: no sprite "%s"', [Args]);
+      WritelnLog('Doom3SwfHud', 'Flash movie "%s": no sprite "%s"', [Movie.Path, Args]);
       Exit;
     end;
     Start.Describe(Lines, '  ', Depth);
-    WritelnLog('Doom3SwfHud', 'Flash HUD sprites (%s, frame %d of %d):' + LineEnding + '%s',
-      [Args, Start.CurrentFrame, Start.Def.FrameCount, Lines.Text]);
+    WritelnLog('Doom3SwfHud', 'Flash movie "%s" sprites (%s, frame %d of %d):' + LineEnding + '%s',
+      [Movie.Path, Args, Start.CurrentFrame, Start.Def.FrameCount, Lines.Text]);
   finally
     Parts.Free;
     Lines.Free;
