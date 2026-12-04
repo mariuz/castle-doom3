@@ -189,6 +189,11 @@ begin
     CheckNear(30, Movie.ScreenToMovie(140, 60, 400, 200).Y, 'Flash: the screen point in the movie, y');
     Movie.Root.MouseTarget := False;
 
+    { idSWFSpriteInstance::SetScale's x part (the menu bar's highlights) }
+    Panel.SetXScale(0.5);
+    CheckNear(0.5, Panel.Entry.Matrix.XX, 'Flash: SetXScale scales across');
+    CheckNear(0, Panel.Entry.Matrix.YX, 'Flash: SetXScale keeps no rotation');
+    Panel.SetXScale(1);
     Panel.SetVisible(True);
     Movie.Root.StopFrame('gone');
     CheckEquals(2, Movie.Root.CurrentFrame, 'Flash: a frame by its label');
