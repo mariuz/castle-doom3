@@ -67,7 +67,9 @@ function FindRunArchive(const Stream: TStream): Int64;
 implementation
 
 uses
-  {$ifdef MSWINDOWS} Windows, WinInet, {$else} fphttpclient, opensslsockets, {$endif}
+  {$if defined(MSWINDOWS)} Windows, WinInet,
+  {$elseif defined(DARWIN)} Process,
+  {$else} fphttpclient, opensslsockets, {$endif}
   ZStream, Md5, CastleLog;
 
 const
@@ -355,7 +357,7 @@ begin
   Terminate;
 end;
 
-{$ifdef MSWINDOWS}
+{$if defined(MSWINDOWS)}
 procedure TD3DemoDownload.Download(const FileName: String);
 var
   Net, Url: HINTERNET;
@@ -414,6 +416,56 @@ begin
     end;
   finally
     InternetCloseHandle(Net);
+  end;
+end;
+{$elseif defined(DARWIN)}
+{ macOS: the system's curl. FPC's opensslsockets would load the unversioned
+  libcrypto.dylib, and macOS aborts a process that does. }
+procedure TD3DemoDownload.Download(const FileName: String);
+var
+  Curl: TProcess;
+  Size: Int64;
+  Info: TSearchRec;
+begin
+  Curl := TProcess.Create(nil);
+  try
+    Curl.Executable := '/usr/bin/curl';
+    Curl.Parameters.Add('--location');
+    Curl.Parameters.Add('--fail');
+    Curl.Parameters.Add('--silent');
+    Curl.Parameters.Add('--show-error');
+    Curl.Parameters.Add('--output');
+    Curl.Parameters.Add(FileName);
+    Curl.Parameters.Add(FUrl);
+    Curl.Options := [poNoConsole];
+    Curl.Execute;
+    while Curl.Running do
+    begin
+      if Terminated then
+      begin
+        Curl.Terminate(1);
+        Exit;
+      end;
+      Size := 0;
+      if FindFirst(FileName, faAnyFile, Info) = 0 then
+      try
+        Size := Info.Size;
+      finally
+        SysUtils.FindClose(Info);
+      end;
+      SetProgress(Size, 0);
+      Sleep(200);
+    end;
+    if Curl.ExitCode <> 0 then
+      raise Exception.CreateFmt('Download of %s failed (curl exit code %d)', [FUrl, Curl.ExitCode]);
+    if FindFirst(FileName, faAnyFile, Info) = 0 then
+    try
+      SetProgress(Info.Size, 0);
+    finally
+      SysUtils.FindClose(Info);
+    end;
+  finally
+    Curl.Free;
   end;
 end;
 {$else}

@@ -8,7 +8,7 @@ It reads Doom 3's own file formats at runtime: PK4 archives, `.proc` render geom
 
 - 📖 **[Architecture & Engine Mapping](docs/ARCHITECTURE.md)**
 - 🗺️ **[Doom 3 Comparison & Roadmap](docs/ROADMAP.md)**
-- 📝 **[Changelog](docs/CHANGELOG.md)** · **[Releases](https://github.com/mariuz/castle-doom3/releases)** (Windows, Linux)
+- 📝 **[Changelog](docs/CHANGELOG.md)** · **[Releases](https://github.com/mariuz/castle-doom3/releases)** (Windows, Linux, macOS)
 - 🔍 Comparisons: **[with dhewm3](docs/DHEWM3_COMPARISON.md)** (the 2004 game) · **[with Chocolate DOOM-3-BFG](docs/CHOCOLATE_COMPARISON.md)** (the BFG Edition)
 
 ## Status
@@ -163,6 +163,10 @@ castle-engine compile --mode=release
 ```
 
 Audio needs `OpenAL32.dll` (from `C:\castle-engine\bin`) next to the exe; `castle-engine package` bundles it.
+
+### macOS
+
+The releases have a `.app` per CPU: `castle-doom3-<version>-darwin-aarch64.zip` (Apple Silicon) and `-darwin-x86_64.zip` (Intel), built by CI on GitHub's macOS runners (`castle-engine package --os=darwin --cpu=aarch64`). The app isn't signed: the first time, Finder says it is from an unidentified developer; right-click (Control-click) it, choose **Open**, then **Open** again (or System Settings, Privacy & Security, **Open Anyway**); `xattr -dr com.apple.quarantine castle-doom3.app` does the same from a terminal. Its log, saves and settings are in `~/.config/castle-doom3/` (FPC's config folder on macOS), the downloaded demo in `~/.config/castle-doom3/demo/`. The title menu's data panel finds Steam's libraries in `~/Library/Application Support/Steam` and downloads the demo with the system's `curl`; for other data run `castle-doom3.app/Contents/MacOS/castle-doom3 -basepath "<Doom 3 dir>"`. macOS gives OpenGL 4.1 core at most (CGE asks for the core profile there), so the depth bounds test and the parallel shader compile stay off; the system's OpenAL has no EFX, so no reverb and no envirosuit muffling.
 
 ### Game data
 
