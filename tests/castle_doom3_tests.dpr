@@ -14,7 +14,7 @@ uses
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
-  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Swf, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
+  Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Swf, Doom3SwfMenu, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
 
 var
@@ -10124,6 +10124,7 @@ begin
   TestBfgCompressedDds;
   TestSwf;
   TestSwfNatives;
+  TestSwfMenuSettings;
   TestInstallsAndDemoExtract;
   TestSettings;
   TestPowerups;

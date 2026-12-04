@@ -651,6 +651,9 @@ begin
     Exit;
   end;
   FSwfMenu.OnCommand := @SwfMenuCommand;
+  FSwfMenu.DefaultFov := Iff(D3BfgLook, 80, 90);
+  { the settings pages change the settings like Doom 3's menu GUI }
+  OnGuiCvarChanged := @GuiCvarChanged;
   FillSwfSaves;
   FSwfMenu.Open(InGame and ViewPlay.PlayerDead);
   FSwfMenuGL := TD3SwfGLControl.Create(FreeAtStop);
@@ -767,6 +770,12 @@ begin
       end;
     'exit': QuitGame;
     'quit': Application.Terminate;
+    'binds':
+      begin
+        FSettingsSaveIn := 0.5;
+        if InGame then
+          ViewPlay.ApplySettings('binds');
+      end;
     else
       if FNotSupported.IndexOf('swf ' + LowerCase(Words[0])) < 0 then
       begin
@@ -829,6 +838,9 @@ begin
           'enter': FSwfMenu.Key(keyEnter);
           else FSwfMenu.Key(keyEscape);
         end;
+      { the key (Doom 3's name: T, MOUSE2, ESCAPE...) the bindings page
+        waits for }
+      'bindkey': FSwfMenu.BindKey(Words[1]);
       'click':
         if Length(Words) >= 3 then
         begin
@@ -1321,6 +1333,13 @@ begin
         ShowDataPanel(False);
     end;
     Exit(Event.EventType = itKey);
+  end;
+  { the Flash bindings page waits for a key or a mouse button }
+  if SwfMenuShown and FSwfMenu.BindWaiting then
+  begin
+    if D3KeyName(Event) <> '' then
+      FSwfMenu.BindKey(D3KeyName(Event));
+    Exit(True);
   end;
   if SwfMenuShown and (Event.EventType = itKey) then
   begin

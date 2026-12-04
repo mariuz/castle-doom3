@@ -19,7 +19,7 @@ It reads Doom 3's own file formats at runtime: PK4 archives, `.proc` render geom
 - a **fighting bot** plays them mortal: it picks weapons, fights, dodges projectiles, keeps out of lava and crushers, saves and loads on death (Lost Mission, 0.14.0: 399 kills and 17 deaths over the 8 maps, le_hell and le_hell_post without a death to lava, hurt walls or stompers);
 - views are shot at the same places in **dhewm3** and **Chocolate DOOM-3-BFG** and compared (mean brightness within about 5%).
 
-Data: the free Doom 3 demo (the title menu can download it), Doom 3 / Resurrection of Evil (GOG, Steam, CD) and the Doom 3 BFG Edition, whose binary `.resources` containers are read too. Doom 3's own HUD, main menu (New Game, Load / Save Game, Options with key bindings) and PDA show when the data has them; BFG's Flash menus and Bink videos don't, so the port's own HUD and menu take their place there.
+Data: the free Doom 3 demo (the title menu can download it), Doom 3 / Resurrection of Evil (GOG, Steam, CD) and the Doom 3 BFG Edition, whose binary `.resources` containers are read too. Doom 3's own HUD, main menu (New Game, Load / Save Game, Options with key bindings) and PDA show when the data has them; so do BFG's Flash HUD, PDA and menus (with their settings pages) and its Bink videos.
 
 What's next is in **[TODO](#todo)** below.
 
@@ -243,7 +243,7 @@ The full list with details is [ROADMAP.md](docs/ROADMAP.md); the main open items
 - **Exact light images**: Doom 3's projection and falloff images as textures of the light effect (needs CGE change C) instead of the profiles measured at load.
 - **Performance**: skinning on the GPU (BFG's meshes already have the layout), shader programs cached on disk, the remaining render stalls on a first play (`game/erebus5`), the slowest maps (caverns1, hell1) at 60 FPS.
 - **The fighting bot**: fewer deaths where it still gives up (le_enpro1, le_underground2, Resurrection of Evil's deltax), and the performance budgets measured on fight runs, not only on route walks.
-- **Doom 3 BFG**: its Flash menus, HUD and PDA (`.bswf`) aren't read; the port's own take their place.
+- **Doom 3 BFG**: its Flash HUD, PDA and menus (`.bswf`) show, but not its new game intro movies, dialogs (the quit and overwrite questions) or multiplayer; its credits list is the port's own.
 - **Resurrection of Evil**: the envirosuit's muffled sound.
 - **Web build** (WebAssembly), as castle-doom and castle-quake2 have.
 - **Classic Doom 3** (the mod remaking Knee-Deep in the Dead): secrets, the intermission, Doom's pickups.

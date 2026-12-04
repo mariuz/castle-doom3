@@ -19,10 +19,20 @@
   like UpdateBGState. On PC the title's root screen is the "pcBar" menu bar
   (Campaign, Multiplayer, Settings, Credits, Quit).
 
+  The settings pages (MenuScreen_Shell_Controls, _GameOptions,
+  _SystemOptions, _Bindings, MenuWidget_ControlButton): an option's "type"
+  sprite shows its kind (a button, a slider bar, a value, a switch), the
+  value is in "sliderText" or the bar's frame, btnLess / btnMore and the
+  left / right keys change it. They edit this port's settings (GuiCvars
+  through SetGuiCvar, the key bindings of Doom3Settings). The credits
+  (MenuScreen_Shell_Credits) roll 16 lines at a time: the movie calls
+  updateCredits when a roll ends. Doom 3 BFG's own list of names is in its
+  source code, not its data: this port's credits roll instead.
+
   What the menu asks of the game goes to OnCommand: "resume", "newgame
   <map> <skill>", "loadgame <save>", "savegame <save>" (an empty name: a
-  new save), "exit" (the title menu), "quit", "settings <page>",
-  "credits", "multiplayer".
+  new save), "exit" (the title menu), "quit", "binds" (the key bindings
+  changed), "multiplayer".
 }
 unit Doom3SwfMenu;
 
@@ -48,6 +58,13 @@ type
       TOption = record
         Text, Desc, Action: String;
         Disabled: Boolean;
+        { idMenuWidget_ControlButton's optionType (OkButton...) and the
+          setting it shows (ControlValue) }
+        Kind: Integer;
+        Setting: String;
+        { the bindings: a heading row (no command), the keys }
+        Heading: Boolean;
+        Keys: String;
       end;
     const
       ScRoot = 0;
@@ -57,7 +74,17 @@ type
       ScLoad = 4;
       ScSave = 5;
       ScSettings = 6;
-      ScreenCount = 7;
+      ScControls = 7;
+      ScGameOptions = 8;
+      ScSystem = 9;
+      ScBindings = 10;
+      ScCredits = 11;
+      ScreenCount = 12;
+      { OPTION_BUTTON_TEXT, OPTION_SLIDER_BAR, _TEXT, _TOGGLE }
+      OkButton = 0;
+      OkBar = 1;
+      OkText = 2;
+      OkToggle = 3;
       TrSimple = 0;
       TrAdvance = 1;
       TrBack = 2;
@@ -65,6 +92,9 @@ type
       KindOption = 1;
       KindBar = 2;
       KindBack = 3;
+      KindLess = 4;
+      KindMore = 5;
+      KindRestore = 6;
       BarSlots = 6;
     var
       FMovie: TD3Swf;
@@ -84,8 +114,20 @@ type
       FSaveNames, FSaveTitles, FSaveInfos: TStringList;
       FOnCommand: TSwfMenuCommandEvent;
       FHelpText: String;
+      FBindWait, FIgnoreUntilUp: Boolean;
+      FBindCommand: String;
+      FCreditIndex: Integer;
+      FDefaultFov: Integer;
     procedure Ignore(const Movie: TD3Swf; const Args: TSwfValueArray);
     procedure CloseMenu(const Movie: TD3Swf; const Args: TSwfValueArray);
+    procedure UpdateCreditsNative(const Movie: TD3Swf; const Args: TSwfValueArray);
+    procedure UpdateCredits;
+    procedure UpdateBindings;
+    { the setting's value shown (a text or a switch), the bar's 0..100 }
+    function ControlValue(const Setting: String): String;
+    function ControlPercent(const Setting: String): Single;
+    { the focused / an option's setting one step (Dir -1 or 1) }
+    procedure Adjust(const Index, Dir: Integer);
     procedure GetPlatform(const Movie: TD3Swf; const Args: TSwfValueArray);
     function Target(const Code: Integer): TTarget;
     procedure Bind(const Sp: TSwfSpriteInstance; const Code: Integer);
@@ -128,11 +170,19 @@ type
     procedure Mouse(const X, Y: Single; const Width, Height: Integer; const Down: Boolean);
     { a key pressed; False when the menu doesn't use it }
     function Key(const K: TKey): Boolean;
+    { the bindings page waits for a key (BindKey) }
+    property BindWaiting: Boolean read FBindWait;
+    { Doom 3's name of the key (D3KeyName) pressed while BindWaiting: it
+      runs the command from now on (again: it doesn't any more);
+      BACKSPACE takes the command's keys away, ESCAPE leaves them }
+    procedure BindKey(const KeyName: String);
+    { g_fov's value when the setting is 0 (the look's default) }
+    property DefaultFov: Integer read FDefaultFov write FDefaultFov;
     { the saved games, newest first: the names, the titles shown, the
       details (the date and the map) }
     procedure SetSaves(const Names, Titles, Infos: TStrings);
     { a screen by its name (root, campaign, newgame, difficulty, load, save,
-      settings), an option of the shown screen, the bar's (title root) }
+      settings, controls, gameoptions, system, bindings, credits), an option of the shown screen, the bar's (title root) }
     function SelectScreen(const AName: String): Boolean;
     procedure SelectOption(const Index: Integer);
     procedure FocusOption(const Index: Integer);
@@ -148,11 +198,109 @@ type
   StartGame): 0 Doom 3, 1 Resurrection of Evil, 2 the Lost Mission }
 function SwfMenuNewGameMap(const GameType: Integer): String;
 
+{ The settings pages' bars (0..100) and this port's settings:
+  idMenuScreen_Shell_SystemOptions' volume (the square of the loudness, 0:
+  s_volume_dB -40, ApplySoundVolume's silence) and _Controls' mouse speed
+  (in_mouseSpeed 0.25..4, our sensitivity / 5) }
+function SwfVolumePercent(const Db: Single): Single;
+function SwfVolumeDb(const Percent: Single): Single;
+function SwfSensitivityPercent(const Sensitivity: Single): Single;
+function SwfSensitivity(const Percent: Single): Single;
+
 implementation
 
 uses
   Math, CastleLog, CastleUtils,
-  Doom3Decls;
+  Doom3Decls, Doom3Gui, Doom3Settings;
+
+type
+  TBindRow = record
+    Display, Bind: String;
+  end;
+
+const
+  { MenuScreen_Shell_Bindings' keyboardBinds with this port's commands
+    (Doom3Settings, TViewPlay.RunBind): its weapon impulses are the
+    player def's slots like Doom 3 BFG's ("#str_02114" says Next Weapon,
+    _impulse14), the flashlight is _impulse11; no chat }
+  BindRows: array [0..35] of TBindRow = (
+    (Display: '#str_02090'; Bind: ''),
+    (Display: '#str_02100'; Bind: '_forward'),
+    (Display: '#str_02101'; Bind: '_back'),
+    (Display: '#str_02102'; Bind: '_moveLeft'),
+    (Display: '#str_02103'; Bind: '_moveRight'),
+    (Display: '#str_02104'; Bind: '_moveUp'),
+    (Display: '#str_02105'; Bind: '_moveDown'),
+    (Display: '#str_02106'; Bind: '_left'),
+    (Display: '#str_02107'; Bind: '_right'),
+    (Display: '#str_02109'; Bind: '_speed'),
+    (Display: '#str_02095'; Bind: ''),
+    (Display: '#str_02112'; Bind: '_attack'),
+    (Display: '#str_02114'; Bind: '_impulse14'),
+    (Display: '#str_02113'; Bind: '_impulse15'),
+    (Display: '#str_02115'; Bind: '_impulse13'),
+    (Display: '#str_swf_action_use'; Bind: '_use'),
+    (Display: '#str_02116'; Bind: '_lookUp'),
+    (Display: '#str_02117'; Bind: '_lookDown'),
+    (Display: '#str_02121'; Bind: '_impulse19'),
+    (Display: '#str_02093'; Bind: ''),
+    (Display: '#str_00100177'; Bind: '_impulse0'),
+    (Display: '#str_00100178'; Bind: '_impulse2'),
+    (Display: '#str_00100179'; Bind: '_impulse3'),
+    (Display: '#str_00100180'; Bind: '_impulse5'),
+    (Display: '#str_00100181'; Bind: '_impulse6'),
+    (Display: '#str_00100182'; Bind: '_impulse7'),
+    (Display: '#str_00100183'; Bind: '_impulse8'),
+    (Display: '#str_00100184'; Bind: '_impulse9'),
+    (Display: '#str_00100185'; Bind: '_impulse10'),
+    (Display: '#str_swf_soulcube_artifact'; Bind: '_impulse12'),
+    (Display: '#str_00100187'; Bind: '_impulse11'),
+    (Display: '#str_04065'; Bind: ''),
+    (Display: '#str_04067'; Bind: 'savegame quick'),
+    (Display: '#str_04068'; Bind: 'loadgame quick'),
+    (Display: '#str_04069'; Bind: 'screenshot'),
+    (Display: 'Show FPS'; Bind: 'togglefps')
+  );
+
+type
+  TCreditRow = record
+    { 3 the heading, 2 a subheading, 1 a title, 0 an entry }
+    Kind: Integer;
+    Text: String;
+  end;
+
+const
+  { this port's credits (Doom 3 BFG's list of names is in its source code,
+    not in its data) }
+  CreditRows: array [0..23] of TCreditRow = (
+    (Kind: 3; Text: 'CASTLE DOOM 3'),
+    (Kind: -1; Text: ''),
+    (Kind: 2; Text: 'DOOM 3 ON CASTLE GAME ENGINE'),
+    (Kind: -1; Text: ''),
+    (Kind: 1; Text: 'Programming'),
+    (Kind: 0; Text: 'Castle Doom 3 developers'),
+    (Kind: -1; Text: ''),
+    (Kind: 1; Text: 'Engine'),
+    (Kind: 0; Text: 'Castle Game Engine'),
+    (Kind: 0; Text: 'Michalis Kamburelis and contributors'),
+    (Kind: -1; Text: ''),
+    (Kind: 1; Text: 'Compiler'),
+    (Kind: 0; Text: 'Free Pascal'),
+    (Kind: -1; Text: ''),
+    (Kind: 1; Text: 'Reference ports'),
+    (Kind: 0; Text: 'dhewm3'),
+    (Kind: 0; Text: 'Chocolate DOOM-3-BFG'),
+    (Kind: -1; Text: ''),
+    (Kind: 2; Text: 'DOOM 3 BFG EDITION'),
+    (Kind: -1; Text: ''),
+    (Kind: 1; Text: 'Game, data and source code'),
+    (Kind: 0; Text: 'id Software'),
+    (Kind: -1; Text: ''),
+    (Kind: 0; Text: 'Thank you for playing')
+  );
+  CreditLines = 16;
+  { s_volume_dB of the slider's 0 (ApplySoundVolume: silence) }
+  VolumeSilenceDb = -40;
 
 function SwfMenuNewGameMap(const GameType: Integer): String;
 begin
@@ -161,6 +309,28 @@ begin
     2: Result := 'game/le_enpro1';
     else Result := 'game/mars_city1';
   end;
+end;
+
+function SwfVolumePercent(const Db: Single): Single;
+begin
+  Result := 100 * Sqr(1 - EnsureRange(Db, VolumeSilenceDb, 0) / VolumeSilenceDb);
+end;
+
+function SwfVolumeDb(const Percent: Single): Single;
+begin
+  { to a tenth of a dB }
+  Result := Round((VolumeSilenceDb - Sqrt(EnsureRange(Percent, 0, 100) / 100) * VolumeSilenceDb) * 10) / 10;
+end;
+
+function SwfSensitivityPercent(const Sensitivity: Single): Single;
+begin
+  Result := EnsureRange((Sensitivity / 5 - 0.25) / (4 - 0.25) * 100, 0, 100);
+end;
+
+function SwfSensitivity(const Percent: Single): Single;
+begin
+  { to a hundredth }
+  Result := Round((0.25 + EnsureRange(Percent, 0, 100) / 100 * 3.75) * 5 * 100) / 100;
 end;
 
 { Doom 3's color escapes left out, like idSWF's text }
@@ -195,6 +365,7 @@ begin
   FNext := -1;
   FHover := -1;
   FPress := -1;
+  FDefaultFov := 80;
 end;
 
 destructor TD3SwfMenu.Destroy;
@@ -210,8 +381,8 @@ end;
 
 function TD3SwfMenu.Load(const InGame: Boolean): Boolean;
 const
-  Natives: array [0..7] of String = ('inhibitControl', 'useInhibit', 'playSound', 'stopSounds',
-    'precacheSound', 'refreshCarousel', 'updateCredits', 'updateMenuDisplay');
+  Natives: array [0..6] of String = ('inhibitControl', 'useInhibit', 'playSound', 'stopSounds',
+    'precacheSound', 'refreshCarousel', 'updateMenuDisplay');
 var
   N: String;
 begin
@@ -220,6 +391,7 @@ begin
   for N in Natives do
     FMovie.SetNative(N, @Ignore);
   FMovie.SetNative('closeMenu', @CloseMenu);
+  FMovie.SetNative('updateCredits', @UpdateCreditsNative);
   FMovie.SetNative('getPlatform', @GetPlatform);
   FMovie.SetNative('getTruePlatform', @GetPlatform);
   if InGame then
@@ -243,6 +415,228 @@ procedure TD3SwfMenu.GetPlatform(const Movie: TD3Swf; const Args: TSwfValueArray
 begin
   { idSWF's built-in: PC (2) }
   Movie.NativeResult := SwfValNum(2);
+end;
+
+procedure TD3SwfMenu.UpdateCreditsNative(const Movie: TD3Swf; const Args: TSwfValueArray);
+begin
+  { the options' "roll" ended: the next line }
+  UpdateCredits;
+end;
+
+procedure TD3SwfMenu.UpdateCredits;
+var
+  Options, Item: TSwfSpriteInstance;
+  I, N, K: Integer;
+  S: String;
+
+  procedure Line(const AName: String; const Kind: Integer);
+  var
+    T: TSwfTextInstance;
+    Shown: String;
+  begin
+    T := Item.NestedText([AName]);
+    if T = nil then
+      Exit;
+    if K = Kind then
+      Shown := S
+    else
+      Shown := '';
+    if T.Text <> Shown then
+      T.SetText(Shown);
+    T.SetStrokeInfo(True);
+  end;
+
+begin
+  { idMenuScreen_Shell_Credits::UpdateCredits: 16 lines, the newest at
+    item0's place... item15 the oldest; a roll moves them up a line; back
+    to the root once the last line has rolled away }
+  if (FActive <> ScCredits) and (FNext <> ScCredits) then
+    Exit;
+  if FCreditIndex >= Length(CreditRows) + CreditLines then
+  begin
+    SelectScreen('root');
+    Exit;
+  end;
+  Options := Sprite(['menuCredits', 'info', 'options']);
+  if Options <> nil then
+  begin
+    for I := CreditLines - 1 downto 0 do
+    begin
+      Item := Options.Nested(['item' + IntToStr(CreditLines - 1 - I)]);
+      if Item = nil then
+        Continue;
+      N := FCreditIndex - I;
+      K := -1;
+      S := '';
+      if (N >= 0) and (N < Length(CreditRows)) then
+      begin
+        K := CreditRows[N].Kind;
+        S := CreditRows[N].Text;
+      end;
+      Line('heading', 3);
+      Line('subHeading', 2);
+      Line('title', 1);
+      Line('entry', 0);
+    end;
+    PlayLabel(Options, 'roll');
+  end;
+  Inc(FCreditIndex);
+end;
+
+procedure TD3SwfMenu.UpdateBindings;
+var
+  I: Integer;
+  K, Keys: String;
+begin
+  { idMenuScreen_Shell_Bindings::UpdateBindingDisplay: the keys of each
+    command, upper case }
+  FOptions := nil;
+  for I := 0 to High(BindRows) do
+  begin
+    Keys := '';
+    if BindRows[I].Bind <> '' then
+      for K in Settings.KeysOf(BindRows[I].Bind) do
+        if Keys = '' then
+          Keys := K
+        else
+          Keys := Keys + ', ' + K;
+    AddOption(BindRows[I].Display, '', Iff(BindRows[I].Bind = '', '', 'bind ' + BindRows[I].Bind));
+    FOptions[High(FOptions)].Heading := BindRows[I].Bind = '';
+    FOptions[High(FOptions)].Keys := UpperCase(Keys);
+  end;
+end;
+
+function TD3SwfMenu.ControlValue(const Setting: String): String;
+begin
+  Result := '';
+  case Setting of
+    'fov':
+      if Round(StrToFloatDef(GuiCvar('g_fov', '0'), 0, DefaultFormatSettings)) > 0 then
+        Result := IntToStr(Round(StrToFloatDef(GuiCvar('g_fov', '0'), 0, DefaultFormatSettings)))
+      else
+        Result := IntToStr(FDefaultFov);
+    'antialiasing':
+      if Settings.Float('r_multisamples', 0) >= 2 then
+        Result := Format('%dx', [Round(Settings.Float('r_multisamples', 0))])
+      else
+        Result := '#str_swf_disabled';
+    'checkpoints': Result := Iff(Settings.Bool('g_checkpoints', True), '1', '0');
+    'alwaysrun': Result := Iff(Settings.Bool('in_alwaysrun', False), '1', '0');
+    'invertmouse': Result := Iff(Settings.Float('m_pitch', 0.022) < 0, '1', '0');
+    'fullscreen': Result := Iff(Settings.Bool('r_fullscreen', False), '1', '0');
+    'shadows': Result := Iff(Settings.Bool('r_shadows', True), '1', '0');
+  end;
+end;
+
+function TD3SwfMenu.ControlPercent(const Setting: String): Single;
+begin
+  case Setting of
+    'sensitivity': Result := SwfSensitivityPercent(Settings.Float('sensitivity', 5));
+    'volume': Result := SwfVolumePercent(Settings.Float('s_volume_db', 0));
+    else Result := 0;
+  end;
+end;
+
+procedure TD3SwfMenu.Adjust(const Index, Dir: Integer);
+const
+  Fovs: array [0..4] of Integer = (80, 85, 90, 95, 100);
+  Samples: array [0..4] of Integer = (0, 2, 4, 8, 16);
+var
+  Setting: String;
+  I: Integer;
+  P: Single;
+
+  procedure Toggle(const Cvar: String; const Default: Boolean);
+  begin
+    SetGuiCvar(Cvar, Iff(Settings.Bool(Cvar, Default), '0', '1'));
+  end;
+
+  { the next of Values after Current (wrapping) }
+  function Step(const Values: array of Integer; const Current: Integer): Integer;
+  var
+    J, Best: Integer;
+  begin
+    Best := 0;
+    for J := 0 to High(Values) do
+      if Abs(Values[J] - Current) < Abs(Values[Best] - Current) then
+        Best := J;
+    Result := Values[(Best + Dir + Length(Values)) mod Length(Values)];
+  end;
+
+begin
+  if (Index < 0) or (Index >= Length(FOptions)) or (FOptions[Index].Kind = OkButton) then
+    Exit;
+  Setting := FOptions[Index].Setting;
+  case Setting of
+    'fov':
+      begin
+        I := Round(StrToFloatDef(GuiCvar('g_fov', '0'), 0, DefaultFormatSettings));
+        if I <= 0 then
+          I := FDefaultFov;
+        SetGuiCvar('g_fov', IntToStr(Step(Fovs, I)));
+      end;
+    'antialiasing':
+      SetGuiCvar('r_multisamples', IntToStr(Step(Samples, Round(Settings.Float('r_multisamples', 0)))));
+    'checkpoints': Toggle('g_checkpoints', True);
+    'alwaysrun': Toggle('in_alwaysrun', False);
+    'fullscreen': Toggle('r_fullscreen', False);
+    'shadows': Toggle('r_shadows', True);
+    'invertmouse':
+      begin
+        { the sign of the text (no float's digits) }
+        Setting := Trim(GuiCvar('m_pitch', '0.022'));
+        if Copy(Setting, 1, 1) = '-' then
+          SetGuiCvar('m_pitch', Copy(Setting, 2, MaxInt))
+        else
+          SetGuiCvar('m_pitch', '-' + Setting);
+      end;
+    'sensitivity':
+      begin
+        P := EnsureRange(Round(ControlPercent(Setting)) + 5 * Dir, 0, 100);
+        SetGuiCvar('sensitivity', FloatToStrDot(SwfSensitivity(P)));
+      end;
+    'volume':
+      begin
+        P := EnsureRange(Round(ControlPercent(Setting)) + 5 * Dir, 0, 100);
+        SetGuiCvar('s_volume_db', FloatToStrDot(SwfVolumeDb(P)));
+      end;
+  end;
+  FDirty := True;
+end;
+
+procedure TD3SwfMenu.BindKey(const KeyName: String);
+var
+  K: String;
+  Had: Boolean;
+begin
+  { idMenuHandler_Shell's wait for a binding }
+  if not FBindWait or (KeyName = '') then
+    Exit;
+  FBindWait := False;
+  FIgnoreUntilUp := True;
+  K := UpperCase(KeyName);
+  if K = 'ESCAPE' then
+    WritelnLog('Doom3SwfMenu', 'Binding "%s" left as it was', [FBindCommand])
+  else
+  if K = 'BACKSPACE' then
+  begin
+    Settings.Unbind(FBindCommand);
+    WritelnLog('Doom3SwfMenu', 'Unbound "%s"', [FBindCommand]);
+    Command('binds');
+  end else
+  begin
+    Had := SameText(Settings.CommandOf(K), FBindCommand);
+    if Had then
+      Settings.Bind(K, '')
+    else
+      Settings.Bind(K, FBindCommand);
+    WritelnLog('Doom3SwfMenu', '%s %s %s "%s" (%s)', [Iff(Had, 'Unbound', 'Bound'), K,
+      Iff(Had, 'from', 'to'), FBindCommand, Settings.KeysText(FBindCommand)]);
+    Command('binds');
+  end;
+  if FActive = ScBindings then
+    UpdateBindings;
+  FDirty := True;
 end;
 
 function TD3SwfMenu.Target(const Code: Integer): TTarget;
@@ -278,6 +672,11 @@ begin
     ScLoad: Result := 'menuLoad';
     ScSave: Result := 'menuSave';
     ScSettings: Result := 'menuSettings';
+    ScControls: Result := 'menuControls';
+    ScGameOptions: Result := 'menuGameOptions';
+    ScSystem: Result := 'menuSystemOptions';
+    ScBindings: Result := 'menuBindings';
+    ScCredits: Result := 'menuCredits';
     else Result := '';
   end;
 end;
@@ -367,6 +766,8 @@ begin
   case Index of
     ScRoot: Result := 6;
     ScLoad, ScSave: Result := 10;
+    ScBindings: Result := 14;
+    ScCredits: Result := 0;
     else Result := 8;
   end;
 end;
@@ -383,6 +784,14 @@ end;
 procedure TD3SwfMenu.BuildOptions(const Index: Integer);
 var
   I: Integer;
+
+  procedure Control(const Text: String; const Kind: Integer; const Setting: String);
+  begin
+    AddOption(Text, '', '');
+    FOptions[High(FOptions)].Kind := Kind;
+    FOptions[High(FOptions)].Setting := Setting;
+  end;
+
 begin
   FOptions := nil;
   case Index of
@@ -442,10 +851,35 @@ begin
       end;
     ScSettings:
       begin
-        AddOption('#str_04158', '#str_02166', 'cmd settings controls');
-        AddOption('#str_02401', '#str_02168', 'cmd settings game');
-        AddOption('#str_04160', '#str_02170', 'cmd settings system');
+        AddOption('#str_04158', '#str_02166', 'screen controls');
+        AddOption('#str_02401', '#str_02168', 'screen gameoptions');
+        AddOption('#str_04160', '#str_02170', 'screen system');
       end;
+    ScControls:
+      begin
+        { idMenuScreen_Shell_Controls on PC: the keyboard's page, the
+          mouse (no gamepad) }
+        AddOption('#str_swf_keyboard', '', 'screen bindings');
+        Control('#str_swf_invert_mouse', OkToggle, 'invertmouse');
+        Control('#str_swf_mouse_sens', OkBar, 'sensitivity');
+      end;
+    ScGameOptions:
+      begin
+        { idMenuScreen_Shell_GameOptions: what this port has of it }
+        Control('#str_swf_fov', OkText, 'fov');
+        Control('#str_swf_checkpoints', OkToggle, 'checkpoints');
+        Control('#str_04102', OkToggle, 'alwaysrun');
+      end;
+    ScSystem:
+      begin
+        { idMenuScreen_Shell_SystemOptions: the window, anti-aliasing (on
+          the next start), this port's shadows, the volume }
+        Control('#str_02154', OkToggle, 'fullscreen');
+        Control('#str_04128', OkText, 'antialiasing');
+        Control('Shadows', OkToggle, 'shadows');
+        Control('#str_02163', OkBar, 'volume');
+      end;
+    ScBindings: UpdateBindings;
   end;
 end;
 
@@ -467,7 +901,7 @@ begin
   FBar[2].Action := 'screen settings';
   FBar[3].Text := '#str_swf_credits';
   FBar[3].Desc := '#str_02219';
-  FBar[3].Action := 'cmd credits';
+  FBar[3].Action := 'screen credits';
   FBar[4].Text := '#str_swf_quit';
   FBar[4].Desc := '#str_01976';
   FBar[4].Action := 'cmd quit';
@@ -557,9 +991,11 @@ var
   Logo: Boolean;
 begin
   { idMenuHandler_Shell::UpdateBGState: the small frame behind the short
-    lists, the large one behind the saves; the logo when neither }
-  Frame('smallFrame', Next in [ScCampaign, ScNewGame, ScDifficulty, ScSettings], FSmallFrame);
-  Frame('smallFrameMP', Next in [ScLoad, ScSave], FLargeFrame);
+    lists (shown by some, kept by others), the large one behind the saves,
+    the bindings and the credits; the logo when neither }
+  Frame('smallFrame', (Next in [ScCampaign, ScDifficulty, ScSettings, ScControls]) or
+    (FSmallFrame and (Next in [ScNewGame, ScGameOptions, ScSystem])), FSmallFrame);
+  Frame('smallFrameMP', Next in [ScLoad, ScSave, ScBindings, ScCredits], FLargeFrame);
   if FInGame then
     Exit;
   Logo := not (FSmallFrame or FLargeFrame);
@@ -579,10 +1015,12 @@ begin
   BuildOptions(Index);
   FFocus := 0;
   FOffset := 0;
-  if Index = ScDifficulty then
+  { the difficulty's medium, the bindings' first command }
+  if Index in [ScDifficulty, ScBindings] then
     FFocus := 1;
   FItemStates.Clear;
   FHelpText := '';
+  FBindWait := False;
   Sp := ScreenSprite(Index);
   if Sp = nil then
     Exit;
@@ -591,6 +1029,11 @@ begin
     TrSimple: PlayLabel(Sp, 'rollOn');
     TrAdvance: PlayLabel(Sp, 'rollOnFront');
     else PlayLabel(Sp, 'rollOnBack');
+  end;
+  if Index = ScCredits then
+  begin
+    FCreditIndex := 0;
+    UpdateCredits;
   end;
   FDirty := True;
 end;
@@ -612,11 +1055,12 @@ end;
 procedure TD3SwfMenu.UpdateScreen;
 const
   Headings: array [0..ScreenCount - 1] of String = ('', '#str_swf_campaign', '#str_02207',
-    '#str_04088', '#str_02187', '#str_02179', '#str_swf_settings');
+    '#str_04088', '#str_02187', '#str_02179', '#str_swf_settings', '#str_04158',
+    '#str_02129', '#str_00183', '#str_swf_controls_keyboard', '#str_02218');
 var
-  Scr, Options, Item, Sp: TSwfSpriteInstance;
-  I, N, Code: Integer;
-  BackLabel, Info: String;
+  Scr, Options, Item, Sp, TypeSp: TSwfSpriteInstance;
+  I, N, Code, Frame: Integer;
+  BackLabel, Info, Value: String;
 begin
   Scr := ScreenSprite(FActive);
   if Scr = nil then
@@ -643,8 +1087,74 @@ begin
       Bind(Item, Code);
       { the state's frames place the label again: its text after them }
       ItemState(Item, Code, N = FFocus, FOptions[N].Disabled);
-      SetTxt(Item, ['label0', 'txtVal'], FOptions[N].Text);
+      TypeSp := Item.Nested(['type']);
+      if TypeSp = nil then
+      begin
+        SetTxt(Item, ['label0', 'txtVal'], FOptions[N].Text);
+        { the bindings: the keys beside the command }
+        if FActive = ScBindings then
+          SetTxt(Item, ['label1', 'txtVal'], FOptions[N].Keys);
+        Continue;
+      end;
+      { idMenuWidget_ControlButton::Update: the type's frame, the label,
+        the value; less / more only beside a value }
+      if TypeSp.CurrentFrame <> FOptions[N].Kind + 1 then
+        TypeSp.StopFrame(FOptions[N].Kind + 1);
+      SetTxt(TypeSp, ['label0', 'txtVal'], FOptions[N].Text);
+      case FOptions[N].Kind of
+        OkBar:
+          begin
+            Sp := TypeSp.Nested(['sliderBar']);
+            if Sp <> nil then
+            begin
+              Frame := 1 + Round(ControlPercent(FOptions[N].Setting));
+              if Sp.CurrentFrame <> Frame then
+                Sp.StopFrame(Frame);
+            end;
+          end;
+        OkText, OkToggle:
+          begin
+            Value := ControlValue(FOptions[N].Setting);
+            if FOptions[N].Kind = OkToggle then
+              Value := Iff(Value = '1', '#str_swf_enabled', '#str_swf_disabled');
+            SetTxt(TypeSp, ['sliderText', 'txtVal'], Value);
+          end;
+      end;
+      Sp := Item.Nested(['btnLess']);
+      if Sp <> nil then
+      begin
+        Sp.SetVisible(FOptions[N].Kind <> OkButton);
+        Bind(Sp, KindLess * 100 + I);
+      end;
+      Sp := Item.Nested(['btnMore']);
+      if Sp <> nil then
+      begin
+        Sp.SetVisible(FOptions[N].Kind <> OkButton);
+        Bind(Sp, KindMore * 100 + I);
+      end;
     end;
+  { the bindings: the blinder over the row waiting for its key, the
+    restore button }
+  if FActive = ScBindings then
+  begin
+    Sp := Scr.Nested(['info', 'blinder']);
+    if Sp <> nil then
+    begin
+      Sp.SetVisible(FBindWait);
+      if FBindWait and (Sp.CurrentFrame <> FFocus - FOffset + 1) then
+        Sp.StopFrame(FFocus - FOffset + 1);
+    end;
+    Sp := Scr.Nested(['info', 'rebind']);
+    if Sp <> nil then
+      Sp.SetVisible(FBindWait);
+    Sp := Scr.Nested(['info', 'btnRestore']);
+    if Sp <> nil then
+    begin
+      Sp.SetVisible(not FBindWait);
+      Bind(Sp, KindRestore * 100);
+      SetTxt(Sp, ['label0', 'txtVal'], '#str_swf_restore_defaults');
+    end;
+  end;
   Sp := Options;
   if Sp <> nil then
   begin
@@ -661,6 +1171,9 @@ begin
     ScLoad: BackLabel := Iff(FInGame, '#str_swf_pause_menu', '#str_swf_campaign');
     ScSave: BackLabel := '#str_swf_pause_menu';
     ScSettings: BackLabel := Iff(FInGame, '#str_swf_pause_menu', '#str_02305');
+    ScControls, ScGameOptions, ScSystem: BackLabel := '#str_swf_settings';
+    ScBindings: BackLabel := '#str_04158';
+    ScCredits: BackLabel := '#str_02305';
     else BackLabel := '';
   end;
   Item := Scr.Nested(['info', 'btnBack']);
@@ -802,7 +1315,8 @@ end;
 
 function ScreenIndex(const AName: String): Integer;
 const
-  Names: array [0..6] of String = ('root', 'campaign', 'newgame', 'difficulty', 'load', 'save', 'settings');
+  Names: array [0..11] of String = ('root', 'campaign', 'newgame', 'difficulty', 'load', 'save', 'settings',
+    'controls', 'gameoptions', 'system', 'bindings', 'credits');
 var
   I: Integer;
 begin
@@ -850,6 +1364,13 @@ begin
         else
           Command('savegame');
       end;
+    'bind':
+      begin
+        { idMenuScreen_Shell_Bindings: the row's next key }
+        FBindWait := True;
+        FBindCommand := Arg;
+        WritelnLog('Doom3SwfMenu', 'Waiting for a key for "%s"', [Arg]);
+      end;
   end;
 end;
 
@@ -874,7 +1395,9 @@ begin
     ScRoot:
       if FInGame and not FDead then
         Command('resume');
-    ScCampaign, ScSettings: SelectScreen('root');
+    ScCampaign, ScSettings, ScCredits: SelectScreen('root');
+    ScControls, ScGameOptions, ScSystem: SelectScreen('settings');
+    ScBindings: SelectScreen('controls');
     ScNewGame: SelectScreen('campaign');
     ScDifficulty: SelectScreen('newgame');
     ScLoad: SelectScreen(Iff(FInGame, 'root', 'campaign'));
@@ -917,7 +1440,7 @@ begin
   I := FFocus;
   repeat
     I := (I + Dir + N) mod N;
-  until (not FOptions[I].Disabled) or (I = FFocus);
+  until not (FOptions[I].Disabled or FOptions[I].Heading) or (I = FFocus);
   FocusOption(I);
 end;
 
@@ -932,10 +1455,15 @@ begin
     RunAction(FBar[Index].Action);
     Exit;
   end;
-  if (Index < 0) or (Index >= Length(FOptions)) or FOptions[Index].Disabled then
+  if (Index < 0) or (Index >= Length(FOptions)) or FOptions[Index].Disabled or
+     FOptions[Index].Heading then
     Exit;
   FocusOption(Index);
-  RunAction(FOptions[Index].Action);
+  { a value: the press changes it (a bar's goes up) }
+  if FOptions[Index].Kind <> OkButton then
+    Adjust(Index, 1)
+  else
+    RunAction(FOptions[Index].Action);
 end;
 
 procedure TD3SwfMenu.PressFocused;
@@ -952,6 +1480,19 @@ begin
     KindOption: SelectOption(FOffset + Code mod 100);
     KindBar: SelectOption(Code mod 100);
     KindBack: Back;
+    KindLess, KindMore:
+      begin
+        FocusOption(FOffset + Code mod 100);
+        Adjust(FOffset + Code mod 100, Iff(Code div 100 = KindLess, -1, 1));
+      end;
+    KindRestore:
+      begin
+        { idMenuScreen_Shell_Bindings::HandleRestoreDefaults }
+        Settings.DefaultBinds;
+        WritelnLog('Doom3SwfMenu', 'Key bindings restored to the defaults');
+        Command('binds');
+        UpdateBindings;
+      end;
   end;
 end;
 
@@ -966,10 +1507,14 @@ begin
     keyArrowDown: MoveFocus(1);
     keyArrowLeft:
       if (FActive = ScRoot) and not FInGame then
-        MoveFocus(-1);
+        MoveFocus(-1)
+      else
+        Adjust(FFocus, -1);
     keyArrowRight:
       if (FActive = ScRoot) and not FInGame then
-        MoveFocus(1);
+        MoveFocus(1)
+      else
+        Adjust(FFocus, 1);
     keyEnter, keySpace: PressFocused;
     else Result := False;
   end;
@@ -980,8 +1525,15 @@ var
   Hit, Old: TSwfSpriteInstance;
   Code: Integer;
 begin
-  if FClosing or (FActive < 0) then
+  if FClosing or (FActive < 0) or FBindWait then
     Exit;
+  { the button that was just bound: not a click }
+  if FIgnoreUntilUp then
+  begin
+    if not Down then
+      FIgnoreUntilUp := False;
+    Exit;
+  end;
   Hit := FMovie.HitTest(X, Y, Width, Height);
   Code := -1;
   if (Hit <> nil) and (Hit.Tag is TTarget) then
@@ -996,6 +1548,9 @@ begin
         KindOption: Old := Sprite([ScreenName(FActive), 'info', 'options', 'item' + IntToStr(FHover mod 100)]);
         KindBar: Old := Sprite(['pcBar', 'btn' + IntToStr(FHover mod 100)]);
         KindBack: Old := Sprite([ScreenName(FActive), 'info', 'btnBack']);
+        KindLess: Old := Sprite([ScreenName(FActive), 'info', 'options', 'item' + IntToStr(FHover mod 100), 'btnLess']);
+        KindMore: Old := Sprite([ScreenName(FActive), 'info', 'options', 'item' + IntToStr(FHover mod 100), 'btnMore']);
+        KindRestore: Old := Sprite([ScreenName(FActive), 'info', 'btnRestore']);
         else Old := nil;
       end;
       PlayLabel(Old, 'out');
@@ -1055,7 +1610,8 @@ end;
 function TD3SwfMenu.Describe: String;
 const
   Names: array [-1..ScreenCount - 1] of String = ('none', 'root', 'campaign', 'newgame',
-    'difficulty', 'load', 'save', 'settings');
+    'difficulty', 'load', 'save', 'settings', 'controls', 'gameoptions', 'system', 'bindings',
+    'credits');
 var
   Shown: Integer;
 begin
@@ -1071,8 +1627,21 @@ begin
         Result := Result + Format(', bar focus %d (%s)', [FBarFocus, D3LangString(FBar[FBarFocus].Text)]);
     end else
     if (FFocus >= 0) and (FFocus < Length(FOptions)) then
+    begin
       Result := Result + Format(', %d options, focus %d (%s)', [Length(FOptions), FFocus,
         StripColors(D3LangString(FOptions[FFocus].Text))]);
+      case FOptions[FFocus].Kind of
+        OkBar: Result := Result + Format(' at %d%%', [Round(ControlPercent(FOptions[FFocus].Setting))]);
+        OkText: Result := Result + ' = ' + D3LangString(ControlValue(FOptions[FFocus].Setting));
+        OkToggle: Result := Result + Iff(ControlValue(FOptions[FFocus].Setting) = '1', ' on', ' off');
+      end;
+      if FActive = ScBindings then
+        Result := Result + Format(' keys "%s"', [FOptions[FFocus].Keys]);
+    end;
+    if FBindWait then
+      Result := Result + ', waiting for a key';
+    if FActive = ScCredits then
+      Result := Result + Format(', credits line %d of %d', [FCreditIndex, Length(CreditRows)]);
   end;
 end;
 
