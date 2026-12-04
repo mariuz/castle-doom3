@@ -43,7 +43,7 @@ interface
 uses
   SysUtils, Classes, Generics.Collections,
   CastleKeysMouse,
-  Doom3Swf;
+  Doom3Swf, Doom3SwfDialog;
 
 type
   TSwfMenuCommandEvent = procedure(const Command: String) of object;
@@ -118,6 +118,16 @@ type
       FBindCommand: String;
       FCreditIndex: Integer;
       FDefaultFov: Integer;
+      { BFG's dialog.bswf over the menu (nil without it: no questions) }
+      FDialog: TD3SwfDialog;
+      { the anti-aliasing when the system page showed (a restart applies
+        it) }
+      FShownAntialiasing: String;
+    { idCommonDialog::AddDialog: a question; without the dialog movie the
+      first option's action runs at once }
+    procedure Ask(const Title, Message: String; const Texts, Actions: array of String;
+      const Cancel: Integer);
+    procedure DialogAction(const Action: String);
     procedure Ignore(const Movie: TD3Swf; const Args: TSwfValueArray);
     procedure CloseMenu(const Movie: TD3Swf; const Args: TSwfValueArray);
     procedure UpdateCreditsNative(const Movie: TD3Swf; const Args: TSwfValueArray);
@@ -187,6 +197,11 @@ type
     procedure SelectOption(const Index: Integer);
     procedure FocusOption(const Index: Integer);
     property Movie: TD3Swf read FMovie;
+    { the dialog movie (nil without it) and its draws over the menu's }
+    property Dialog: TD3SwfDialog read FDialog;
+    procedure RecordDialog(const Width, Height: Integer; const List: TSwfDrawList);
+    { a dialog is shown: choose its option Index (demo scripts) }
+    procedure DialogSelect(const Index: Integer);
     property InGame: Boolean read FInGame;
     property Closed: Boolean read FClosed;
     property OnCommand: TSwfMenuCommandEvent read FOnCommand write FOnCommand;
@@ -376,7 +391,38 @@ begin
   FreeAndNil(FSaveNames);
   FreeAndNil(FSaveTitles);
   FreeAndNil(FSaveInfos);
+  FreeAndNil(FDialog);
   inherited;
+end;
+
+procedure TD3SwfMenu.Ask(const Title, Message: String; const Texts, Actions: array of String;
+  const Cancel: Integer);
+begin
+  if FDialog = nil then
+  begin
+    if Length(Actions) > 0 then
+      RunAction(Actions[0]);
+    Exit;
+  end;
+  FDialog.Show(Title, Message, Texts, Actions, Cancel);
+end;
+
+procedure TD3SwfMenu.DialogAction(const Action: String);
+begin
+  RunAction(Action);
+  FDirty := True;
+end;
+
+procedure TD3SwfMenu.RecordDialog(const Width, Height: Integer; const List: TSwfDrawList);
+begin
+  if (FDialog <> nil) and FDialog.Active then
+    FDialog.RecordDraws(Width, Height, List);
+end;
+
+procedure TD3SwfMenu.DialogSelect(const Index: Integer);
+begin
+  if (FDialog <> nil) and FDialog.Active then
+    FDialog.Select(Index);
 end;
 
 function TD3SwfMenu.Load(const InGame: Boolean): Boolean;
@@ -398,6 +444,15 @@ begin
     Result := FMovie.Load('generated/swf/pause.bswf')
   else
     Result := FMovie.Load('generated/swf/shell.bswf');
+  { idCommonDialog::Init }
+  if Result and (FDialog = nil) then
+  begin
+    FDialog := TD3SwfDialog.Create;
+    if FDialog.Load then
+      FDialog.OnAction := @DialogAction
+    else
+      FreeAndNil(FDialog);
+  end;
 end;
 
 procedure TD3SwfMenu.Ignore(const Movie: TD3Swf; const Args: TSwfValueArray);
@@ -626,6 +681,14 @@ begin
   end else
   begin
     Had := SameText(Settings.CommandOf(K), FBindCommand);
+    { GDM_BINDING_ALREDY_SET: the key does something else }
+    if not Had and (Settings.CommandOf(K) <> '') and (FDialog <> nil) then
+    begin
+      Ask('', '#str_dlg_pc_bind_exists', ['#STR_SWF_ACCEPT', '#STR_SWF_CANCEL'],
+        ['rebind ' + K + ' ' + FBindCommand, ''], 1);
+      FDirty := True;
+      Exit;
+    end;
     if Had then
       Settings.Bind(K, '')
     else
@@ -803,14 +866,14 @@ begin
         begin
           AddOption('#str_02187', '#str_02213', 'screen load');
           AddOption('#str_swf_settings', '#str_02206', 'screen settings');
-          AddOption('#str_swf_exit_game', '#str_swf_exit_game_desc', 'cmd exit');
+          AddOption('#str_swf_exit_game', '#str_swf_exit_game_desc', 'ask exit');
         end else
         begin
           AddOption('#str_04106', '#str_swf_resume_desc', 'cmd resume');
           AddOption('#str_02179', '#str_02211', 'screen save');
           AddOption('#str_02187', '#str_02213', 'screen load');
           AddOption('#str_swf_settings', '#str_02206', 'screen settings');
-          AddOption('#str_swf_exit_game', '#str_swf_exit_game_desc', 'cmd exit');
+          AddOption('#str_swf_exit_game', '#str_swf_exit_game_desc', 'ask exit');
         end;
       end;
       { the title's root on PC: no options, the menu bar instead }
@@ -904,7 +967,7 @@ begin
   FBar[3].Action := 'screen credits';
   FBar[4].Text := '#str_swf_quit';
   FBar[4].Desc := '#str_01976';
-  FBar[4].Action := 'cmd quit';
+  FBar[4].Action := 'ask quit';
 end;
 
 procedure TD3SwfMenu.Open(const Dead: Boolean);
@@ -1350,7 +1413,29 @@ begin
         SelectScreen('difficulty');
       end;
     'skill': Command(Format('newgame %s %s', [SwfMenuNewGameMap(FGameType), Arg]));
+    { idCommonDialog's questions (GDM_QUIT_GAME, GDM_SP_QUIT_SAVE) }
+    'ask':
+      if Arg = 'quit' then
+        Ask('#str_01975', '#str_dlg_confirm_quit', ['#STR_SWF_ACCEPT', '#STR_SWF_CANCEL'],
+          ['cmd quit', ''], 1)
+      else
+      if Arg = 'exit' then
+        Ask('#str_04215', '#str_dlg_quit_progress_lost', ['#STR_SWF_ACCEPT', '#STR_SWF_CANCEL'],
+          ['cmd exit', ''], 1);
     'load':
+      begin
+        N := StrToIntDef(Arg, -1);
+        if (N >= 0) and (N < FSaveNames.Count) then
+        begin
+          { GDM_SP_LOAD_SAVE: the game's progress would be lost }
+          if FInGame and not FDead then
+            Ask('#str_02187', '#str_dlg_360_load_request', ['#STR_SWF_ACCEPT', '#STR_SWF_CANCEL'],
+              ['loadnow ' + Arg, ''], 1)
+          else
+            Command('loadgame ' + FSaveNames[N]);
+        end;
+      end;
+    'loadnow':
       begin
         N := StrToIntDef(Arg, -1);
         if (N >= 0) and (N < FSaveNames.Count) then
@@ -1359,10 +1444,41 @@ begin
     'save':
       begin
         N := StrToIntDef(Arg, -1);
+        { GDM_OVERWRITE_SAVE }
         if (N >= 0) and (N < FSaveNames.Count) then
-          Command('savegame ' + FSaveNames[N])
+          Ask('#str_02306', '#str_dlg_overwrite_save', ['#STR_SWF_ACCEPT', '#STR_SWF_CANCEL'],
+            ['saveover ' + Arg, ''], 1)
         else
           Command('savegame');
+      end;
+    'saveover':
+      begin
+        N := StrToIntDef(Arg, -1);
+        if (N >= 0) and (N < FSaveNames.Count) then
+          Command('savegame ' + FSaveNames[N]);
+      end;
+    'restore':
+      begin
+        { idMenuScreen_Shell_Bindings::HandleRestoreDefaults }
+        Settings.DefaultBinds;
+        WritelnLog('Doom3SwfMenu', 'Key bindings restored to the defaults');
+        Command('binds');
+        if FActive = ScBindings then
+          UpdateBindings;
+      end;
+    'rebind':
+      begin
+        { Arg: the key, then the command }
+        P := Pos(' ', Arg);
+        if P > 0 then
+        begin
+          Settings.Bind(Copy(Arg, 1, P - 1), Copy(Arg, P + 1, MaxInt));
+          WritelnLog('Doom3SwfMenu', 'Bound %s to "%s" (%s)', [Copy(Arg, 1, P - 1),
+            Copy(Arg, P + 1, MaxInt), Settings.KeysText(Copy(Arg, P + 1, MaxInt))]);
+          Command('binds');
+          if FActive = ScBindings then
+            UpdateBindings;
+        end;
       end;
     'bind':
       begin
@@ -1486,19 +1602,21 @@ begin
         Adjust(FOffset + Code mod 100, Iff(Code div 100 = KindLess, -1, 1));
       end;
     KindRestore:
-      begin
-        { idMenuScreen_Shell_Bindings::HandleRestoreDefaults }
-        Settings.DefaultBinds;
-        WritelnLog('Doom3SwfMenu', 'Key bindings restored to the defaults');
-        Command('binds');
-        UpdateBindings;
-      end;
+      { idMenuScreen_Shell_Bindings::HandleRestoreDefaults: GDM_BINDINGS_RESTORE }
+      Ask('', '#str_dlg_bind_restore', ['#STR_SWF_ACCEPT', '#STR_SWF_CANCEL'],
+        ['restore', ''], 1);
   end;
 end;
 
 function TD3SwfMenu.Key(const K: TKey): Boolean;
 begin
   Result := True;
+  { the dialog over the menu takes every key }
+  if (FDialog <> nil) and FDialog.Active then
+  begin
+    FDialog.Key(K);
+    Exit;
+  end;
   if FClosing or (FActive < 0) or (FNext <> FActive) then
     Exit;
   case K of
@@ -1525,6 +1643,11 @@ var
   Hit, Old: TSwfSpriteInstance;
   Code: Integer;
 begin
+  if (FDialog <> nil) and FDialog.Active then
+  begin
+    FDialog.Mouse(X, Y, Width, Height, Down);
+    Exit;
+  end;
   if FClosing or (FActive < 0) or FBindWait then
     Exit;
   { the button that was just bound: not a click }
@@ -1592,6 +1715,13 @@ begin
   if FNext <> FActive then
   begin
     UpdateBgState(FNext);
+    { idMenuScreen_Shell_SystemOptions::HideScreen: GDM_GAME_RESTART_REQUIRED
+      when a change needs a restart (the anti-aliasing: the window's
+      multisampling) }
+    if (FActive = ScSystem) and (FShownAntialiasing <> ControlValue('antialiasing')) then
+      Ask('', '#str_dlg_game_restart_required', ['#str_00100113'], [''], 0);
+    if FNext = ScSystem then
+      FShownAntialiasing := ControlValue('antialiasing');
     if FActive >= 0 then
       HideScreen(FActive, FTransition);
     if FNext >= 0 then
@@ -1605,6 +1735,8 @@ begin
   FMovie.Update(Seconds);
   UpdateScreen;
   UpdateBar;
+  if (FDialog <> nil) and FDialog.Active then
+    FDialog.Update(Seconds);
 end;
 
 function TD3SwfMenu.Describe: String;
@@ -1643,6 +1775,8 @@ begin
     if FActive = ScCredits then
       Result := Result + Format(', credits line %d of %d', [FCreditIndex, Length(CreditRows)]);
   end;
+  if (FDialog <> nil) and FDialog.Active then
+    Result := Result + '; ' + FDialog.Describe;
 end;
 
 end.

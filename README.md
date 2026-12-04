@@ -243,7 +243,7 @@ The full list with details is [ROADMAP.md](docs/ROADMAP.md); the main open items
 - **Exact light images**: Doom 3's projection and falloff images as textures of the light effect (needs CGE change C) instead of the profiles measured at load.
 - **Performance**: skinning on the GPU (BFG's meshes already have the layout), shader programs cached on disk, the remaining render stalls on a first play (`game/erebus5`), the slowest maps (caverns1, hell1) at 60 FPS.
 - **The fighting bot**: fewer deaths where it still gives up (le_enpro1, le_underground2, Resurrection of Evil's deltax), and the performance budgets measured on fight runs, not only on route walks.
-- **Doom 3 BFG**: its Flash HUD, PDA and menus (`.bswf`) show, but not its new game intro movies, dialogs (the quit and overwrite questions) or multiplayer; its credits list is the port's own.
+- **Doom 3 BFG**: its Flash HUD, PDA, menus, dialogs and new game intros (`.bswf`) show, but not multiplayer; its credits list is the port's own.
 - **Resurrection of Evil**: the envirosuit's muffled sound.
 - **Web build** (WebAssembly), as castle-doom and castle-quake2 have.
 - **Classic Doom 3** (the mod remaking Knee-Deep in the Dead): secrets, the intermission, Doom's pickups.

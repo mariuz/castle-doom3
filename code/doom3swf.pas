@@ -119,7 +119,17 @@ type
   TD3Swf = class;
   TSwfSpriteInstance = class;
 
+  { a sound shader the movie plays (TD3Swf.OnSound) }
+  TSwfSoundEvent = procedure(const ShaderName: String) of object;
+  { a sprite's onEnterFrame set by the game: called every frame the sprite
+    is visible, before its frame's actions }
+  TSwfEnterFrameEvent = procedure(const Sprite: TSwfSpriteInstance) of object;
+
   TSwfTextInstance = class
+  strict private
+    FShown: String;
+    FStartMs, FTypedMs: Int64;
+    FTyped: Integer;
   public
     Movie: TD3Swf;
     Edit: TSwfEditText;
@@ -128,7 +138,19 @@ type
     Visible: Boolean;
     Stroke: Boolean;
     StrokeStrength, StrokeWeight: Single;
+    { SWF_TEXT_RENDER_PARAGRAPH (the new game's intros): the text types
+      itself, a character every RenderDelay ms after waiting RenderDelay,
+      once TriggerGenerate is set (drawn as spaces until then); Generating
+      while it types. SoundClip (a sound shader) plays for each character
+      (TD3Swf.OnSound). }
+    Paragraph: Boolean;
+    RenderDelay: Integer;
+    TriggerGenerate, Generating: Boolean;
+    SoundClip: String;
     constructor Create(const AMovie: TD3Swf; const AEdit: TSwfEditText);
+    { idSWFTextInstance::StartParagraphText / GetParagraphText: the text
+      shown at TimeMs (the movie's clock), typing on }
+    function ParagraphText(const TimeMs: Int64): String;
     procedure SetText(const S: String);
     procedure SetStrokeInfo(const Use: Boolean; const Strength: Single = 0.75; const Weight: Single = 1.75);
     { idSWFTextInstance::GetTextLength: the width of one line, movie pixels }
@@ -173,6 +195,7 @@ type
     MouseTarget: Boolean;
     { the game's object behind it (a widget), for the game's own use }
     Tag: TObject;
+    OnEnterFrame: TSwfEnterFrameEvent;
     constructor Create(const AMovie: TD3Swf; const ADef: TSwfSprite;
       const AParent: TSwfSpriteInstance; const ADepth: Integer);
     destructor Destroy; override;
@@ -278,6 +301,8 @@ type
     { recording }
     FList: TSwfDrawList;
     FSysWidth, FSysHeight: Single;
+    FClock: Double;
+    FOnSound: TSwfSoundEvent;
     function ReadSprite(const S: TStream): TSwfSprite;
     procedure RecordSprite(const Inst: TSwfSpriteInstance; const M: TSwfMatrix;
       const Cxf: TSwfCxf; const Blend, Masks: Integer;
@@ -309,7 +334,8 @@ type
     { idSWF::Activate: the main sprite from its first frame again }
     procedure Restart;
     { the movie on a screen of Width x Height pixels }
-    procedure RecordDraws(const Width, Height: Integer; const List: TSwfDrawList);
+    procedure RecordDraws(const Width, Height: Integer; const List: TSwfDrawList;
+      const Append: Boolean = False);
     { idSWF::HitTest: the mouse target sprite (MouseTarget) under the point
       X, Y (pixels from the top left of a screen of Width x Height, as
       RecordDraws draws it): the last one hit in drawing order, nil when none }
@@ -317,6 +343,11 @@ type
     { the screen point X, Y in the movie's own coordinates }
     function ScreenToMovie(const X, Y: Single; const Width, Height: Integer): TVector2;
     procedure SetNative(const AName: String; const F: TSwfNative);
+    { idSWF::PlaySound: OnSound when set }
+    procedure PlaySound(const ShaderName: String);
+    property OnSound: TSwfSoundEvent read FOnSound write FOnSound;
+    { the seconds Update has run the movie (typing texts go by it) }
+    property Clock: Double read FClock;
   public
     { what a native function returns to the script (undefined unless it
       sets it) }
@@ -641,6 +672,49 @@ begin
   Text := D3LangString(AEdit.InitialText);
   Color := AEdit.Color;
   Visible := True;
+  { swf_textRndLetterDelay }
+  RenderDelay := 100;
+end;
+
+function TSwfTextInstance.ParagraphText(const TimeMs: Int64): String;
+var
+  Full: String;
+begin
+  Full := D3LangString(Text);
+  if TriggerGenerate then
+  begin
+    { StartParagraphText: all spaces, then a character at a time }
+    TriggerGenerate := False;
+    Generating := True;
+    FStartMs := TimeMs;
+    FTypedMs := TimeMs;
+    FTyped := 0;
+    FShown := StringOfChar(' ', Length(Full));
+    Exit(' ');
+  end;
+  { not started yet or done: the whole text, like idSWF }
+  if not Generating then
+    Exit(Full);
+  if TimeMs - FStartMs < RenderDelay then
+    Exit(' ');
+  if TimeMs - FTypedMs >= RenderDelay then
+  begin
+    FTypedMs := TimeMs;
+    if FTyped >= Length(Full) then
+    begin
+      Generating := False;
+      FShown := Full;
+      Exit(Full);
+    end;
+    { characters past the first byte of an UTF-8 one come with it }
+    repeat
+      Inc(FTyped);
+      FShown[FTyped] := Full[FTyped];
+    until (FTyped >= Length(Full)) or ((Ord(Full[FTyped + 1]) and $C0) <> $80);
+    if SoundClip <> '' then
+      Movie.PlaySound(SoundClip);
+  end;
+  Result := FShown;
 end;
 
 function TSwfTextInstance.LineCount: Integer;
@@ -1050,6 +1124,8 @@ begin
     FActionCount := 0;
     Exit;
   end;
+  if Assigned(OnEnterFrame) then
+    OnEnterFrame(Self);
   { a script may queue more (gotoAndPlay of itself): run what was there }
   N := FActionCount;
   if N > 0 then
@@ -1354,6 +1430,60 @@ begin
   Result := FAtlas;
 end;
 
+var
+  { the sprite ReadSprite reads: "main" or "c<dictionary index>" }
+  DumpSpriteId: String;
+
+{ env CD3_SWF_ACTIONS=<dir>: a sprite's ActionScript (DoAction and init
+  actions) written to <dir>/<movie>_<id>_f<frame>_<k>.bin (id: main or
+  c<dictionary index>) and its labels to <movie>_<id>.txt, to disassemble
+  (tools/swf_actions.py) }
+procedure DumpActions(const Sp: TSwfSprite; const MovieName: String);
+var
+  Dir, Base: String;
+  I, F, K: Integer;
+  Fs: TFileStream;
+  Labels: TStringList;
+begin
+  Dir := IncludeTrailingPathDelimiter(GetEnvironmentVariable('CD3_SWF_ACTIONS'));
+  ForceDirectories(Dir);
+  Base := Dir + ChangeFileExt(ExtractFileName(MovieName), '') + '_' + DumpSpriteId;
+  Labels := TStringList.Create;
+  try
+    Labels.Add(Format('frames %d', [Sp.FrameCount]));
+    for I := 0 to High(Sp.LabelNames) do
+      Labels.Add(Format('label %d %s', [Sp.LabelFrames[I], Sp.LabelNames[I]]));
+    Labels.SaveToFile(Base + '.txt');
+  finally
+    Labels.Free;
+  end;
+  K := 0;
+  for I := 0 to High(Sp.Commands) do
+    if (Sp.Commands[I].Tag = TagDoAction) and (Sp.Commands[I].Length > 0) then
+    begin
+      F := 0;
+      while (F + 1 <= High(Sp.FrameOffsets)) and (Sp.FrameOffsets[F + 1] <= I) do
+        Inc(F);
+      Fs := TFileStream.Create(Format('%s_f%d_%d.bin', [Base, F + 1, K]), fmCreate);
+      try
+        Fs.WriteBuffer(Sp.Buffer[Sp.Commands[I].Start], Sp.Commands[I].Length);
+      finally
+        Fs.Free;
+      end;
+      Inc(K);
+    end;
+  for I := 0 to High(Sp.InitActions) do
+    if Sp.InitActions[I].Length > 0 then
+    begin
+      Fs := TFileStream.Create(Format('%s_init_%d.bin', [Base, I]), fmCreate);
+      try
+        Fs.WriteBuffer(Sp.Buffer[Sp.InitActions[I].Start], Sp.InitActions[I].Length);
+      finally
+        Fs.Free;
+      end;
+    end;
+end;
+
 function TD3Swf.ReadSprite(const S: TStream): TSwfSprite;
 var
   N, I, Size, P: Integer;
@@ -1403,6 +1533,8 @@ begin
     for I := 0 to High(Result.FrameOffsets) do
       if (Result.FrameOffsets[I] < 0) or (Result.FrameOffsets[I] > Length(Result.Commands)) then
         raise Exception.Create('Bad frame offset');
+    if GetEnvironmentVariable('CD3_SWF_ACTIONS') <> '' then
+      DumpActions(Result, FPath);
   except
     FreeAndNil(Result);
     raise;
@@ -1466,6 +1598,7 @@ begin
     FFrameRate := ReadU16BE(S) / 256;
     if FFrameRate <= 0 then
       FFrameRate := 30;
+    DumpSpriteId := 'main';
     FMain := ReadSprite(S);
     N := ReadI32BE(S);
     if (N < 0) or (N > 65536) then
@@ -1540,7 +1673,10 @@ begin
             end;
           end;
         sdSprite:
-          E.Sprite := ReadSprite(S);
+          begin
+            DumpSpriteId := 'c' + IntToStr(I);
+            E.Sprite := ReadSprite(S);
+          end;
         sdFont:
           begin
             E.FontName := ReadStr(S);
@@ -1661,12 +1797,19 @@ begin
   FTime := 0;
 end;
 
+procedure TD3Swf.PlaySound(const ShaderName: String);
+begin
+  if Assigned(FOnSound) and (ShaderName <> '') then
+    FOnSound(ShaderName);
+end;
+
 procedure TD3Swf.Update(const Seconds: Single);
 var
   Frames, I: Integer;
 begin
   if FRoot = nil then
     Exit;
+  FClock := FClock + Seconds;
   FTime := FTime + Seconds;
   Frames := Trunc(FTime * FFrameRate);
   FTime := FTime - Frames / FFrameRate;
@@ -2236,12 +2379,14 @@ end;
 
 { Drawing -------------------------------------------------------------------- }
 
-procedure TD3Swf.RecordDraws(const Width, Height: Integer; const List: TSwfDrawList);
+procedure TD3Swf.RecordDraws(const Width, Height: Integer; const List: TSwfDrawList;
+  const Append: Boolean);
 var
   Scale: Single;
   M: TSwfMatrix;
 begin
-  List.Clear;
+  if not Append then
+    List.Clear;
   List.Width := Width;
   List.Height := Height;
   if (FRoot = nil) or (FFrameHeight <= 0) or (Width <= 0) or (Height <= 0) then
@@ -2812,7 +2957,10 @@ begin
   if not T.Visible then
     Exit;
   Ed := T.Edit;
-  Txt := D3LangString(T.Text);
+  if T.Paragraph then
+    Txt := T.ParagraphText(Round(FClock * 1000))
+  else
+    Txt := D3LangString(T.Text);
   if Txt = '' then
     Exit;
   Fnt := Self.Font(Ed.FontId);

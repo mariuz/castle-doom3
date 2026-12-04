@@ -484,6 +484,8 @@ type
     procedure UpdateHudGui(const SecondsPassed: Single);
     procedure FreeHudGui;
     procedure ConsoleSwfDump(const Args: String);
+    { console "decls <kind> <name>": the decl's text in the log }
+    procedure DeclText(const Kind, DeclName: String);
     procedure HandleConsoleCommand(const Cmd, Args: String);
     { fire the weapon: Once from a demo script, else the button is held }
     procedure Fire(const Once: Boolean);
@@ -3316,6 +3318,34 @@ begin
     Result := '(none)';
 end;
 
+procedure TViewPlay.DeclText(const Kind, DeclName: String);
+var
+  T: TD3DeclType;
+  Body: String;
+begin
+  case LowerCase(Kind) of
+    'material': T := dtMaterial;
+    'entitydef': T := dtEntityDef;
+    'model': T := dtModel;
+    'skin': T := dtSkin;
+    'sound': T := dtSound;
+    'table': T := dtTable;
+    'particle': T := dtParticle;
+    'fx': T := dtFx;
+    else
+      begin
+        Console.Print('decls <material|entitydef|model|skin|sound|table|particle|fx> <name>');
+        Exit;
+      end;
+  end;
+  if Decls.DeclBody(T, LowerCase(DeclName), Body) then
+  begin
+    WritelnLog('Decls', '%s %s {%s}', [LowerCase(Kind), DeclName, Body]);
+    Console.Print(Format('decls: %s %s, %d characters (in the log)', [Kind, DeclName, Length(Body)]));
+  end else
+    Console.Print(Format('decls: no %s %s', [Kind, DeclName]));
+end;
+
 procedure TViewPlay.ConsoleSwfDump(const Args: String);
 var
   Movie: TD3Swf;
@@ -4865,10 +4895,16 @@ begin
     LoadLevel(MapName);
   end else
   if Cmd = 'decls' then
-    Console.Print(Format('%d materials, %d entityDefs, %d models, %d skins, %d sound shaders',
-      [Decls.DeclCount(dtMaterial), Decls.DeclCount(dtEntityDef), Decls.DeclCount(dtModel),
-       Decls.DeclCount(dtSkin), Decls.DeclCount(dtSound)]))
-  else
+  begin
+    { "decls <material|entitydef|sound|skin|model> <name>": a decl's text }
+    Words := Args.Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if Length(Words) >= 2 then
+      DeclText(Words[0], Words[1])
+    else
+      Console.Print(Format('%d materials, %d entityDefs, %d models, %d skins, %d sound shaders',
+        [Decls.DeclCount(dtMaterial), Decls.DeclCount(dtEntityDef), Decls.DeclCount(dtModel),
+         Decls.DeclCount(dtSkin), Decls.DeclCount(dtSound)]));
+  end else
   if Cmd = 'quit' then
     Application.Terminate
   else
