@@ -195,6 +195,9 @@ type
     function Entry: TSwfDisplay;
     procedure SetXPos(const X: Single);
     procedure SetYPos(const Y: Single);
+    { idSWFSpriteInstance::SetScale's x part: Scale 1 is 100%, the rotation
+      kept }
+    procedure SetXScale(const Scale: Single);
     procedure SetAlpha(const A: Single);
     { the shapes drawn with an image file (nil: their own fills) }
     procedure SetMaterial(const Image: TCastleImage);
@@ -1147,6 +1150,28 @@ begin
   E := Entry;
   if E <> nil then
     E.Matrix.TY := Y;
+end;
+
+procedure TSwfSpriteInstance.SetXScale(const Scale: Single);
+var
+  E: TSwfDisplay;
+  CX, CY, L: Single;
+begin
+  E := Entry;
+  if E = nil then
+    Exit;
+  CX := E.Matrix.XX;
+  CY := E.Matrix.XY;
+  L := Sqrt(Sqr(CX) + Sqr(CY));
+  if L = 0 then
+  begin
+    E.Matrix.XX := Scale;
+    E.Matrix.YX := 0;
+  end else
+  begin
+    E.Matrix.XX := CX / L * Scale;
+    E.Matrix.YX := CY / L * Scale;
+  end;
 end;
 
 procedure TSwfSpriteInstance.SetAlpha(const A: Single);

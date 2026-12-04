@@ -24,7 +24,7 @@ interface
 uses
   Classes, Generics.Collections,
   CastleUIControls, CastleControls, CastleKeysMouse, CastleSoundEngine,
-  Doom3Gui, Doom3Installs, Doom3DemoDownload;
+  Doom3Gui, Doom3Installs, Doom3DemoDownload, Doom3SwfMenu, Doom3SwfGL;
 
 type
   TViewMenu = class(TCastleView)
@@ -71,6 +71,16 @@ type
     FSaveList: TStringList;
     { settings changed: saved when this runs out }
     FSettingsSaveIn: Single;
+    { Doom 3 BFG's Flash menu (shell.bswf / pause.bswf) when the data has
+      no menu GUI; FSwfAfterClose: what to do once its roll off ends }
+    FSwfMenu: TD3SwfMenu;
+    FSwfMenuGL: TD3SwfGLControl;
+    FSwfAfterClose: String;
+    procedure StartSwfMenu;
+    procedure UpdateSwfMenu(const SecondsPassed: Single);
+    procedure SwfMenuCommand(const Command: String);
+    procedure FillSwfSaves;
+    procedure LoadSaveNamed(const SaveName: String);
     procedure FillSaveList;
     procedure UpdateSaveInfo;
     procedure MenuSaveGame(const Overwrite: Boolean);
@@ -136,6 +146,12 @@ type
     procedure GuiBindKey(const KeyName: String);
     { the data panel is open }
     function DataPanelShown: Boolean;
+    { Doom 3 BFG's Flash menu shows }
+    function SwfMenuShown: Boolean;
+    { demo scripts and console "menu swf ...": screen <name>, option <n>
+      (pressed), focus <n>, key <up|down|left|right|enter|esc>, click <x>
+      <y> (movie coordinates, 1280 x 960) }
+    procedure SwfConsole(const Args: String);
   end;
 
 var
@@ -245,7 +261,17 @@ begin
   FDemoIndex := 0;
   FDemoWait := 0;
   FShots := 0;
-  SetGuiShown(UseMenuGui and D3Fs.FileExists(MenuGuiPath));
+  { Doom 3 BFG has no menu GUI (the test PK4's would show): its Flash
+    menus, else Doom 3's menu GUI }
+  if UseMenuGui then
+    StartSwfMenu;
+  if FSwfMenu = nil then
+    SetGuiShown(UseMenuGui and D3Fs.FileExists(MenuGuiPath))
+  else
+  begin
+    SetGuiShown(False);
+    RootGroup.Exists := False;
+  end;
   CreateDataControls;
   { the first start without Doom 3 data or a choice: the data panel }
   if (AutoTestPrefix = '') and (not InGame) and (not FDataShownOnce) and
@@ -267,6 +293,9 @@ begin
   FProgressBack := nil;
   FProgressBar := nil;
   FreeAndNil(FGui);
+  FreeAndNil(FSwfMenu);
+  FSwfMenuGL := nil;
+  FSwfAfterClose := '';
   InGame := False;
   OnGuiCvarChanged := nil;
   if FSettingsSaveIn > 0 then
@@ -597,6 +626,230 @@ begin
     FDemo.Add('');
 end;
 
+{ Doom 3 BFG's Flash menus --------------------------------------------------- }
+
+function SaveTitle(const SavFile: String; out MapName: String): String; forward;
+
+function TViewMenu.SwfMenuShown: Boolean;
+begin
+  Result := (FSwfMenu <> nil) and (FSwfMenuGL <> nil) and FSwfMenuGL.Exists;
+end;
+
+procedure TViewMenu.StartSwfMenu;
+var
+  Path: String;
+begin
+  Path := Iff(InGame, 'generated/swf/pause.bswf', 'generated/swf/shell.bswf');
+  if (GetEnvironmentVariable('CD3_SWF_MENU') = '0') or not D3Fs.FileExists(Path) or
+     not TD3SwfGLControl.Supported then
+    Exit;
+  FSwfMenu := TD3SwfMenu.Create;
+  if not FSwfMenu.Load(InGame) then
+  begin
+    WritelnWarning('GameViewMenu', 'Cannot load the Flash menu "%s": our map list', [Path]);
+    FreeAndNil(FSwfMenu);
+    Exit;
+  end;
+  FSwfMenu.OnCommand := @SwfMenuCommand;
+  FillSwfSaves;
+  FSwfMenu.Open(InGame and ViewPlay.PlayerDead);
+  FSwfMenuGL := TD3SwfGLControl.Create(FreeAtStop);
+  FSwfMenuGL.FullSize := True;
+  InsertFront(FSwfMenuGL);
+  RootGroup.Exists := False;
+  FSwfAfterClose := '';
+  { idMenuHandler_Shell::ActivateMenu: the title's music }
+  if not InGame then
+    PlayMusic('gui/menu_music');
+  WritelnLog('GameViewMenu', 'Flash menu "%s"%s', [Path, Iff(InGame, ' (in game)', '')]);
+end;
+
+procedure TViewMenu.FillSwfSaves;
+var
+  Dir, Base, MapName, Title: String;
+  SR: TSearchRec;
+  Sorted, Names, Titles, Infos: TStringList;
+  I: Integer;
+  T: TDateTime;
+begin
+  { the saves, newest first (not the bots'): the title as typed, the date
+    and the map below }
+  if FSwfMenu = nil then
+    Exit;
+  Dir := ExtractFilePath(ViewPlay.SaveFile('x'));
+  Sorted := TStringList.Create;
+  Names := TStringList.Create;
+  Titles := TStringList.Create;
+  Infos := TStringList.Create;
+  try
+    if FindFirst(Dir + '*.sav', faAnyFile, SR) = 0 then
+    try
+      repeat
+        Base := ChangeFileExt(SR.Name, '');
+        if Copy(LowerCase(Base), 1, 5) <> 'fight' then
+          Sorted.Add(FormatDateTime('yyyymmddhhnnss', SR.TimeStamp) + '|' + Base);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    Sorted.Sort;
+    for I := Sorted.Count - 1 downto 0 do
+    begin
+      Base := Copy(Sorted[I], Pos('|', Sorted[I]) + 1, MaxInt);
+      if not FileAge(Dir + Base + '.sav', T) then
+        T := Now;
+      Title := SaveTitle(Dir + Base + '.sav', MapName);
+      Names.Add(Base);
+      Titles.Add(Title);
+      Infos.Add(FormatDateTime('mmm d, yyyy  hh:nn', T, DefaultFormatSettings) +
+        Iff(MapName <> '', LineEnding + MapName, ''));
+    end;
+    FSwfMenu.SetSaves(Names, Titles, Infos);
+  finally
+    Sorted.Free;
+    Names.Free;
+    Titles.Free;
+    Infos.Free;
+  end;
+end;
+
+function NewSaveName: String;
+var
+  I: Integer;
+begin
+  { the first free "save<n>" }
+  I := 1;
+  while FileExists(ViewPlay.SaveFile('save' + IntToStr(I))) do
+    Inc(I);
+  Result := 'save' + IntToStr(I);
+end;
+
+procedure TViewMenu.SwfMenuCommand(const Command: String);
+var
+  Words: TStringArray;
+  SaveName: String;
+begin
+  Words := Command.Split([' '], TStringSplitOptions.ExcludeEmpty);
+  if Length(Words) = 0 then
+    Exit;
+  case LowerCase(Words[0]) of
+    'resume':
+      begin
+        FSwfAfterClose := 'resume';
+        FSwfMenu.RequestClose;
+      end;
+    'newgame':
+      if Length(Words) > 1 then
+      begin
+        if not TDoom3Map.MapExists(Words[1]) then
+        begin
+          WritelnLog('GameViewMenu', 'New game: no map "%s" in this data', [Words[1]]);
+          Exit;
+        end;
+        WritelnLog('GameViewMenu', 'New game, skill %s', [Iff(Length(Words) > 2, Words[High(Words)], '1')]);
+        StartMap(Words[1]);
+      end;
+    'loadgame':
+      if Length(Words) > 1 then
+        LoadSaveNamed(Words[1]);
+    'savegame':
+      if InGame then
+      begin
+        if Length(Words) > 1 then
+          SaveName := Words[1]
+        else
+          SaveName := NewSaveName;
+        WritelnLog('GameViewMenu', 'Save game "%s"', [SaveName]);
+        ViewPlay.SaveGame(SaveName);
+        FillSwfSaves;
+        FSwfAfterClose := 'resume';
+        FSwfMenu.RequestClose;
+      end;
+    'exit': QuitGame;
+    'quit': Application.Terminate;
+    else
+      if FNotSupported.IndexOf('swf ' + LowerCase(Words[0])) < 0 then
+      begin
+        FNotSupported.Add('swf ' + LowerCase(Words[0]));
+        WritelnLog('GameViewMenu', 'Not supported yet: Flash menu command "%s"', [Command]);
+      end;
+  end;
+end;
+
+procedure TViewMenu.UpdateSwfMenu(const SecondsPassed: Single);
+var
+  P: TVector2;
+  W, H: Integer;
+begin
+  if not SwfMenuShown then
+    Exit;
+  W := Round(Container.Width);
+  H := Round(Container.Height);
+  P := Container.MousePosition;
+  { a demo script clicks with F:click only }
+  if (FDemo.Count = 0) and not DataPanelShown then
+    FSwfMenu.Mouse(P.X, H - P.Y, W, H, buttonLeft in Container.MousePressed);
+  FSwfMenu.Update(SecondsPassed);
+  if FSwfMenu.Closed then
+  begin
+    FSwfMenuGL.Exists := False;
+    if FSwfAfterClose = 'resume' then
+    begin
+      FSwfAfterClose := '';
+      Leave;
+    end;
+    Exit;
+  end;
+  FSwfMenu.Movie.RecordDraws(W, H, FSwfMenuGL.List);
+end;
+
+procedure TViewMenu.SwfConsole(const Args: String);
+var
+  Words: TStringArray;
+  P: TVector2;
+  W, H: Integer;
+begin
+  if FSwfMenu = nil then
+  begin
+    WritelnLog('GameViewMenu', 'No Flash menu');
+    Exit;
+  end;
+  Words := Args.Split([' '], TStringSplitOptions.ExcludeEmpty);
+  if Length(Words) >= 2 then
+    case LowerCase(Words[0]) of
+      'screen': FSwfMenu.SelectScreen(Words[1]);
+      'option': FSwfMenu.SelectOption(StrToIntDef(Words[1], -1));
+      'focus': FSwfMenu.FocusOption(StrToIntDef(Words[1], -1));
+      'key':
+        case LowerCase(Words[1]) of
+          'up': FSwfMenu.Key(keyArrowUp);
+          'down': FSwfMenu.Key(keyArrowDown);
+          'left': FSwfMenu.Key(keyArrowLeft);
+          'right': FSwfMenu.Key(keyArrowRight);
+          'enter': FSwfMenu.Key(keyEnter);
+          else FSwfMenu.Key(keyEscape);
+        end;
+      'click':
+        if Length(Words) >= 3 then
+        begin
+          { movie coordinates to the screen: the movie's height fills it,
+            centered across }
+          W := Round(Container.Width);
+          H := Round(Container.Height);
+          P.X := W / 2 + (StrToFloatDef(Words[1], 0, DefaultFormatSettings) - 640) * H / 960;
+          P.Y := StrToFloatDef(Words[2], 0, DefaultFormatSettings) * H / 960;
+          FSwfMenu.Mouse(P.X, P.Y, W, H, False);
+          FSwfMenu.Mouse(P.X, P.Y, W, H, True);
+          FSwfMenu.Mouse(P.X, P.Y, W, H, False);
+        end;
+    end;
+  if FSwfMenu <> nil then
+    WritelnLog('GameViewMenu', 'Flash menu: %s (%s)', [FSwfMenu.Describe, Args]);
+  { a demo script owns the cursor from now on }
+  if FDemo.Count = 0 then
+    FDemo.Add('');
+end;
+
 { The saved games ------------------------------------------------------------ }
 
 function SaveTitle(const SavFile: String; out MapName: String): String;
@@ -721,13 +974,18 @@ end;
 procedure TViewMenu.MenuLoadGame;
 var
   Sel: Integer;
-  SaveName, FileName, AMap: String;
-  Lines: TStringList;
 begin
   Sel := StrToIntDef(FGui.StateValue('loadgame_sel_0'), -1);
   if (Sel < 0) or (Sel >= FSaveList.Count) then
     Exit;
-  SaveName := FSaveList[Sel];
+  LoadSaveNamed(FSaveList[Sel]);
+end;
+
+procedure TViewMenu.LoadSaveNamed(const SaveName: String);
+var
+  FileName, AMap: String;
+  Lines: TStringList;
+begin
   FileName := ViewPlay.SaveFile(SaveName);
   { a save of other data (its map isn't here) stays in the menu }
   AMap := '';
@@ -939,6 +1197,13 @@ begin
       'M':
         { a menu command as the GUI sends it (M:resetCvars) }
         GuiCommand(Arg);
+      'F':
+        { Doom 3 BFG's Flash menu (SwfConsole): F:screen campaign }
+        begin
+          SwfConsole(Arg);
+          if Application.Terminated or (Container.FrontView <> Self) then
+            Exit;
+        end;
       'D':
         begin
           { the data panel: D:open, D:close, D:pick <n> (1 is the first
@@ -998,6 +1263,7 @@ procedure TViewMenu.Update(const SecondsPassed: Single; var HandleInput: Boolean
 begin
   inherited Update(SecondsPassed, HandleInput);
   UpdateGui(SecondsPassed);
+  UpdateSwfMenu(SecondsPassed);
   UpdateDownload;
   if FSettingsSaveIn > 0 then
   begin
@@ -1014,7 +1280,7 @@ begin
   end;
   FAutoTestTime := FAutoTestTime + SecondsPassed;
   { the menu GUI's opening animation takes a few seconds }
-  if FAutoTestTime > Iff(GuiShown, 4, 1) then
+  if FAutoTestTime > Iff(GuiShown or SwfMenuShown, 4, 1) then
   begin
     SaveShot;
     AutoTestPrefix := '';
@@ -1055,6 +1321,24 @@ begin
         ShowDataPanel(False);
     end;
     Exit(Event.EventType = itKey);
+  end;
+  if SwfMenuShown and (Event.EventType = itKey) then
+  begin
+    { Tab: our map list }
+    if Event.IsKey(keyTab) and not InGame then
+    begin
+      FSwfMenuGL.Exists := False;
+      RootGroup.Exists := True;
+      Exit(True);
+    end;
+    FSwfMenu.Key(Event.Key);
+    Exit(True);
+  end;
+  if (FSwfMenu <> nil) and Event.IsKey(keyTab) and not InGame then
+  begin
+    FSwfMenuGL.Exists := True;
+    RootGroup.Exists := False;
+    Exit(True);
   end;
   { Tab: Doom 3's menu or our map list }
   if Event.IsKey(keyTab) and ((FGui <> nil) or (UseMenuGui and D3Fs.FileExists(MenuGuiPath))) then

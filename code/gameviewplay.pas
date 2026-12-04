@@ -536,6 +536,8 @@ type
     AutoTestDemo: String;
     procedure SaveGame(const AName: String);
     procedure LoadGame(const AName: String);
+    { the player is dead (the pause menu's options) }
+    function PlayerDead: Boolean;
     { the settings (Doom3Settings: the menu's cvars, the key bindings) put
       to work; Changed: only this cvar's ('': all of them) }
     procedure ApplySettings(const Changed: String = '');
@@ -1562,6 +1564,11 @@ begin
   finally
     Lines.Free;
   end;
+end;
+
+function TViewPlay.PlayerDead: Boolean;
+begin
+  Result := (FGame <> nil) and FGame.PlayerDead;
 end;
 
 procedure TViewPlay.LoadGame(const AName: String);
@@ -4002,6 +4009,10 @@ begin
     end else
     if SameText(Words[0], 'esc') then
       ViewMenu.GuiEscape
+    else
+    if SameText(Words[0], 'swf') then
+      { Doom 3 BFG's Flash pause menu: "menu swf screen save"... }
+      ViewMenu.SwfConsole(Trim(Copy(Trim(Args), 4, MaxInt)))
     else
     if SameText(Words[0], 'cmd') then
       { "menu cmd saveGame": a menu command as the GUI would send it;
