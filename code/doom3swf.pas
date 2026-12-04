@@ -168,6 +168,11 @@ type
     { SetMaterial: the shapes in it drawn with this image }
     MaterialImage: TCastleImage;
     MaterialWidth, MaterialHeight: Integer;
+    { the game handles mouse events on it (onPress / onRelease /
+      onRollOver / onRollOut in idSWF): TD3Swf.HitTest returns it }
+    MouseTarget: Boolean;
+    { the game's object behind it (a widget), for the game's own use }
+    Tag: TObject;
     constructor Create(const AMovie: TD3Swf; const ADef: TSwfSprite;
       const AParent: TSwfSpriteInstance; const ADepth: Integer);
     destructor Destroy; override;
@@ -282,6 +287,9 @@ type
     procedure RecordQuad(const M: TSwfMatrix; const X0, Y0, X1, Y1, S0, T0, S1, T1: Single;
       const Color: TVector4);
     function Atlas: TCastleImage;
+    function EdgeMatrix(const D: TSwfDisplay; const M, Placed: TSwfMatrix): TSwfMatrix;
+    function HitSprite(const Inst: TSwfSpriteInstance; const M: TSwfMatrix;
+      const X, Y: Single; ParentTarget: TSwfSpriteInstance): TSwfSpriteInstance;
   public
     constructor Create;
     destructor Destroy; override;
@@ -295,9 +303,22 @@ type
     function NestedText(const Path: array of String): TSwfTextInstance;
     { run the frames due in Seconds (at most 10 at once, idSWF::Render) }
     procedure Update(const Seconds: Single);
+    { idSWF::Activate: the main sprite from its first frame again }
+    procedure Restart;
     { the movie on a screen of Width x Height pixels }
     procedure RecordDraws(const Width, Height: Integer; const List: TSwfDrawList);
+    { idSWF::HitTest: the mouse target sprite (MouseTarget) under the point
+      X, Y (pixels from the top left of a screen of Width x Height, as
+      RecordDraws draws it): the last one hit in drawing order, nil when none }
+    function HitTest(const X, Y: Single; const Width, Height: Integer): TSwfSpriteInstance;
+    { the screen point X, Y in the movie's own coordinates }
+    function ScreenToMovie(const X, Y: Single; const Width, Height: Integer): TVector2;
     procedure SetNative(const AName: String; const F: TSwfNative);
+  public
+    { what a native function returns to the script (undefined unless it
+      sets it) }
+    NativeResult: TSwfValue;
+  public
     { run ActionScript bytes with This as the target (DoAction) }
     procedure RunScript(const This: TSwfSpriteInstance; const Data: PByte; const Len: Integer);
     { a warning logged once per key }
@@ -318,6 +339,7 @@ function SwfCxfIdentity: TSwfCxf;
 function SwfCxfMultiply(const A, B: TSwfCxf): TSwfCxf;
 { the image of a material (its stage or diffuse image), nil if none }
 function SwfMaterialImage(const MaterialName: String): TCastleImage;
+function SwfValNum(const N: Double): TSwfValue;
 
 implementation
 
@@ -1603,6 +1625,17 @@ begin
   FNatives.AddOrSetValue(LowerCase(AName), F);
 end;
 
+procedure TD3Swf.Restart;
+begin
+  if FMain = nil then
+    Exit;
+  FreeAndNil(FRoot);
+  FRoot := TSwfSpriteInstance.Create(Self, FMain, nil, 0);
+  FRoot.RunTo(1);
+  FRoot.RunActions;
+  FTime := 0;
+end;
+
 procedure TD3Swf.Update(const Seconds: Single);
 var
   Frames, I: Integer;
@@ -1622,6 +1655,13 @@ begin
 end;
 
 { ActionScript --------------------------------------------------------------- }
+
+function ValNum(const N: Double): TSwfValue; forward;
+
+function SwfValNum(const N: Double): TSwfValue;
+begin
+  Result := ValNum(N);
+end;
 
 function ValUndefined: TSwfValue;
 begin
@@ -1844,6 +1884,9 @@ var
       if SameText(AName, '_alpha') then
         Sp.SetAlpha(ToNum(V))
       else
+      { idSWF's depth in stereo 3D: nothing on one view }
+      if SameText(AName, '_stereoDepth') then
+      else
         WarnOnce('set ' + AName, Format('ActionScript sets "%s" of a sprite (left out)', [AName]));
     end else
     if Obj.Kind = svText then
@@ -1963,6 +2006,23 @@ begin
               Target := This;
           end;
         end;
+      $9F: { GotoFrame2: a frame number or label from the stack }
+        begin
+          A := Pop;
+          N := 0;
+          if (RecLen >= 3) and ((P^ and 2) <> 0) then
+            N := U16(P + 1);
+          if A.Kind = svString then
+            N := N + Target.FindFrame(A.Str)
+          else
+            N := N + Round(ToNum(A));
+          if (RecLen >= 1) and ((P^ and 1) <> 0) then
+            Target.Play
+          else
+            Target.Stop;
+          if N >= 1 then
+            Target.RunTo(N);
+        end;
       $8C: { GoToLabel }
         begin
           S := ReadCStr(P, RecEnd);
@@ -2060,25 +2120,27 @@ begin
         begin
           S := ToStr(Pop);
           Args := PopArgs;
+          NativeResult := ValUndefined;
           if FNatives.TryGetValue(LowerCase(S), Native) then
             Native(Self, Args)
           else
           if not CallSpriteMethod(Target, S, Args) then
             WarnOnce('call ' + S, Format('ActionScript calls "%s" (not there)', [S]));
-          Push(ValUndefined);
+          Push(NativeResult);
         end;
       $52: { CallMethod }
         begin
           S := ToStr(Pop);
           A := Pop;
           Args := PopArgs;
+          NativeResult := ValUndefined;
           if (A.Kind = svSprite) and CallSpriteMethod(TSwfSpriteInstance(A.Obj), S, Args) then
           else
           if FNatives.TryGetValue(LowerCase(S), Native) then
             Native(Self, Args)
           else
             WarnOnce('method ' + S, Format('ActionScript calls the method "%s" (not there)', [S]));
-          Push(ValUndefined);
+          Push(NativeResult);
         end;
       $12: Push(ValBool(not ToBool(Pop)));
       $0A, $47: { Add, Add2 }
@@ -2173,6 +2235,229 @@ begin
   FList := nil;
 end;
 
+function TD3Swf.ScreenToMovie(const X, Y: Single; const Width, Height: Integer): TVector2;
+var
+  Scale: Single;
+begin
+  if FFrameHeight <= 0 then
+    Exit(Vector2(X, Y));
+  Scale := Height / FFrameHeight;
+  Result := Vector2((X - 0.5 * (Width - FFrameWidth * Scale)) / Scale,
+    (Y - 0.5 * (Height - FFrameHeight * Scale)) / Scale);
+end;
+
+function TD3Swf.HitTest(const X, Y: Single; const Width, Height: Integer): TSwfSpriteInstance;
+var
+  Scale: Single;
+  M: TSwfMatrix;
+begin
+  Result := nil;
+  if (FRoot = nil) or (FFrameHeight <= 0) or (Width <= 0) or (Height <= 0) then
+    Exit;
+  FSysWidth := Width;
+  FSysHeight := Height;
+  Scale := Height / FFrameHeight;
+  M := SwfIdentity;
+  M.XX := Scale;
+  M.YY := Scale;
+  M.TX := 0.5 * (Width - FFrameWidth * Scale);
+  M.TY := 0.5 * (Height - FFrameHeight * Scale);
+  Result := HitSprite(FRoot, M, X, Y, nil);
+end;
+
+function TD3Swf.HitSprite(const Inst: TSwfSpriteInstance; const M: TSwfMatrix;
+  const X, Y: Single; ParentTarget: TSwfSpriteInstance): TSwfSpriteInstance;
+
+  function InTriangle(const A, B, C: TVector2): Boolean;
+  var
+    D1, D2, D3: Single;
+  begin
+    D1 := (X - B.X) * (A.Y - B.Y) - (A.X - B.X) * (Y - B.Y);
+    D2 := (X - C.X) * (B.Y - C.Y) - (B.X - C.X) * (Y - C.Y);
+    D3 := (X - A.X) * (C.Y - A.Y) - (C.X - A.X) * (Y - A.Y);
+    Result := ((D1 > 0) and (D2 > 0) and (D3 > 0)) or ((D1 < 0) and (D2 < 0) and (D3 < 0));
+  end;
+
+  function InShape(const Shape: TSwfShape; const SM: TSwfMatrix): Boolean;
+  var
+    F, J: Integer;
+  begin
+    Result := False;
+    for F := 0 to High(Shape.Fills) do
+    begin
+      J := 0;
+      while J + 2 <= High(Shape.Fills[F].Indices) do
+      begin
+        if InTriangle(SwfTransform(SM, Shape.Fills[F].Verts[Shape.Fills[F].Indices[J]].X, Shape.Fills[F].Verts[Shape.Fills[F].Indices[J]].Y),
+          SwfTransform(SM, Shape.Fills[F].Verts[Shape.Fills[F].Indices[J + 1]].X, Shape.Fills[F].Verts[Shape.Fills[F].Indices[J + 1]].Y),
+          SwfTransform(SM, Shape.Fills[F].Verts[Shape.Fills[F].Indices[J + 2]].X, Shape.Fills[F].Verts[Shape.Fills[F].Indices[J + 2]].Y)) then
+          Exit(True);
+        Inc(J, 3);
+      end;
+    end;
+  end;
+
+  function InText(const T: TSwfTextInstance; const TM: TSwfMatrix): Boolean;
+  var
+    E: TSwfEditText;
+    L, R, W: Single;
+    TL, TR, BR, BL: TVector2;
+  begin
+    E := T.Edit;
+    W := T.TextLength;
+    L := E.BoundsTL.X;
+    R := E.BoundsBR.X;
+    case E.Align of
+      0: R := L + W;
+      1: L := R - W;
+      2:
+        begin
+          L := 0.5 * (E.BoundsTL.X + E.BoundsBR.X) - 0.5 * W;
+          R := L + W;
+        end;
+    end;
+    TL := SwfTransform(TM, L, E.BoundsTL.Y);
+    TR := SwfTransform(TM, R, E.BoundsTL.Y);
+    BR := SwfTransform(TM, R, E.BoundsBR.Y);
+    BL := SwfTransform(TM, L, E.BoundsBR.Y);
+    Result := InTriangle(TL, TR, BR) or InTriangle(TL, BR, BL);
+  end;
+
+var
+  I: Integer;
+  D: TSwfDisplay;
+  E: TSwfDictEntry;
+  M2: TSwfMatrix;
+  Hit: TSwfSpriteInstance;
+begin
+  Result := nil;
+  if not Inst.Visible then
+    Exit;
+  { idSWF::HitTest: a sprite drawn invisible by its entry's alpha is out }
+  if (Inst.Entry <> nil) and (Inst.Entry.Cxf.Mul.W + Inst.Entry.Cxf.Add.W < 0.001) then
+    Exit;
+  if Inst.MouseTarget then
+    ParentTarget := Inst;
+  for I := 0 to Inst.Display.Count - 1 do
+  begin
+    D := Inst.Display[I];
+    E := Entry(D.CharacterId);
+    if E = nil then
+      Continue;
+    M2 := SwfMultiply(D.Matrix, M);
+    if E.Kind = sdSprite then
+    begin
+      if D.Sprite = nil then
+        Continue;
+      Hit := HitSprite(D.Sprite, EdgeMatrix(D, M, M2), X, Y, ParentTarget);
+      if (Hit <> nil) and Hit.Visible then
+        Result := Hit;
+    end else
+    if ParentTarget = nil then
+      Continue
+    else
+    if E.Kind = sdShape then
+    begin
+      if InShape(E.Shape, M2) then
+        Result := ParentTarget;
+    end else
+    if (E.Kind = sdEditText) and (D.Text <> nil) and (D.Text.Text <> '') then
+    begin
+      if InText(D.Text, M2) then
+        Result := ParentTarget;
+    end;
+  end;
+end;
+
+function TD3Swf.EdgeMatrix(const D: TSwfDisplay; const M, Placed: TSwfMatrix): TSwfMatrix;
+var
+  N: String;
+  WAdj, HAdj: Single;
+  M2: TSwfMatrix;
+begin
+  M2 := Placed;
+  N := D.Sprite.Name;
+  if Copy(N, 1, 1) = '_' then
+  begin
+    { the screen edge names: placed at the screen's edges and corners
+      (idSWF::RenderSprite), titleSafe in from them }
+    WAdj := TitleSafe * FFrameWidth;
+    HAdj := TitleSafe * FFrameHeight;
+    if SameText(N, '_fullScreen') then
+    begin
+      M2.TX := D.Matrix.TX * M.XX;
+      M2.TY := D.Matrix.TY * M.YY;
+      M2.XX := FSysWidth / FFrameWidth;
+      M2.YY := FSysHeight / FFrameHeight;
+    end;
+    if SameText(N, '_absTop') then
+      M2.TY := D.Matrix.TY * M.YY
+    else
+    if SameText(N, '_top') then
+      M2.TY := (D.Matrix.TY + HAdj) * M.YY
+    else
+    if SameText(N, '_topLeft') then
+    begin
+      M2.TX := (D.Matrix.TX + WAdj) * M.XX;
+      M2.TY := (D.Matrix.TY + HAdj) * M.YY;
+    end else
+    if SameText(N, '_left') then
+      M2.TX := (D.Matrix.TX + WAdj) * M.XX
+    else
+    if Pos('_absleft', LowerCase(N)) > 0 then
+      M2.TX := D.Matrix.TX * M.XX
+    else
+    if SameText(N, '_bottomLeft') then
+    begin
+      M2.TX := (D.Matrix.TX + WAdj) * M.XX;
+      M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY + HAdj) * M.YY;
+    end else
+    if SameText(N, '_absBottom') then
+      M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY) * M.YY
+    else
+    if SameText(N, '_bottom') then
+      M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY + HAdj) * M.YY
+    else
+    if SameText(N, '_topRight') then
+    begin
+      M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX + WAdj) * M.XX;
+      M2.TY := (D.Matrix.TY + HAdj) * M.YY;
+    end else
+    if SameText(N, '_right') then
+      M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX + WAdj) * M.XX
+    else
+    if Pos('_absRight', N) > 0 then
+      M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX) * M.XX
+    else
+    if SameText(N, '_bottomRight') then
+    begin
+      M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX + WAdj) * M.XX;
+      M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY + HAdj) * M.YY;
+    end else
+    if SameText(N, '_absTopLeft') then
+    begin
+      M2.TX := D.Matrix.TX * M.XX;
+      M2.TY := D.Matrix.TY * M.YY;
+    end else
+    if SameText(N, '_absTopRight') then
+    begin
+      M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX) * M.XX;
+      M2.TY := D.Matrix.TY * M.YY;
+    end else
+    if SameText(N, '_absBottomLeft') then
+    begin
+      M2.TX := D.Matrix.TX * M.XX;
+      M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY) * M.YY;
+    end else
+    if SameText(N, '_absBottomRight') then
+    begin
+      M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX) * M.XX;
+      M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY) * M.YY;
+    end;
+  end;
+  Result := M2;
+end;
+
 procedure TD3Swf.RecordSprite(const Inst: TSwfSpriteInstance; const M: TSwfMatrix;
   const Cxf: TSwfCxf; const Blend, Masks: Integer;
   const MatImage: TCastleImage; const MatW, MatH: Integer);
@@ -2184,8 +2469,6 @@ var
   M2: TSwfMatrix;
   C2: TSwfCxf;
   B2: Integer;
-  N: String;
-  WAdj, HAdj: Single;
   Img: TCastleImage;
   IW, IH: Integer;
 
@@ -2250,85 +2533,7 @@ begin
     begin
       if D.Sprite = nil then
         Continue;
-      N := D.Sprite.Name;
-      if Copy(N, 1, 1) = '_' then
-      begin
-        { the screen edge names: placed at the screen's edges and corners
-          (idSWF::RenderSprite), titleSafe in from them }
-        WAdj := TitleSafe * FFrameWidth;
-        HAdj := TitleSafe * FFrameHeight;
-        if SameText(N, '_fullScreen') then
-        begin
-          M2.TX := D.Matrix.TX * M.XX;
-          M2.TY := D.Matrix.TY * M.YY;
-          M2.XX := FSysWidth / FFrameWidth;
-          M2.YY := FSysHeight / FFrameHeight;
-        end;
-        if SameText(N, '_absTop') then
-          M2.TY := D.Matrix.TY * M.YY
-        else
-        if SameText(N, '_top') then
-          M2.TY := (D.Matrix.TY + HAdj) * M.YY
-        else
-        if SameText(N, '_topLeft') then
-        begin
-          M2.TX := (D.Matrix.TX + WAdj) * M.XX;
-          M2.TY := (D.Matrix.TY + HAdj) * M.YY;
-        end else
-        if SameText(N, '_left') then
-          M2.TX := (D.Matrix.TX + WAdj) * M.XX
-        else
-        if Pos('_absleft', LowerCase(N)) > 0 then
-          M2.TX := D.Matrix.TX * M.XX
-        else
-        if SameText(N, '_bottomLeft') then
-        begin
-          M2.TX := (D.Matrix.TX + WAdj) * M.XX;
-          M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY + HAdj) * M.YY;
-        end else
-        if SameText(N, '_absBottom') then
-          M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY) * M.YY
-        else
-        if SameText(N, '_bottom') then
-          M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY + HAdj) * M.YY
-        else
-        if SameText(N, '_topRight') then
-        begin
-          M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX + WAdj) * M.XX;
-          M2.TY := (D.Matrix.TY + HAdj) * M.YY;
-        end else
-        if SameText(N, '_right') then
-          M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX + WAdj) * M.XX
-        else
-        if Pos('_absRight', N) > 0 then
-          M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX) * M.XX
-        else
-        if SameText(N, '_bottomRight') then
-        begin
-          M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX + WAdj) * M.XX;
-          M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY + HAdj) * M.YY;
-        end else
-        if SameText(N, '_absTopLeft') then
-        begin
-          M2.TX := D.Matrix.TX * M.XX;
-          M2.TY := D.Matrix.TY * M.YY;
-        end else
-        if SameText(N, '_absTopRight') then
-        begin
-          M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX) * M.XX;
-          M2.TY := D.Matrix.TY * M.YY;
-        end else
-        if SameText(N, '_absBottomLeft') then
-        begin
-          M2.TX := D.Matrix.TX * M.XX;
-          M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY) * M.YY;
-        end else
-        if SameText(N, '_absBottomRight') then
-        begin
-          M2.TX := FSysWidth - (FFrameWidth - D.Matrix.TX) * M.XX;
-          M2.TY := FSysHeight - (FFrameHeight - D.Matrix.TY) * M.YY;
-        end;
-      end;
+      M2 := EdgeMatrix(D, M, M2);
       RecordSprite(D.Sprite, M2, C2, B2, Masks + ActiveCount, Img, IW, IH);
     end else
     if E.Kind in [sdShape, sdMorph] then

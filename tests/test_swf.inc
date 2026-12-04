@@ -178,6 +178,16 @@ begin
     for I := 0 to List.VertexCount - 1 do
       MinX := Min(MinX, List.Vertices[I].Position.X);
     CheckNear(100 + 20, MinX, 'Flash: scaled by the height, centered');
+    { idSWF::HitTest: a mouse target's shapes under the point }
+    Check(Movie.HitTest(20, 30, 100, 100) = nil, 'Flash: no mouse target, no hit');
+    Movie.Root.MouseTarget := True;
+    Check(Movie.HitTest(25, 28, 100, 100) = Movie.Root, 'Flash: the square hits its mouse target');
+    Check(Movie.HitTest(50, 50, 100, 100) = nil, 'Flash: beside the square, no hit');
+    Check(Movie.HitTest(150, 56, 400, 200) = Movie.Root, 'Flash: hit on a bigger screen, scaled and centered');
+    Check(Movie.HitTest(20, 30, 400, 200) = nil, 'Flash: the bars beside the movie hit nothing');
+    CheckNear(20, Movie.ScreenToMovie(140, 60, 400, 200).X, 'Flash: the screen point in the movie, x');
+    CheckNear(30, Movie.ScreenToMovie(140, 60, 400, 200).Y, 'Flash: the screen point in the movie, y');
+    Movie.Root.MouseTarget := False;
 
     Panel.SetVisible(True);
     Movie.Root.StopFrame('gone');
@@ -189,6 +199,58 @@ begin
     CheckEquals(2, Movie.Root.Display.Count, 'Flash: back on the first frame, the square is there again');
   finally
     List.Free;
+    Movie.Free;
+    W.Free;
+  end;
+end;
+
+{ a native that answers like idSWF's getPlatform (PC = 2) }
+type
+  TSwfTestNatives = class
+    Calls: Integer;
+    procedure Platform(const Movie: TD3Swf; const Args: TSwfValueArray);
+  end;
+
+procedure TSwfTestNatives.Platform(const Movie: TD3Swf; const Args: TSwfValueArray);
+begin
+  Inc(Calls);
+  Movie.NativeResult := SwfValNum(2);
+end;
+
+{ gotoAndStop(getPlatform()): a native's result on the stack, GotoFrame2 }
+procedure TestSwfNatives;
+const
+  TagDoAction = 12;
+var
+  W: TBfgWriter;
+  Movie: TD3Swf;
+  Natives: TSwfTestNatives;
+begin
+  W := TBfgWriter.Create;
+  Movie := TD3Swf.Create;
+  Natives := TSwfTestNatives.Create;
+  try
+    W.BigInt(Integer($42535710));
+    W.Zeros(8);
+    W.BigFloat(100);
+    W.BigFloat(100);
+    W.BigWord(60 * 256);
+    WriteSwfSprite(W, [1, 0], [
+      SwfCmd(TagDoAction, SwfBytes([$96, $05, $00, $07, 0, 0, 0, 0,
+        $96, $0D, $00, $00, Ord('g'), Ord('e'), Ord('t'), Ord('P'), Ord('l'), Ord('a'), Ord('t'),
+        Ord('f'), Ord('o'), Ord('r'), Ord('m'), $00,
+        $3D, $9F, $01, $00, $00, $00]))], 2, 'two');
+    W.BigInt(1);
+    W.BigInt(0);
+    W.Position := 0;
+    Movie.SetNative('getPlatform', @Natives.Platform);
+    Check(Movie.LoadFromStream(W), 'Flash natives: the movie loads');
+    Movie.Update(0);
+    CheckEquals(1, Natives.Calls, 'Flash natives: the first frame called getPlatform');
+    CheckEquals(2, Movie.Root.CurrentFrame, 'Flash natives: gotoAndStop went to the frame it returned');
+    Check(not Movie.Root.Playing, 'Flash natives: and stopped there');
+  finally
+    Natives.Free;
     Movie.Free;
     W.Free;
   end;

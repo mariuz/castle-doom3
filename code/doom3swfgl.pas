@@ -51,6 +51,8 @@ type
     { what is drawn: record into it (TD3Swf.RecordDraws) }
     property List: TSwfDrawList read FList;
     procedure ForgetTextures;
+    { an image whose pixels changed (a video frame): its texture made again }
+    procedure ForgetImage(const Image: TCastleImage);
     class function Supported: Boolean;
   end;
 
@@ -123,6 +125,26 @@ begin
     FreeTexture(Tex);
   end;
   FTextures.Clear;
+end;
+
+procedure TD3SwfGLControl.ForgetImage(const Image: TCastleImage);
+var
+  Key: TTextureKey;
+  Tex: TGLTextureId;
+  K: TSwfTexKind;
+begin
+  if FTextures = nil then
+    Exit;
+  Key.Image := Image;
+  for K := Low(TSwfTexKind) to High(TSwfTexKind) do
+  begin
+    Key.Kind := K;
+    if FTextures.TryGetValue(Key, Tex) then
+    begin
+      FreeTexture(Tex);
+      FTextures.Remove(Key);
+    end;
+  end;
 end;
 
 procedure TD3SwfGLControl.FreeResources;
