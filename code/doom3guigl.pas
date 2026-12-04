@@ -61,6 +61,9 @@ type
     class function Supported: Boolean;
   end;
 
+{ A white image whose alpha is a glyph page's coverage. }
+function CoverageImage(const Src: TCastleImage): TRGBAlphaImage;
+
 implementation
 
 uses
