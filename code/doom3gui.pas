@@ -469,6 +469,8 @@ type
     GlyphScale: Single;
     MaxHeight, MaxWidth: Integer;
     PointSize: Integer;
+    { Doom 3 BFG's fonts: the ascender (pixels at 48 points; 0 in Doom 3's) }
+    Ascender: Integer;
   end;
 
   TD3Font = class
@@ -486,6 +488,9 @@ type
 { A font by its GUI name ("fonts/micro", "fonts"); nil when the data has
   no such font (then CGE's UI font draws). Cached. }
 function D3Font(const AName: String): TD3Font;
+{ An image file (FindImageFile's) as RGBA, loaded once and kept (the GUIs'
+  backgrounds). }
+function GuiSourceImage(const FileName: String): TRGBAlphaImage;
 { The language directory of the fonts (fonts/<lang>/...): "english". }
 var
   D3FontLang: String = 'english';
@@ -2749,6 +2754,7 @@ begin
   Result := TD3FontSize.Create;
   Result.PointSize := 48;
   Result.GlyphScale := 1;
+  Result.Ascender := SmallInt((Data[6] shl 8) or Data[7]);
   for C := 0 to 255 do
   begin
     G := -1;

@@ -11,7 +11,7 @@ uses
   CastleVectors, CastleUIControls, CastleControls, CastleKeysMouse, CastleViewport,
   CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages,
   Doom3Level, Doom3World, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
-  Doom3GuiGL;
+  Doom3GuiGL, Doom3SwfHud, Doom3SwfGL;
 
 type
   { d3xp's portal sky (idPlayerView::SingleView renders it before the
@@ -309,6 +309,14 @@ type
       can't, while its R: step walks a route) }
     FSampleLeft: Single;
     FUseHudGui, FHudGuiTried: Boolean;
+    { Doom 3 BFG's Flash HUD (generated/swf/hud.bswf) when the data has no
+      guis/hud.gui (console g_swfHud, env CD3_SWF_HUD=0 off), drawn on the
+      GPU }
+    FSwfHud: TD3SwfHud;
+    FSwfHudGL: TD3SwfGLControl;
+    FUseSwfHud: Boolean;
+    FSwfRecords: Integer;
+    FSwfRecordSeconds: Single;
     { the settings (ApplySettings): g_showHud, in_alwaysRun, the mouse
       look's speed of the design (sensitivity 5) }
     FShowHud, FAlwaysRun: Boolean;
@@ -684,6 +692,7 @@ begin
   FUsePdaGui := True;
   FUseHudGui := True;
   FUseHudGpu := GetEnvironmentVariable('CD3_HUD_GPU') <> '0';
+  FUseSwfHud := GetEnvironmentVariable('CD3_SWF_HUD') <> '0';
 end;
 
 destructor TViewPlay.Destroy;
@@ -1453,6 +1462,9 @@ begin
   if FHudGui <> nil then
     FHudGui.Pickup(Msg)
   else
+  if FSwfHud <> nil then
+    FSwfHud.Pickup(Msg)
+  else
     Hud.ShowMessage(Msg);
   Console.Print(Msg);
 end;
@@ -1909,8 +1921,11 @@ begin
   if FHudGpu <> nil then
     FreeAndNil(FHudGpu);
   FHudDrawable := nil;
+  FreeAndNil(FSwfHud);
+  FreeAndNil(FSwfHudGL);
   FHudGuiTried := False;
   Hud.GuiHud := False;
+  Hud.NoCrosshair := False;
 end;
 
 procedure TViewPlay.UpdateHudGui(const SecondsPassed: Single);
@@ -1930,11 +1945,12 @@ var
   RecordStart: TTimerResult;
   HudPath: String;
 begin
-  if not FUseHudGui then
+  if not FUseHudGui or ((FSwfHud <> nil) and not FUseSwfHud) then
   begin
-    if FHudGui <> nil then
+    if (FHudGui <> nil) or (FSwfHud <> nil) then
       FreeHudGui;
-    Exit;
+    if not FUseHudGui then
+      Exit;
   end;
   if (FHudGui = nil) and not FHudGuiTried then
   begin
@@ -1982,6 +1998,46 @@ begin
         FHudRedraw := 0;
       end;
     end;
+    if (FHudGui = nil) and FUseSwfHud and TD3SwfGLControl.Supported then
+    begin
+      { Doom 3 BFG: its Flash HUD }
+      FSwfHud := TD3SwfHud.Create;
+      if not FSwfHud.Load then
+      begin
+        WritelnLog('GameViewPlay', 'No Flash HUD (generated/swf/hud.bswf)');
+        FreeAndNil(FSwfHud);
+      end
+      else
+      begin
+        FSwfHudGL := TD3SwfGLControl.Create(nil);
+        HudParent := Hud.Parent;
+        if HudParent <> nil then
+          HudParent.InsertControl(HudParent.IndexOfControl(Hud), FSwfHudGL)
+        else
+          InsertFront(FSwfHudGL);
+        FSwfRecords := 0;
+        FSwfRecordSeconds := 0;
+      end;
+    end;
+  end;
+  if FSwfHud <> nil then
+  begin
+    Hud.GuiHud := True;
+    Hud.NoCrosshair := True;
+    RecordStart := Timer;
+    FSwfHud.Update(FGame, SecondsPassed, D3LangString(FGame.LocationAt(Camera.Translation)),
+      FGame.Weapon <> nil);
+    Shown := not FGame.PlayerDead and not FInCinematic and not FPdaOpen and FShowHud;
+    FSwfHudGL.Exists := Shown;
+    if Shown then
+      FSwfHud.Movie.RecordDraws(Container.PixelsWidth, Container.PixelsHeight, FSwfHudGL.List);
+    FSwfRecordSeconds := FSwfRecordSeconds + TimerSeconds(Timer, RecordStart);
+    Inc(FSwfRecords);
+    if FSwfRecords = 100 then
+      WritelnLog('GameViewPlay', 'Flash HUD: %d updates, %.2f ms each, %d triangles, %d draws (%d x %d)',
+        [FSwfRecords, FSwfRecordSeconds / FSwfRecords * 1000, FSwfHudGL.List.VertexCount div 3,
+         FSwfHudGL.List.DrawCount, Container.PixelsWidth, Container.PixelsHeight]);
+    Exit;
   end;
   if FHudGui = nil then
     Exit;
@@ -3828,6 +3884,26 @@ begin
     end else
       Console.Print('g_hudGpu ' + Iff(FUseHudGpu, '1', '0'));
     WritelnLog('GameViewPlay', 'HUD GUI drawn %s', [Iff(FUseHudGpu, 'on the GPU', 'by the software painter')]);
+  end else
+  if Cmd = 'g_swfhud' then
+  begin
+    { Doom 3 BFG's Flash HUD (when the data has no guis/hud.gui); "dump
+      [depth] [path...]": its sprites into the log }
+    if SameText(Copy(Trim(Args), 1, 4), 'dump') then
+    begin
+      if FSwfHud <> nil then
+        FSwfHud.LogSprites(Trim(Copy(Trim(Args), 5, MaxInt)));
+    end else
+    if Args <> '' then
+    begin
+      FUseSwfHud := StrToIntDef(Args, 0) <> 0;
+      FreeHudGui;
+    end;
+    if FSwfRecords > 0 then
+      Console.Print(Format('g_swfHud %s (%d updates, %.2f ms each)',
+        [Iff(FUseSwfHud, '1', '0'), FSwfRecords, FSwfRecordSeconds / FSwfRecords * 1000]))
+    else
+      Console.Print('g_swfHud ' + Iff(FUseSwfHud, '1', '0') + ' (generated/swf/hud.bswf when the data has it)');
   end else
   if Cmd = 'g_hudgui' then
   begin

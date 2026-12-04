@@ -59,6 +59,8 @@ type
     { Doom 3's HUD GUI draws the health, ammo, tips, objectives, radio and
       messages: ours only the crosshair and the screen effects }
     GuiHud: Boolean;
+    { Doom 3 BFG's Flash HUD draws its own crosshairs }
+    NoCrosshair: Boolean;
     { invisibility: a cold rim on the screen's edges }
     Invisible: Boolean;
     Blobs: array of TD3HudBlob;
@@ -287,11 +289,14 @@ begin
   { crosshair }
   CX := R.Left + R.Width / 2;
   CY := R.Bottom + R.Height / 2;
-  DrawRectangle(FloatRectangle(CX - 1 * S, CY - 8 * S, 2 * S, 5 * S), Cyan);
-  DrawRectangle(FloatRectangle(CX - 1 * S, CY + 3 * S, 2 * S, 5 * S), Cyan);
-  DrawRectangle(FloatRectangle(CX - 8 * S, CY - 1 * S, 5 * S, 2 * S), Cyan);
-  DrawRectangle(FloatRectangle(CX + 3 * S, CY - 1 * S, 5 * S, 2 * S), Cyan);
-  if TalkCursor then
+  if not NoCrosshair then
+  begin
+    DrawRectangle(FloatRectangle(CX - 1 * S, CY - 8 * S, 2 * S, 5 * S), Cyan);
+    DrawRectangle(FloatRectangle(CX - 1 * S, CY + 3 * S, 2 * S, 5 * S), Cyan);
+    DrawRectangle(FloatRectangle(CX - 8 * S, CY - 1 * S, 5 * S, 2 * S), Cyan);
+    DrawRectangle(FloatRectangle(CX + 3 * S, CY - 1 * S, 5 * S, 2 * S), Cyan);
+  end;
+  if TalkCursor and not NoCrosshair then
     UIFont.PrintRect(FloatRectangle(CX - 100 * S, CY - 40 * S, 200 * S, 24 * S), Cyan, 'TALK', hpMiddle, vpMiddle);
 
   if GuiHud then
