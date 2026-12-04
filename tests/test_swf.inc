@@ -260,3 +260,44 @@ begin
     W.Free;
   end;
 end;
+
+procedure TestSwfMenuSettings;
+var
+  Menu: TD3SwfMenu;
+  Keys: String;
+
+  procedure Near(const Expected, Actual, Tolerance: Single; const What: String);
+  begin
+    Check(Abs(Expected - Actual) <= Tolerance, Format('%s (%g, expected %g)', [What, Actual, Expected]));
+  end;
+
+begin
+  { the settings pages' bars: Doom 3 BFG's defaults sit where its own
+    menu puts them, a step there and back returns the setting }
+  Near(100, SwfVolumePercent(0), 0.01, 'Flash settings: 0 dB is the full volume bar');
+  Near(0, SwfVolumePercent(-40), 0.01, 'Flash settings: -40 dB is the empty bar');
+  Near(0, SwfVolumePercent(-60), 0.01, 'Flash settings: quieter stays empty');
+  Near(25, SwfVolumePercent(-20), 0.01, 'Flash settings: half the dB, a quarter of the bar');
+  Near(-20, SwfVolumeDb(25), 0.01, 'Flash settings: a quarter of the bar, -20 dB');
+  Near(-2, SwfVolumeDb(SwfVolumePercent(-2)), 0.05, 'Flash settings: the volume round trip');
+  Near(20, SwfSensitivityPercent(5), 0.01, 'Flash settings: sensitivity 5 (in_mouseSpeed 1) at 20%');
+  Near(5, SwfSensitivity(20), 0.01, 'Flash settings: 20% is sensitivity 5');
+  Near(20, SwfSensitivity(100), 0.01, 'Flash settings: the full bar is in_mouseSpeed 4');
+  Near(0, SwfSensitivityPercent(0.5), 0.01, 'Flash settings: slower stays at 0');
+  { (other tests change the cvars) }
+  Settings.DefaultCvars;
+  CheckEquals('0', GuiCvar('g_fov', ''), 'Flash settings: g_fov 0 (the look''s default) by default');
+  CheckEquals('1', GuiCvar('g_checkpoints', ''), 'Flash settings: checkpoints on by default');
+  { without a movie: no screens, and no key is bound while nothing waits }
+  Menu := TD3SwfMenu.Create;
+  try
+    Check(not Menu.SelectScreen('credits'), 'Flash settings: no credits screen without the movie');
+    Check(not Menu.BindWaiting, 'Flash settings: no binding waits');
+    Keys := Settings.KeysText('_forward');
+    Menu.BindKey('F11');
+    CheckEquals(Keys, Settings.KeysText('_forward'), 'Flash settings: a key without a wait binds nothing');
+    CheckEquals('', Settings.CommandOf('F11'), 'Flash settings: F11 stays unbound');
+  finally
+    Menu.Free;
+  end;
+end;

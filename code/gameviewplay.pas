@@ -678,14 +678,24 @@ begin
 end;
 
 procedure TViewPlay.ApplyDefaultFov;
+var
+  Fov: Single;
 begin
-  Camera.Perspective.FieldOfViewAxis := faVertical;
-  Camera.Perspective.FieldOfView := D3VerticalFov(D3DefaultFov);
-  FDefaultFov := Camera.Perspective.FieldOfView;
-  FDefaultFovAxis := Camera.Perspective.FieldOfViewAxis;
+  { the setting (Doom 3 BFG's game options), 0: the look's default; a
+    cinematic's or target_setfov's fov stays until it ends }
+  Fov := Settings.Float('g_fov', 0);
+  if Fov <= 0 then
+    Fov := D3DefaultFov;
+  if (not FInCinematic) and not FFovApplied then
+  begin
+    Camera.Perspective.FieldOfViewAxis := faVertical;
+    Camera.Perspective.FieldOfView := D3VerticalFov(Fov);
+  end;
+  FDefaultFov := D3VerticalFov(Fov);
+  FDefaultFovAxis := faVertical;
   WritelnLog('GameViewPlay', 'Look: %s (lights x%s, g_fov %s, %.1f degrees high)',
     [Iff(D3BfgLook, 'Doom 3 BFG', 'Doom 3 2004'), FloatToStrDot(TDoom3Map.DataLightScale),
-     FloatToStrDot(D3DefaultFov), RadToDeg(FDefaultFov)]);
+     FloatToStrDot(Fov), RadToDeg(FDefaultFov)]);
 end;
 
 const
@@ -894,6 +904,12 @@ begin
   end;
   if Changed = 's_useeaxreverb' then
     HandleConsoleCommand('s_useeaxreverb', GuiCvar('s_useeaxreverb', '1'));
+  { Doom 3 BFG's game options (the console's g_checkpoints stays as it is
+    when another setting changes) }
+  if All or (Changed = 'g_fov') then
+    ApplyDefaultFov;
+  if All or (Changed = 'g_checkpoints') then
+    FCheckpoints := Settings.Bool('g_checkpoints', True);
   if not All then
     WritelnLog('GameViewPlay', 'Setting %s applied', [Changed]);
 end;

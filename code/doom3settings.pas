@@ -261,6 +261,9 @@ begin
   D('s_useeaxreverb', '1');
   D('s_reverse', '0');
   D('com_machinespec', '3');
+  { Doom 3 BFG's game options: g_fov 0 is the look's default (80 or 90) }
+  D('g_fov', '0');
+  D('g_checkpoints', '1');
 end;
 
 procedure TD3Settings.DefaultBinds;
