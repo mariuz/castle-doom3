@@ -203,3 +203,55 @@ begin
     W.Free;
   end;
 end;
+
+{ a native that answers like idSWF's getPlatform (PC = 2) }
+type
+  TSwfTestNatives = class
+    Calls: Integer;
+    procedure Platform(const Movie: TD3Swf; const Args: TSwfValueArray);
+  end;
+
+procedure TSwfTestNatives.Platform(const Movie: TD3Swf; const Args: TSwfValueArray);
+begin
+  Inc(Calls);
+  Movie.NativeResult := SwfValNum(2);
+end;
+
+{ gotoAndStop(getPlatform()): a native's result on the stack, GotoFrame2 }
+procedure TestSwfNatives;
+const
+  TagDoAction = 12;
+var
+  W: TBfgWriter;
+  Movie: TD3Swf;
+  Natives: TSwfTestNatives;
+begin
+  W := TBfgWriter.Create;
+  Movie := TD3Swf.Create;
+  Natives := TSwfTestNatives.Create;
+  try
+    W.BigInt(Integer($42535710));
+    W.Zeros(8);
+    W.BigFloat(100);
+    W.BigFloat(100);
+    W.BigWord(60 * 256);
+    WriteSwfSprite(W, [1, 0], [
+      SwfCmd(TagDoAction, SwfBytes([$96, $05, $00, $07, 0, 0, 0, 0,
+        $96, $0D, $00, $00, Ord('g'), Ord('e'), Ord('t'), Ord('P'), Ord('l'), Ord('a'), Ord('t'),
+        Ord('f'), Ord('o'), Ord('r'), Ord('m'), $00,
+        $3D, $9F, $01, $00, $00, $00]))], 2, 'two');
+    W.BigInt(1);
+    W.BigInt(0);
+    W.Position := 0;
+    Movie.SetNative('getPlatform', @Natives.Platform);
+    Check(Movie.LoadFromStream(W), 'Flash natives: the movie loads');
+    Movie.Update(0);
+    CheckEquals(1, Natives.Calls, 'Flash natives: the first frame called getPlatform');
+    CheckEquals(2, Movie.Root.CurrentFrame, 'Flash natives: gotoAndStop went to the frame it returned');
+    Check(not Movie.Root.Playing, 'Flash natives: and stopped there');
+  finally
+    Natives.Free;
+    Movie.Free;
+    W.Free;
+  end;
+end;

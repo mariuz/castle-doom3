@@ -303,6 +303,8 @@ type
     function NestedText(const Path: array of String): TSwfTextInstance;
     { run the frames due in Seconds (at most 10 at once, idSWF::Render) }
     procedure Update(const Seconds: Single);
+    { idSWF::Activate: the main sprite from its first frame again }
+    procedure Restart;
     { the movie on a screen of Width x Height pixels }
     procedure RecordDraws(const Width, Height: Integer; const List: TSwfDrawList);
     { idSWF::HitTest: the mouse target sprite (MouseTarget) under the point
@@ -312,6 +314,11 @@ type
     { the screen point X, Y in the movie's own coordinates }
     function ScreenToMovie(const X, Y: Single; const Width, Height: Integer): TVector2;
     procedure SetNative(const AName: String; const F: TSwfNative);
+  public
+    { what a native function returns to the script (undefined unless it
+      sets it) }
+    NativeResult: TSwfValue;
+  public
     { run ActionScript bytes with This as the target (DoAction) }
     procedure RunScript(const This: TSwfSpriteInstance; const Data: PByte; const Len: Integer);
     { a warning logged once per key }
@@ -332,6 +339,7 @@ function SwfCxfIdentity: TSwfCxf;
 function SwfCxfMultiply(const A, B: TSwfCxf): TSwfCxf;
 { the image of a material (its stage or diffuse image), nil if none }
 function SwfMaterialImage(const MaterialName: String): TCastleImage;
+function SwfValNum(const N: Double): TSwfValue;
 
 implementation
 
@@ -1617,6 +1625,17 @@ begin
   FNatives.AddOrSetValue(LowerCase(AName), F);
 end;
 
+procedure TD3Swf.Restart;
+begin
+  if FMain = nil then
+    Exit;
+  FreeAndNil(FRoot);
+  FRoot := TSwfSpriteInstance.Create(Self, FMain, nil, 0);
+  FRoot.RunTo(1);
+  FRoot.RunActions;
+  FTime := 0;
+end;
+
 procedure TD3Swf.Update(const Seconds: Single);
 var
   Frames, I: Integer;
@@ -1636,6 +1655,13 @@ begin
 end;
 
 { ActionScript --------------------------------------------------------------- }
+
+function ValNum(const N: Double): TSwfValue; forward;
+
+function SwfValNum(const N: Double): TSwfValue;
+begin
+  Result := ValNum(N);
+end;
 
 function ValUndefined: TSwfValue;
 begin
@@ -1858,6 +1884,9 @@ var
       if SameText(AName, '_alpha') then
         Sp.SetAlpha(ToNum(V))
       else
+      { idSWF's depth in stereo 3D: nothing on one view }
+      if SameText(AName, '_stereoDepth') then
+      else
         WarnOnce('set ' + AName, Format('ActionScript sets "%s" of a sprite (left out)', [AName]));
     end else
     if Obj.Kind = svText then
@@ -1977,6 +2006,23 @@ begin
               Target := This;
           end;
         end;
+      $9F: { GotoFrame2: a frame number or label from the stack }
+        begin
+          A := Pop;
+          N := 0;
+          if (RecLen >= 3) and ((P^ and 2) <> 0) then
+            N := U16(P + 1);
+          if A.Kind = svString then
+            N := N + Target.FindFrame(A.Str)
+          else
+            N := N + Round(ToNum(A));
+          if (RecLen >= 1) and ((P^ and 1) <> 0) then
+            Target.Play
+          else
+            Target.Stop;
+          if N >= 1 then
+            Target.RunTo(N);
+        end;
       $8C: { GoToLabel }
         begin
           S := ReadCStr(P, RecEnd);
@@ -2074,25 +2120,27 @@ begin
         begin
           S := ToStr(Pop);
           Args := PopArgs;
+          NativeResult := ValUndefined;
           if FNatives.TryGetValue(LowerCase(S), Native) then
             Native(Self, Args)
           else
           if not CallSpriteMethod(Target, S, Args) then
             WarnOnce('call ' + S, Format('ActionScript calls "%s" (not there)', [S]));
-          Push(ValUndefined);
+          Push(NativeResult);
         end;
       $52: { CallMethod }
         begin
           S := ToStr(Pop);
           A := Pop;
           Args := PopArgs;
+          NativeResult := ValUndefined;
           if (A.Kind = svSprite) and CallSpriteMethod(TSwfSpriteInstance(A.Obj), S, Args) then
           else
           if FNatives.TryGetValue(LowerCase(S), Native) then
             Native(Self, Args)
           else
             WarnOnce('method ' + S, Format('ActionScript calls the method "%s" (not there)', [S]));
-          Push(ValUndefined);
+          Push(NativeResult);
         end;
       $12: Push(ValBool(not ToBool(Pop)));
       $0A, $47: { Add, Add2 }

@@ -10123,6 +10123,7 @@ begin
   TestBfg;
   TestBfgCompressedDds;
   TestSwf;
+  TestSwfNatives;
   TestInstallsAndDemoExtract;
   TestSettings;
   TestPowerups;

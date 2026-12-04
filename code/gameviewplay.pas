@@ -11,7 +11,7 @@ uses
   CastleVectors, CastleUIControls, CastleControls, CastleKeysMouse, CastleViewport,
   CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages,
   Doom3Level, Doom3World, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
-  Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL;
+  Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL, Doom3SwfPda;
 
 type
   { d3xp's portal sky (idPlayerView::SingleView renders it before the
@@ -315,6 +315,11 @@ type
     FSwfHud: TD3SwfHud;
     FSwfHudGL: TD3SwfGLControl;
     FUseSwfHud: Boolean;
+    { Doom 3 BFG's Flash PDA (generated/swf/pda.bswf) when the data has no
+      guis/pda.gui }
+    FSwfPda: TD3SwfPda;
+    FSwfPdaGL: TD3SwfGLControl;
+    FUseSwfPda, FSwfPdaClosing, FSwfPdaMouse: Boolean;
     FSwfRecords: Integer;
     FSwfRecordSeconds: Single;
     { the settings (ApplySettings): g_showHud, in_alwaysRun, the mouse
@@ -474,6 +479,8 @@ type
       UpdateObjectiveInfo) into the PDA GUI's state }
     procedure FillPdaGui(const UpdateSel: Boolean);
     procedure UpdatePdaGui(const SecondsPassed: Single);
+    procedure UpdateSwfPda(const SecondsPassed: Single);
+    procedure ConsoleSwfPda(const Args: String);
     procedure UpdateHudGui(const SecondsPassed: Single);
     procedure FreeHudGui;
     procedure ConsoleSwfDump(const Args: String);
@@ -694,6 +701,7 @@ begin
   FUseHudGui := True;
   FUseHudGpu := GetEnvironmentVariable('CD3_HUD_GPU') <> '0';
   FUseSwfHud := GetEnvironmentVariable('CD3_SWF_HUD') <> '0';
+  FUseSwfPda := GetEnvironmentVariable('CD3_SWF_PDA') <> '0';
 end;
 
 destructor TViewPlay.Destroy;
@@ -1152,8 +1160,10 @@ begin
   FreeEnvProbes;
   SetReverbEffect(nil, 'leaving the game');
   FreeAndNil(FPdaGui);
+  FreeAndNil(FSwfPda);
   { freed with FreeAtStop }
   FPdaImage := nil;
+  FSwfPdaGL := nil;
   FreeHudGui;
   FPdaOpen := False;
   FreeAndNil(FGame);
@@ -1604,7 +1614,43 @@ end;
 
 procedure TViewPlay.SetPdaOpen(const Value: Boolean);
 begin
+  { the Flash PDA closes by its screens' roll-off first (UpdateSwfPda
+    comes back when it is over) }
+  if not Value and FPdaOpen and (FSwfPda <> nil) and FSwfPdaGL.Exists and not FSwfPdaClosing then
+  begin
+    FSwfPda.RequestClose;
+    Exit;
+  end;
+  FSwfPdaClosing := False;
   FPdaOpen := Value and (FGame <> nil);
+  if FPdaOpen and FUseSwfPda and (FSwfPda = nil) and not D3Fs.FileExists('guis/pda.gui') and
+     D3Fs.FileExists('generated/swf/pda.bswf') and TD3SwfGLControl.Supported then
+  begin
+    FSwfPda := TD3SwfPda.Create;
+    if not FSwfPda.Load then
+    begin
+      WritelnLog('GameViewPlay', 'No Flash PDA (generated/swf/pda.bswf)');
+      FreeAndNil(FSwfPda);
+    end else
+    begin
+      FSwfPdaGL := TD3SwfGLControl.Create(FreeAtStop);
+      FSwfPdaGL.Exists := False;
+      InsertFront(FSwfPdaGL);
+    end;
+  end;
+  if FSwfPda <> nil then
+  begin
+    FPdaPanel.Exists := False;
+    FSwfPdaGL.Exists := FPdaOpen;
+    if FPdaOpen then
+    begin
+      FSwfPda.Open(FGame);
+      FSwfPdaMouse := buttonLeft in Container.MousePressed;
+      UpdateSwfPda(0);
+    end;
+    WritelnLog('GameViewPlay', 'PDA screen %s (Flash, generated/swf/pda.bswf)', [BoolToStr(FPdaOpen, 'open', 'closed')]);
+    Exit;
+  end;
   if FPdaOpen and FUsePdaGui and (FPdaGui = nil) and D3Fs.FileExists('guis/pda.gui') then
   begin
     FPdaGui := TD3Gui.Create;
@@ -1833,6 +1879,89 @@ begin
   G.Dirty := True;
 end;
 
+procedure TViewPlay.UpdateSwfPda(const SecondsPassed: Single);
+var
+  P: TVector2;
+  W, H: Integer;
+begin
+  if (FSwfPda = nil) or not FPdaOpen then
+    Exit;
+  W := Round(Container.Width);
+  H := Round(Container.Height);
+  P := Container.MousePosition;
+  { autotests (a minimized window) click with pdaswf only }
+  if (FDemoCommands = nil) or (FDemoCommands.Count = 0) then
+    FSwfPda.Mouse(P.X, H - P.Y, W, H, buttonLeft in Container.MousePressed);
+  FSwfPda.Update(FGame, SecondsPassed, D3LangString(FGame.LocationAt(Camera.Translation)));
+  if FSwfPda.Closed then
+  begin
+    FSwfPdaClosing := True;
+    SetPdaOpen(False);
+    FSwfPdaGL.Exists := False;
+    Exit;
+  end;
+  { a playing video's frame: its texture made again }
+  if FSwfPda.VideoImage <> nil then
+    FSwfPdaGL.ForgetImage(FSwfPda.VideoImage);
+  FSwfPda.Movie.RecordDraws(W, H, FSwfPdaGL.List);
+end;
+
+procedure TViewPlay.ConsoleSwfPda(const Args: String);
+var
+  Words: TStringArray;
+  N, W, H: Integer;
+  Scale, X, Y: Single;
+  K: TKey;
+begin
+  { pdaswf screen|pda|email|video|audio <n>, key <up|down|left|right|enter|back|q|e>,
+    click <x> <y> (movie coordinates), state }
+  Words := Args.Split([' '], TStringSplitOptions.ExcludeEmpty);
+  if (FSwfPda = nil) or not FPdaOpen or (Length(Words) = 0) then
+  begin
+    Console.Print('pdaswf: the Flash PDA isn''t open');
+    Exit;
+  end;
+  N := 0;
+  if Length(Words) >= 2 then
+    N := StrToIntDef(Words[1], 0);
+  case LowerCase(Words[0]) of
+    'screen': FSwfPda.SelectScreen(N);
+    'pda': FSwfPda.SelectPda(N);
+    'email': FSwfPda.SelectEmail(N);
+    'video': FSwfPda.SelectVideo(N);
+    'audio': FSwfPda.SelectAudio(N);
+    'key':
+      if Length(Words) >= 2 then
+      begin
+        case LowerCase(Words[1]) of
+          'up': K := keyArrowUp;
+          'down': K := keyArrowDown;
+          'left': K := keyArrowLeft;
+          'right': K := keyArrowRight;
+          'enter': K := keyEnter;
+          'q': K := keyQ;
+          'e': K := keyE;
+          else K := keyEscape;
+        end;
+        FSwfPda.Key(K);
+      end;
+    'click':
+      if Length(Words) >= 3 then
+      begin
+        W := Round(Container.Width);
+        H := Round(Container.Height);
+        Scale := H / FSwfPda.Movie.FrameHeight;
+        X := StrToFloatDef(Words[1], 0) * Scale + 0.5 * (W - FSwfPda.Movie.FrameWidth * Scale);
+        Y := StrToFloatDef(Words[2], 0) * Scale + 0.5 * (H - FSwfPda.Movie.FrameHeight * Scale);
+        FSwfPda.Mouse(X, Y, W, H, False);
+        FSwfPda.Mouse(X, Y, W, H, True);
+        FSwfPda.Mouse(X, Y, W, H, False);
+      end;
+  end;
+  WritelnLog('GameViewPlay', 'Flash PDA: %s (%s)', [FSwfPda.Describe, Args]);
+  Console.Print('pdaswf: ' + FSwfPda.Describe);
+end;
+
 procedure TViewPlay.UpdatePdaGui(const SecondsPassed: Single);
 var
   R: TFloatRectangle;
@@ -1843,6 +1972,8 @@ var
   Mat: TD3Material;
   Sel: Integer;
 begin
+  if FSwfPda <> nil then
+    UpdateSwfPda(SecondsPassed);
   if (FPdaGui = nil) or not FPdaOpen then
     Exit;
   FPdaTimeMs := FPdaTimeMs + SecondsPassed * 1000;
@@ -3827,6 +3958,9 @@ begin
         Console.Print(Format('Elevator %s: floor %d, state %d', [FGame.Elevators[I].Entity.Name,
           FGame.Elevators[I].CurrentFloor, Ord(FGame.Elevators[I].State)]));
   end else
+  if Cmd = 'pdaswf' then
+    ConsoleSwfPda(Args)
+  else
   if Cmd = 'pdaclick' then
   begin
     { pdaclick <x> <y>: a click on the PDA GUI at 640 x 480 coordinates
@@ -7620,6 +7754,23 @@ begin
   { GUI keys (idUserInterface::HandleEvent): the PDA GUI while open (an
     edit types, Escape its onEsc), a world GUI while one of its edits has
     the focus }
+  { the Flash PDA's keys and the wheel }
+  if FPdaOpen and (FSwfPda <> nil) then
+  begin
+    if (Event.EventType = itKey) and FSwfPda.Key(Event.Key) then
+      Exit(True);
+    if Event.EventType = itMouseWheel then
+    begin
+      if Event.MouseWheelVertical then
+      begin
+        if Event.MouseWheelScroll > 0 then
+          FSwfPda.Key(keyArrowUp)
+        else
+          FSwfPda.Key(keyArrowDown);
+      end;
+      Exit(True);
+    end;
+  end;
   if (Event.EventType = itKey) and (Event.Key <> keyTab) then
   begin
     if FPdaOpen and (FPdaGui <> nil) and GuiKey(FPdaGui, Event) then

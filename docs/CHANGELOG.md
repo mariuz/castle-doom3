@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Doom 3 BFG's Flash PDA** (unit `Doom3SwfPda`): on BFG data the PDA was the port's own screen. Now it is BFG's Flash movie `generated/swf/pda.bswf`, driven like BFG's idMenuHandler_PDA: the user data screen (name, ID, rank, clearance, the location, the objectives, the PDAs and their audio logs), the email inbox and the email being read, the video disks with the video playing on the preview (RoQ or Bink), and the inventory's weapon carousel with each weapon's name and description; the nav bar's tabs, the screens' roll on and roll off animations, the items' highlight and selection frames. The mouse clicks through `TD3Swf.HitTest` (idSWF::HitTest: the sprite with mouse handlers under the point), the keys move in the lists and between the tabs (Q / E, Left / Right), Esc closes with the roll offs. The ActionScript now runs the movies' `gotoAndStop( expression )` and takes the game's answers (`getPlatform`: PC, so the gamepad prompts stay hidden). Console `pdaswf screen|pda|email|video|audio <n>`, `pdaswf key <key>`, `pdaswf click <x> <y>` (movie coordinates) drive it in demo scripts; `swfdump <movie> [depth]` logs any movie's sprites; env `CD3_SWF_PDA=0` shows the port's PDA. BFG's PDA decls (`newpdas/`) now win over the test level's, which had its own `personal` PDA.
+
 ## 0.16.0
 
 Doom 3 BFG's own formats. Since 0.15.0, on Doom 3 BFG Edition data the HUD is BFG's Flash movie, read, played and drawn on the GPU by the port (health, armor, stamina, the location, ammo, the weapon row, pickups, tips, objectives, oxygen, the flashlight battery, the crosshairs), its Bink videos play (the in-world screens and the PDA videos were empty), and its bump maps stay compressed on the GPU (delta1: 136 -> 85 MB of textures).

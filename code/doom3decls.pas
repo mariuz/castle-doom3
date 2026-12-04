@@ -969,9 +969,11 @@ begin
   IndexDir('particles/', '.prt', dtParticle);
   IndexDir('fx/', '.fx', dtFx);
   { PDAs: pda, email, audio and video decls together (Doom 3's "pdas",
-    Resurrection of Evil's "newpdas") }
-  IndexDir('pdas/', '.pda', dtOther);
+    Resurrection of Evil's and Doom 3 BFG's "newpdas", which come first:
+    the first definition wins, and the test PK4's "pdas/test.pda" has its
+    own "personal") }
   IndexDir('newpdas/', '.pda', dtOther);
+  IndexDir('pdas/', '.pda', dtOther);
   FLoaded := True;
   WritelnLog('Doom3Decls', 'Indexed %d materials, %d entityDefs, %d models, %d skins, %d sound shaders, %d articulated figures, %d particles, %d fx',
     [FBodies[dtMaterial].Count, FBodies[dtEntityDef].Count, FBodies[dtModel].Count,
