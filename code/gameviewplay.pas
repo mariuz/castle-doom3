@@ -100,6 +100,12 @@ type
     FDemoCrouch: Boolean;
     { GO:... crouch holds it while moving }
     FDemoGoCrouch: Boolean;
+    { GO: its keys are down (the time counts from the next frame) and where
+      it started (for max=N) }
+    FDemoGoStarted: Boolean;
+    FDemoGoStart: TVector3;
+    { env CD3_SLOW_LINKS: seconds a frame waits per shader program linked }
+    FSlowLinkSeconds: Single;
     { N: past the last monster or at a hidden one: the next S takes no shot }
     FDemoSkipShot: Boolean;
     { the console "route" (Doom 3 feet points) and the demo's R: walk
@@ -520,6 +526,8 @@ type
     procedure SetNoclip(const Value: Boolean);
     procedure RunDemoStep(const SecondsPassed: Single);
     procedure ReleaseDemoKeys;
+    { GO's max=N: past N units, put back at N; True when it was }
+    function DemoGoMaxReached(const Parts: TStringArray): Boolean;
     procedure BakeEnvProbes;
     procedure FreeEnvProbes;
     procedure SetEnvProbeScale(const Value: Single);
@@ -739,6 +747,9 @@ begin
     StartMinimized := false;
     MinimizeGameWindow;
   end;
+  FSlowLinkSeconds := StrToFloatDef(GetEnvironmentVariable('CD3_SLOW_LINKS'), 0);
+  if FSlowLinkSeconds > 0 then
+    WritelnLog('GameViewPlay', 'Slow links: a frame waits %.2f s for each shader program linked (CD3_SLOW_LINKS)', [FSlowLinkSeconds]);
   { env CD3_PRECOMPRESSED=0: plain color images from their TGA, not from
     Doom 3's compressed dds/ copies (console image_usePrecompressedTextures) }
   if GetEnvironmentVariable('CD3_PRECOMPRESSED') = '0' then
@@ -7246,6 +7257,31 @@ begin
   Result := Result + Vector3(0, 0, FRouteLift);
 end;
 
+function TViewPlay.DemoGoMaxReached(const Parts: TStringArray): Boolean;
+var
+  I: Integer;
+  MaxDist, Dist: Single;
+  Moved: TVector3;
+begin
+  Result := False;
+  for I := 3 to High(Parts) do
+    if SameText(Copy(Parts[I], 1, 4), 'max=') then
+    begin
+      MaxDist := StrToFloatDef(Copy(Parts[I], 5, MaxInt), 0);
+      { on the floor: CGE's Y is up }
+      Moved := Camera.Translation - FDemoGoStart;
+      Moved.Y := 0;
+      Dist := Moved.Length;
+      if (MaxDist > 0) and (Dist >= MaxDist) then
+      begin
+        { back to N units along the way it went }
+        Camera.Translation := Camera.Translation - Moved * (1 - MaxDist / Dist);
+        Result := True;
+      end;
+      Exit;
+    end;
+end;
+
 procedure TViewPlay.ReleaseDemoKeys;
 var
   K: TKey;
@@ -7262,6 +7298,8 @@ end;
   W:sec wait, S screenshot, T:deg turn left, A:deg absolute yaw (Doom 3),
   P:deg pitch up, G:x y z go to Doom 3 coordinates (feet), F flashlight,
   X fire, U use, GO:forward side seconds hold movement keys (1 / -1 / 0),
+  then "run" (the run key too), "crouch" (the crouch key too) and
+  "max=N" (at most N units on the floor: a slow frame doesn't overshoot),
   N:i stand 150 units in front of monster i facing it, Y god mode,
   O:command console command, L:map load a map, Q quit. }
 procedure TViewPlay.RunDemoStep(const SecondsPassed: Single);
@@ -7303,9 +7341,12 @@ begin
   if Action = 'GO' then
   begin
     Parts := Param.Split([' '], TStringSplitOptions.ExcludeEmpty);
-    if FDemoTimer = 0 then
+    if not FDemoGoStarted then
     begin
       ReleaseDemoKeys;
+      FDemoGoStarted := True;
+      FDemoGoStart := Camera.Translation;
+      FDemoTimer := 0;
       if (Length(Parts) > 0) and (StrToFloatDef(Parts[0], 0) > 0) then
         FDemoHeld := Concat(FDemoHeld, [keyW]);
       if (Length(Parts) > 0) and (StrToFloatDef(Parts[0], 0) < 0) then
@@ -7321,11 +7362,15 @@ begin
         FDemoGoCrouch := True;
       for I := 0 to High(FDemoHeld) do
         Container.Pressed.KeyDown(FDemoHeld[I], '');
+      { this frame's time passed before the keys went down }
+      Exit;
     end;
     FDemoTimer := FDemoTimer + SecondsPassed;
-    if (Length(Parts) > 2) and (FDemoTimer < StrToFloatDef(Parts[2], 1)) then
+    if not DemoGoMaxReached(Parts) and (Length(Parts) > 2) and
+      (FDemoTimer < StrToFloatDef(Parts[2], 1)) then
       Exit;
     ReleaseDemoKeys;
+    FDemoGoStarted := False;
     FDemoTimer := 0;
   end else
   if Action = 'R' then
@@ -7716,6 +7761,16 @@ begin
   FLastReadSeconds := ProfileReadSeconds;
   FLastImages := ProfileImageCount;
   FLastImageSeconds := ProfileImageSeconds;
+  { env CD3_SLOW_LINKS=0.15: the frame waits that long for each shader
+    program it linked (at most 5 s), like CI's software OpenGL, whose
+    compiles make the frames that show something new long: the autotests'
+    timing checks are tested against such frames here }
+  if (FSlowLinkSeconds > 0) and (InternalProgramsLinked > FLastPrograms) then
+  begin
+    WritelnLog('GameViewPlay', 'Slow links: %d programs, waiting %.2f s', [InternalProgramsLinked - FLastPrograms,
+      Min(5, FSlowLinkSeconds * (InternalProgramsLinked - FLastPrograms))]);
+    Sleep(Round(1000 * Min(5, FSlowLinkSeconds * (InternalProgramsLinked - FLastPrograms))));
+  end;
   FLastPrograms := InternalProgramsLinked;
   FLastUpdate := Timer;
   FLastUpdateValid := True;

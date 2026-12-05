@@ -1155,6 +1155,8 @@ type
     FRelayNext: specialize TDictionary<String, Single>;
     { classes whose activation is not supported yet (logged once) }
     FUnsupported: TStringList;
+    { the one-shot emitters' names seen this map (the first of each logged) }
+    FOneShotSeen: TStringList;
     { particle systems: all emitters (owned), the emitter entities, the
       FX playing }
     FEmitters: specialize TObjectList<TD3ParticleEmitter>;
@@ -2601,6 +2603,8 @@ begin
   FRelayNext := specialize TDictionary<String, Single>.Create;
   FUnsupported := TStringList.Create;
   FUnsupported.Sorted := True;
+  FOneShotSeen := TStringList.Create;
+  FOneShotSeen.Sorted := True;
   FEmitters := specialize TObjectList<TD3ParticleEmitter>.Create(True);
   FScriptLights := specialize TObjectList<TD3ScriptLight>.Create(True);
   FEmitterEntities := specialize TObjectList<TD3EmitterEntity>.Create(True);
@@ -2652,6 +2656,7 @@ begin
   FCounts.Free;
   FRelayNext.Free;
   FUnsupported.Free;
+  FOneShotSeen.Free;
   FFx.Free;
   FEmitterEntities.Free;
   FScriptSpawned.Free;
@@ -2776,6 +2781,7 @@ begin
   FCounts.Clear;
   FRelayNext.Clear;
   FUnsupported.Clear;
+  FOneShotSeen.Clear;
   FActors.Clear;
   FActorByHandle.Clear;
   { before the VM (it owns the weapon's thread) and the map }
@@ -10546,6 +10552,13 @@ begin
   Result.Name := Who;
   FMap.Add(Result.Scene);
   FEmitters.Add(Result);
+  { the first smoke of each kind: one-shot emitters can be gone before a
+    "particles" listing sees them (a slow frame compiling their shaders) }
+  if OneShot and (FOneShotSeen.IndexOf(Who) < 0) then
+  begin
+    FOneShotSeen.Add(Who);
+    WritelnLog('Particles', 'First %s: %s (%d stages)', [Who, Decl.Name, Decl.Stages.Count]);
+  end;
 end;
 
 function TD3Game.EmitSmoke(const DeclName, Who: String; const Position: TVector3;
