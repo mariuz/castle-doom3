@@ -15,7 +15,8 @@ uses
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
   Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
   Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Swf, Doom3SwfMenu, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
-  CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload;
+  CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload,
+  CastleProjection;
 
 var
   Passed, Failed: Integer;
@@ -1187,7 +1188,8 @@ begin
     CheckEquals(14, Proc.ModelCount, 'proc model count');
     CheckEquals(2, Proc.NumAreas, 'proc areas');
     CheckEquals(1, Length(Proc.Portals), 'proc portals');
-    CheckEquals(1, Length(Proc.Nodes), 'proc nodes');
+    CheckEquals(2, Length(Proc.Nodes), 'proc nodes (solid above z 2000, the doorway''s plane)');
+    CheckEquals(-1, Proc.PointInArea(Vector3(0, 0, 3000)), 'above z 2000: outside every area');
     CheckEquals(0, Proc.Model(0).AreaIndex, '_area0 index');
     M := Proc.FindModel('DOOR_1');
     Check(M <> nil, 'find brush model door_1');
@@ -1598,6 +1600,45 @@ begin
   SetLength(Result, 4);
   for I := 0 to 3 do
     Result[I] := Vector4(N[I], -TVector3.DotProduct(N[I], Eye));
+end;
+
+{ The eye outside every area: all areas visible, like Doom 3
+  (TDoom3Map.OutsideAllAreas), or what the last area sees without it. }
+procedure TestOutsideAllAreas;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Camera: TCastleCamera;
+begin
+  World := TCastleRootTransform.Create(nil);
+  try
+    Map := TDoom3Map.Create(World);
+    World.Add(Map);
+    { UpdateVisibility asks for the camera's world position }
+    Camera := TCastleCamera.Create(World);
+    World.Add(Camera);
+    Map.SpawnModels := False;
+    Check(Map.LoadMap('testmap'), 'load testmap for outside views');
+    Check(Map.AreaCount >= 2, 'testmap has two areas or more');
+    Camera.ProjectionMatrix := PerspectiveProjectionMatrixDeg(60, 1, 1, 10000);
+
+    { in room A, looking at its south-west corner (away from the door) }
+    Camera.SetView(D3ToCge(Vector3(-160, -160, 40)), D3ToCge(Vector3(-1, -1, 0)).Normalize,
+      Vector3(0, 1, 0));
+    Map.UpdateVisibility(Camera);
+    CheckEquals(1, Map.VisibleAreaCount, 'room A looking away from the door: one area');
+
+    { high above the map: outside every area }
+    Camera.SetView(D3ToCge(Vector3(0, 0, 3000)), Vector3(0, -1, 0), Vector3(0, 0, -1));
+    CheckEquals(-1, Map.AreaAt(Camera.Translation), 'the eye is outside every area');
+    Check(Map.OutsideAllAreas, 'all areas outside by default');
+    Map.UpdateVisibility(Camera);
+    CheckEquals(Map.AreaCount, Map.VisibleAreaCount, 'outside: all areas visible');
+
+    Map.OutsideAllAreas := False;
+    Map.UpdateVisibility(Camera);
+    Check(Map.VisibleAreaCount < Map.AreaCount, 'r_outsideAllAreas 0: only what the last area sees');
+  finally FreeAndNil(World) end;
 end;
 
 procedure TestPortals;
@@ -10073,6 +10114,7 @@ begin
   TestEntityRotation;
   TestCollisionModel;
   TestPortals;
+  TestOutsideAllAreas;
   TestExpressions;
   TestLightVolumes;
   TestSharedLightEffects;
