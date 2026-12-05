@@ -4494,8 +4494,12 @@ begin
     Check(ItemNamed('item_armor_1').Brush.Hidden, 'a picked up item is hidden');
     StandAt(40, -210);
     CheckEquals(44, Game.AmmoCount('ammo_test_bullets'), 'a clip: 20 bullets');
+    { ui_autoSwitch 0: a new weapon isn't raised }
+    Game.AutoSwitch := False;
     StandAt(-80, -210);
     Check(Game.HasWeapon(2), 'the shotgun picked up');
+    CheckEquals('', Game.PendingWeaponSelect, 'auto switch off: the shotgun isn''t raised');
+    Game.AutoSwitch := True;
     CheckEquals(8, Game.AmmoCount('ammo_test_shells'), 'with its shells');
     CheckEquals(4, Game.Clip[2], 'and 4 in its clip (inv_inclip_)');
 

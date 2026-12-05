@@ -175,7 +175,8 @@ implementation
 uses
   SysUtils, Math, Process,
   CastleWindow, CastleImages, CastleLog, CastleVectors, CastleRectangles, CastleUtils, CastleTimeUtils,
-  Doom3Files, Doom3VorbisSound, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay;
+  Doom3Files, Doom3VorbisSound, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay,
+  GameDisplay;
 
 const
   { software rendered (about ten full screen layers): at most this many
@@ -285,6 +286,8 @@ begin
   if (AutoTestPrefix = '') and (not InGame) and (not FDataShownOnce) and
      (DataBasePathInUse = '') and (not DataChoiceSaved) and (not DataFromCommandLine) then
     ShowDataPanel(True);
+  { the menu's brightness, over everything the menu shows }
+  InsertFront(TBrightnessOverlay.Create(FreeAtStop));
 end;
 
 procedure TViewMenu.Stop;
@@ -1199,6 +1202,12 @@ begin
      (Application.MainWindow <> nil) and
      (Application.MainWindow.FullScreen <> Settings.Bool('r_fullscreen', False)) then
     Application.MainWindow.FullScreen := Settings.Bool('r_fullscreen', False);
+  { the screen size (leaving full screen too) and vertical sync; autotests
+    keep their window's }
+  if ((AName = 'r_mode') or (AName = 'r_fullscreen')) and (AutoTestPrefix = '') then
+    ApplyWindowMode(Application.MainWindow);
+  if AName = 'r_swapinterval' then
+    ApplySwapInterval;
   if InGame then
     ViewPlay.ApplySettings(AName);
 end;

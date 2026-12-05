@@ -244,6 +244,9 @@ var
   DefaultSpecular: Single = 0.08;
   { Brightness of the glass stand-in. }
   GlassTint: Single = 0.06;
+  { The menu's bump map switch (Doom 3's r_skipBump): lit surfaces built
+    from now on (the next map) get no normal map, so they light flat. }
+  D3SkipBump: Boolean;
 
 implementation
 
@@ -2100,7 +2103,10 @@ begin
       Mat.DiffuseTexture := MakeTexture(Url);
     { Doom 3's compressed copy of the normal map (x in the alpha channel,
       no z: an effect decodes it), else the image itself }
-    Url := CompressedNormalUrl(M.BumpImage);
+    if D3SkipBump then
+      Url := ''
+    else
+      Url := CompressedNormalUrl(M.BumpImage);
     if Url <> '' then
     begin
       Mat.NormalTexture := MakeTexture(Url);
@@ -2108,7 +2114,10 @@ begin
       Inc(NormalMapsCompressed);
     end else
     begin
-      Url := ImageProgramUrl(M.BumpImage, ikNormal);
+      if D3SkipBump then
+        Url := ''
+      else
+        Url := ImageProgramUrl(M.BumpImage, ikNormal);
       if Url <> '' then
       begin
         Mat.NormalTexture := MakeTexture(Url);

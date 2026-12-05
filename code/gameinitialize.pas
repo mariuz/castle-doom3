@@ -14,7 +14,7 @@ uses
   CastleWindow, CastleLog, CastleUIControls, CastleApplicationProperties, CastleParameters,
   CastleUtils, CastleFilesUtils, CastleUriUtils, CastleSoundEngine, CastleTimeUtils, CastleGLShaders, CastleGLImages, CastleInternalRenderer,
   Doom3Files, Doom3Images, Doom3Decls, Doom3Gui, Doom3Level, Doom3LightEffects, Doom3Installs,
-  Doom3Settings
+  Doom3Settings, GameDisplay
   {$region 'Castle Initialization Uses'}
   // The content here may be automatically updated by CGE editor.
   , GameViewMenu
@@ -23,6 +23,10 @@ uses
 
 var
   Window: TCastleWindow;
+
+var
+  { the settings file's window settings were applied (not in autotests) }
+  WindowSettingsApplied: Boolean;
 
 { The player's settings (Doom3Settings: the menu's options and the keys),
   before the window opens: full screen and anti-aliasing are the window's.
@@ -47,6 +51,9 @@ begin
   if AutoTest and (GetEnvironmentVariable('CD3_SETTINGS') = '') then
     Exit;
   Window.FullScreen := Settings.Bool('r_fullscreen', False);
+  ApplyWindowMode(Window);
+  { vertical sync once the OpenGL context exists (ApplicationInitialize) }
+  WindowSettingsApplied := True;
   case Round(Settings.Float('r_multisamples', 0)) of
     2: Window.AntiAliasing := aa2SamplesFaster;
     4: Window.AntiAliasing := aa4SamplesFaster;
@@ -148,6 +155,8 @@ begin
     end;
 
     Window.Container.LoadSettings('castle-data:/CastleSettings.xml');
+    if WindowSettingsApplied then
+      ApplySwapInterval;
     D3Fs.RegisterProtocol;
     RegisterImageProtocol;
     RegisterGuiProtocol;

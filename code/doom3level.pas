@@ -248,6 +248,7 @@ type
     FPortals: TD3PortalVisibility;
     FPortalCulling: Boolean;
     FOutsideAllAreas: Boolean;
+    FNoSpecularHonoured, FSkipSpecular: Boolean;
     FTime: Single;
     FTimePaused: Boolean;
     FShadows: Boolean;
@@ -345,6 +346,9 @@ type
     procedure CollectGuiTexture(Node: TX3DNode);
     procedure CollectGuiSurfaces(const Scene: TCastleScene; const EntityName: String; const Keys: TStrings);
     procedure UpdateGuis;
+    { the specular scale of FLights[I]: 0 with SkipSpecular or a
+      "nospecular" light honoured, else 1 }
+    function LightSpecularScale(const I: Integer): Single;
     procedure GuiSurfaceBox(const S: TD3GuiSurface);
     procedure SetShadowLight(const I: Integer);
     procedure SetShadowLights(const NewLights: TD3IntArray);
@@ -786,6 +790,12 @@ type
     { console r_noSpecular: "nospecular" lights honoured (the default) or
       with highlights like the others; returns how many lights changed }
     function SetNoSpecularLights(const Honoured: Boolean): Integer;
+    { The menu's specular switch (Doom 3's r_skipSpecular): no light
+      makes highlights. Kept for the maps loaded later. Needs the
+      per-light specular scale (CGE change AF) and light volumes;
+      returns how many lights changed. }
+    function SetSkipSpecular(const Skip: Boolean): Integer;
+    property SkipSpecular: Boolean read FSkipSpecular;
     { console r_lightImages: the lights' projection images from the atlas
       (the default, when the map has one) or their measured profiles;
       returns how many lights changed }
@@ -979,6 +989,7 @@ begin
   FUseCollisionModel := True;
   FPortalCulling := True;
   FOutsideAllAreas := True;
+  FNoSpecularHonoured := True;
   FShadows := True;
   FPrelightShadows := True;
   FShadowLight := -1;
@@ -2042,6 +2053,9 @@ begin
   for I := 0 to N - 1 do
     if FLights[I].NoSpecular then
       Inc(NoSpecularCount);
+  { the menu's specular switch, set before this map }
+  if FSkipSpecular then
+    SetSkipSpecular(True);
   if NoSpecularCount > 0 then
   begin
     if LightVolumes and LightSpecularScaleAvailable then
@@ -5194,14 +5208,35 @@ begin
   Result := False;
 end;
 
+function TDoom3Map.LightSpecularScale(const I: Integer): Single;
+begin
+  if FSkipSpecular or (FLights[I].NoSpecular and FNoSpecularHonoured) then
+    Result := 0
+  else
+    Result := 1;
+end;
+
 function TDoom3Map.SetNoSpecularLights(const Honoured: Boolean): Integer;
 var
   I: Integer;
 begin
+  FNoSpecularHonoured := Honoured;
   Result := 0;
   for I := 0 to High(FLights) do
     if FLights[I].NoSpecular and (FLights[I].Node <> nil) and
-       SetLightSpecularScale(FLights[I].Node, 1 - Ord(Honoured)) then
+       SetLightSpecularScale(FLights[I].Node, LightSpecularScale(I)) then
+      Inc(Result);
+end;
+
+function TDoom3Map.SetSkipSpecular(const Skip: Boolean): Integer;
+var
+  I: Integer;
+begin
+  FSkipSpecular := Skip;
+  Result := 0;
+  for I := 0 to High(FLights) do
+    if (FLights[I].Node <> nil) and
+       SetLightSpecularScale(FLights[I].Node, LightSpecularScale(I)) then
       Inc(Result);
 end;
 

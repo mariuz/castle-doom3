@@ -587,7 +587,7 @@ uses
   Doom3Sampler, CastleInternalGLShadowVolumes, CastleGLShaders,
   CastleShapes, CastleBoxes,
   Doom3MapFile, Doom3Files, Doom3Decls, Doom3LightEffects, Doom3Md5, Doom3Images, GameViewMenu,
-  Doom3EnvProbes, CastleColors, CastleRectangles, Doom3Roq, CastleFilesUtils, CastleUriUtils,
+  Doom3EnvProbes, CastleColors, CastleRectangles, Doom3Roq, GameDisplay, CastleFilesUtils, CastleUriUtils,
   Doom3Settings, CastleInputs;
 
 {$ifdef MSWINDOWS}
@@ -819,6 +819,8 @@ begin
     FDemoIndex := 0;
     FDemoTimer := 0;
   end;
+  { the bump map switch is read when the map's materials are built }
+  D3SkipBump := Settings.Bool('r_skipbump', False);
   { a saved game picked in the title menu, else the map }
   if StartSave <> '' then
   begin
@@ -827,6 +829,8 @@ begin
   end else
     LoadLevel(ViewPlay.MapName);
   ApplySettings;
+  { the menu's brightness, over everything the view shows }
+  InsertFront(TBrightnessOverlay.Create(FreeAtStop));
 end;
 
 procedure TViewPlay.ApplySettings(const Changed: String);
@@ -916,6 +920,23 @@ begin
     ApplyDefaultFov;
   if All or (Changed = 'g_checkpoints') then
     FCheckpoints := Settings.Bool('g_checkpoints', True);
+  { the game options: the gun model, auto reload and auto switch (Doom 3's
+    ui_showGun, ui_autoReload, ui_autoSwitch) }
+  if FGame <> nil then
+  begin
+    FGame.ShowGun := Settings.Bool('ui_showgun', True);
+    FGame.AutoReload := Settings.Bool('ui_autoreload', True);
+    FGame.AutoSwitch := Settings.Bool('ui_autoswitch', True);
+  end;
+  { the system options' bump maps and specular highlights (r_skipBump,
+    r_skipSpecular; the console's switches stay as they are when another
+    setting changes) }
+  { (bump maps: from the next map on) }
+  if All or (Changed = 'r_skipbump') then
+    D3SkipBump := Settings.Bool('r_skipbump', False);
+  if (All or (Changed = 'r_skipspecular')) and (Map <> nil) then
+    if Settings.Bool('r_skipspecular', False) <> Map.SkipSpecular then
+      Map.SetSkipSpecular(Settings.Bool('r_skipspecular', False));
   if not All then
     WritelnLog('GameViewPlay', 'Setting %s applied', [Changed]);
 end;
@@ -4442,6 +4463,21 @@ begin
     I := Map.SetNoSpecularLights(Args <> '0');
     Console.Print(Format('r_noSpecular %s: %d lights', [BoolToStr(Args <> '0', '1', '0'), I]));
     WritelnLog('GameViewPlay', 'r_noSpecular %s: %d lights', [BoolToStr(Args <> '0', '1', '0'), I]);
+  end else
+  if Cmd = 'r_skipspecular' then
+  begin
+    { no specular highlights from any light (1), or as the lights say (0) }
+    I := Map.SetSkipSpecular(Args = '1');
+    Console.Print(Format('r_skipSpecular %s: %d lights', [BoolToStr(Args = '1', '1', '0'), I]));
+    WritelnLog('GameViewPlay', 'r_skipSpecular %s: %d lights', [BoolToStr(Args = '1', '1', '0'), I]);
+  end else
+  if Cmd = 'r_skipbump' then
+  begin
+    { the surfaces' normal maps off (1) or on (0), from the next map on
+      (like Doom 3's, which takes effect when the images load) }
+    D3SkipBump := Args = '1';
+    Console.Print('r_skipBump ' + BoolToStr(D3SkipBump, '1', '0') + ' (from the next map)');
+    WritelnLog('GameViewPlay', 'r_skipBump %s (from the next map)', [BoolToStr(D3SkipBump, '1', '0')]);
   end else
   if Cmd = 'r_prelightshadows' then
   begin
