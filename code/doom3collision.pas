@@ -13,8 +13,11 @@ unit Doom3Collision;
 interface
 
 uses
-  SysUtils, Classes, Generics.Collections,
-  CastleVectors, CastleUtils, X3DNodes,
+  SysUtils, Classes,
+  { Generics.Collections after CastleUtils: on macOS / x86_64 CastleUtils
+    has a naive TDictionary (CASTLE_WORKAROUND_DICTIONARY_FIND) that can't
+    take a record key such as TEdgeKey. }
+  CastleVectors, CastleUtils, Generics.Collections, X3DNodes,
   Doom3Lexer;
 
 type
