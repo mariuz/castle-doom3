@@ -79,6 +79,11 @@ var
   { --mute: the volume setting does nothing }
   SoundMuted: Boolean;
 
+{ Doom 3's screen size of an r_mode (its r_vidModes list, 0 to 8: 320 x 240
+  to 1600 x 1200); -1 (or a mode it doesn't know) is r_customWidth x
+  r_customHeight. }
+procedure D3ModeSize(const Mode: Integer; out Width, Height: Integer);
+
 { s_volume_dB: the sound engine's volume }
 procedure ApplySoundVolume;
 
@@ -86,6 +91,24 @@ implementation
 
 uses
   Math, CastleLog, CastleFilesUtils, CastleUtils, CastleSoundEngine, Doom3Gui, Doom3Lexer;
+
+procedure D3ModeSize(const Mode: Integer; out Width, Height: Integer);
+const
+  { Doom 3 1.3.1's r_vidModes }
+  Modes: array [0..8, 0..1] of Integer = (
+    (320, 240), (400, 300), (512, 384), (640, 480), (800, 600),
+    (1024, 768), (1152, 864), (1280, 1024), (1600, 1200));
+begin
+  if (Mode >= Low(Modes)) and (Mode <= High(Modes)) then
+  begin
+    Width := Modes[Mode, 0];
+    Height := Modes[Mode, 1];
+  end else
+  begin
+    Width := Max(320, Round(Settings.Float('r_customwidth', 1600)));
+    Height := Max(240, Round(Settings.Float('r_customheight', 900)));
+  end;
+end;
 
 procedure ApplySoundVolume;
 begin
@@ -247,7 +270,11 @@ begin
   D('m_pitch', '0.022');
   D('m_smooth', '1');
   D('sensitivity', '5');
-  D('r_mode', '5');
+  { -1: r_customWidth x r_customHeight, the window's size before the
+    settings had it }
+  D('r_mode', '-1');
+  D('r_customwidth', '1600');
+  D('r_customheight', '900');
   D('r_fullscreen', '0');
   D('r_brightness', '1');
   D('r_shadows', '1');

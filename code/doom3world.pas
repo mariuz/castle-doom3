@@ -1585,6 +1585,12 @@ type
     PlayerRunning, PlayerMoving: Boolean;
     { pm_thirdPerson: the view is behind the player, whose body shows }
     ThirdPerson: Boolean;
+    { The menu's player options (Doom 3's user info): ui_showGun shows the
+      weapon's view model, ui_autoReload makes the weapon scripts reload
+      an empty clip on their own (their autoReload event), ui_autoSwitch
+      raises a weapon when it is picked up for the first time.
+      All on by default, like Doom 3. }
+    ShowGun, AutoReload, AutoSwitch: Boolean;
     { pm_thirdPersonDeath: dead, the view backs away from the body }
     ThirdPersonDeath: Boolean;
     { set by the view each frame: the crouch key is held }
@@ -1626,6 +1632,8 @@ type
     { their parent (nil before PrepareWeaponViews or without them): the
       load keeps their decoded images, so a weapon's own view model finds
       them in CGE's image cache instead of reading them again }
+    { the weapon a pickup or a script asked to raise, until it is raised }
+    property PendingWeaponSelect: String read FSelectWeaponName;
     property PreparedViewsHolder: TCastleTransform read FPreparedViewsHolder;
     { Per frame. PlayerEye is the camera position. }
     procedure Update(const SecondsPassed: Single; const PlayerEye: TVector3);
@@ -2553,6 +2561,9 @@ begin
   FBrassDue := -1;
   RagdollEnabled := True;
   ShowBrass := True;
+  ShowGun := True;
+  AutoReload := True;
+  AutoSwitch := True;
   FMonsters := specialize TObjectList<TD3Monster>.Create(True);
   FSpeakers := specialize TObjectList<TD3Speaker>.Create(True);
   FSounds := specialize TObjectDictionary<String, TCastleSound>.Create([doOwnsValues]);
@@ -4400,7 +4411,7 @@ begin
           Result := True;
           { idInventory::Give with ui_autoSwitch (on by default): a new
             weapon is raised }
-          if (K = 'inv_weapon') and not FWeaponsDisabled then
+          if (K = 'inv_weapon') and AutoSwitch and not FWeaponsDisabled then
           begin
             FSelectWeaponName := Trim(E.Pairs.ValueFromIndex[I].Split([','])[0]);
             FSelectWeaponAt := FTime;
@@ -5493,7 +5504,7 @@ begin
     'melee': EventResult := D3FloatValue(Ord(WeaponMelee(W)));
     'getOwner': EventResult := D3EntityValue(PlayerHandle);
     'nextWeapon': NextWeapon(1);
-    'autoReload': EventResult := D3FloatValue(1);
+    'autoReload': EventResult := D3FloatValue(Ord(AutoReload));
     'isInvisible': EventResult := D3FloatValue(Ord(PowerUpActive(PowerupInvisibility)));
     'getLightParm': EventResult := D3FloatValue(1);
     'getName': EventResult := D3StringValue(W.DefName);
@@ -9179,9 +9190,11 @@ begin
   if (FWeapon = nil) or (FWeapon.View = nil) then
     Exit;
   PresentWeapon(FWeapon);
-  { no view model in third person (idPlayer: pm_thirdPerson hides it) }
-  FWeapon.Holder.Visible := not ThirdPerson;
-  FWeapon.View.Shown := FWeapon.Holder.Exists and not ThirdPerson;
+  { no view model in third person (idPlayer: pm_thirdPerson hides it)
+    or without ui_showGun (idWeapon::PresentWeapon: the flash's light
+    and the brass go on) }
+  FWeapon.Holder.Visible := ShowGun and not ThirdPerson;
+  FWeapon.View.Shown := FWeapon.Holder.Exists and ShowGun and not ThirdPerson;
   FWeapon.View.Update(SecondsPassed);
 end;
 

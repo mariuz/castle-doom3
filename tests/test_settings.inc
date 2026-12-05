@@ -11,6 +11,7 @@ var
   W: TD3GuiWindow;
   Keys: TStringArray;
   Button: TCastleMouseButton;
+  W1, H1: Integer;
 begin
   WritelnLog('Tests', 'Settings');
   { earlier tests may have cleared the GUI cvars }
@@ -20,6 +21,20 @@ begin
   CheckEquals('1', GuiCvar('g_showhud', ''), 'g_showHud defaults to 1');
   Check(Settings.Bool('r_shadows', False), 'r_shadows is on by default');
   CheckNear(0.022, Settings.Float('m_pitch', 0), 'm_pitch defaults to 0.022', 0.0001);
+  { the system and game options (roadmap item 22) }
+  CheckEquals('-1', GuiCvar('r_mode', ''), 'r_mode defaults to -1: r_customWidth x r_customHeight');
+  D3ModeSize(Round(Settings.Float('r_mode', 0)), W1, H1);
+  Check((W1 = 1600) and (H1 = 900), 'the default window size is 1600 x 900');
+  D3ModeSize(3, W1, H1);
+  Check((W1 = 640) and (H1 = 480), 'r_mode 3 is 640 x 480 (Doom 3''s r_vidModes)');
+  D3ModeSize(8, W1, H1);
+  Check((W1 = 1600) and (H1 = 1200), 'r_mode 8 is 1600 x 1200');
+  CheckNear(1, Settings.Float('r_brightness', 0), 'r_brightness defaults to 1', 0.0001);
+  Check(Settings.Bool('r_swapinterval', False), 'vertical sync on by default');
+  Check(not Settings.Bool('r_skipbump', True), 'bump maps on by default');
+  Check(not Settings.Bool('r_skipspecular', True), 'specular highlights on by default');
+  Check(Settings.Bool('ui_showgun', False) and Settings.Bool('ui_autoreload', False) and
+    Settings.Bool('ui_autoswitch', False), 'the gun, auto reload and auto switch on by default');
   CheckEquals('_forward', Settings.CommandOf('W'), 'W walks forward');
   CheckEquals('_forward', Settings.CommandOf('w'), 'key names don''t depend on the case');
   CheckEquals('_attack', Settings.CommandOf('MOUSE1'), 'the left mouse button attacks');
