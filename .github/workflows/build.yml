@@ -69,10 +69,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # aarch64 at -O1: FPC 3.2.5's -O2 wrote "add w0,x0,w20" (a 64-bit
+          # register in a 32-bit add) for code/doom3staticmodels.pas, which
+          # the assembler refuses.
           - runner: macos-latest
             cpu: aarch64
+            options: --compiler-option=-O1
           - runner: macos-15-intel
             cpu: x86_64
+            options: ""
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -95,7 +100,16 @@ jobs:
           fpc -iTP
 
       - name: Package macOS (${{ matrix.cpu }})
-        run: castle-engine package --os=darwin --cpu=${{ matrix.cpu }} --mode=release --verbose
+        run: castle-engine package --os=darwin --cpu=${{ matrix.cpu }} --mode=release --verbose ${{ matrix.options }}
+
+      # FPC leaves the assembler source of a unit the assembler refused.
+      - name: Keep assembler sources of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-asm-macos-${{ matrix.cpu }}
+          path: castle-engine-output/compilation/*/*.s
+          if-no-files-found: ignore
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
@@ -110,7 +124,7 @@ jobs:
         continue-on-error: true
         run: |
           set -u
-          castle-engine compile --os=darwin --cpu=${{ matrix.cpu }} --mode=release
+          castle-engine compile --os=darwin --cpu=${{ matrix.cpu }} --mode=release ${{ matrix.options }}
           mkdir -p test_output
           status=0
           gtimeout 300 ./castle-doom3 --mute --autotest testmap test_output/start --demo "W:3,S,T:-45,S,Q" > test_output/start.log 2>&1 || status=$?
