@@ -247,6 +247,7 @@ type
     FPrelightState: array of Byte;
     FPortals: TD3PortalVisibility;
     FPortalCulling: Boolean;
+    FOutsideAllAreas: Boolean;
     FTime: Single;
     FTimePaused: Boolean;
     FShadows: Boolean;
@@ -712,6 +713,12 @@ type
     class function ShadowMapsAvailable: Boolean;
     { Draw only what is visible through the portals (UpdateVisibility). }
     property PortalCulling: Boolean read FPortalCulling write FPortalCulling default True;
+    { With the eye outside every area (in a wall, noclip, a cinematic
+      camera outside the world), draw all areas, like Doom 3 ("if outside
+      the world, mark everything"). Otherwise draw what the area next to
+      the eye or the last area the view was in sees.
+      Console r_outsideAllAreas. }
+    property OutsideAllAreas: Boolean read FOutsideAllAreas write FOutsideAllAreas default True;
     { Multiplies all light intensities. }
     property LightScale: Single read FLightScale write FLightScale {$ifdef FPC}default 1{$endif};
     { Doom 3's fog lights (console r_skipFogLights): the areas a fog light
@@ -971,6 +978,7 @@ begin
   FSpawnModels := True;
   FUseCollisionModel := True;
   FPortalCulling := True;
+  FOutsideAllAreas := True;
   FShadows := True;
   FPrelightShadows := True;
   FShadowLight := -1;
@@ -3179,16 +3187,23 @@ begin
   begin
     for P := fpLeft to fpTop do
       Planes[Ord(P)] := Camera.Frustum.Planes[P];
-    { outside every area (in a wall, noclip): from the area just next to
-      the eye, else the last area the view was in. Doom 3 draws everything
-      there, but with all areas the lights of all areas reach every shape:
-      new shaders for all, a frame of a minute (alphalabs1) }
-    Area := NearAreaAt(Camera.WorldTranslation);
-    if Area >= 0 then
-      FLastViewArea := Area
+    { Outside every area (in a wall, noclip, a cinematic camera outside
+      the world), Doom 3 draws everything (OutsideAllAreas). Without
+      OutsideAllAreas: what the area next to the eye (within 96 units)
+      or the last area the view was in sees. }
+    if FOutsideAllAreas then
+      Area := AreaAt(Camera.WorldTranslation)
     else
-      Area := FLastViewArea;
-    FPortals.Compute(Camera.WorldTranslation, Area, Planes);
+      Area := NearAreaAt(Camera.WorldTranslation);
+    if Area >= 0 then
+    begin
+      FLastViewArea := Area;
+      FPortals.Compute(Camera.WorldTranslation, Area, Planes);
+    end else
+    if FOutsideAllAreas then
+      FPortals.AllVisible
+    else
+      FPortals.Compute(Camera.WorldTranslation, FLastViewArea, Planes);
   end else
     FPortals.AllVisible;
 

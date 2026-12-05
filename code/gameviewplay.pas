@@ -4250,6 +4250,16 @@ begin
       Map.MaskLights := not Map.MaskLights;
     Console.Print('r_lightAreas ' + Iff(Map.MaskLights, '1', '0'));
   end else
+  if Cmd = 'r_outsideallareas' then
+  begin
+    { the eye outside every area: draw all areas (Doom 3) or what
+      the last area the view was in sees }
+    if Args <> '' then
+      Map.OutsideAllAreas := StrToIntDef(Args, 1) <> 0
+    else
+      Map.OutsideAllAreas := not Map.OutsideAllAreas;
+    Console.Print('r_outsideAllAreas ' + Iff(Map.OutsideAllAreas, '1', '0'));
+  end else
   if Cmd = 'r_lightsinhiddenareas' then
   begin
     if Args <> '' then

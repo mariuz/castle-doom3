@@ -1711,12 +1711,16 @@ def proc_text():
     out.append('/* iap 0 */ 4 1 0 ( 256 -48 0 ) ( 256 48 0 ) ( 256 48 112 ) ( 256 -48 112 ) ')
     out.append('}')
     out.append('')
-    out.append('nodes { /* numNodes = */ 1')
+    # everything above z = 2000 is solid: a place outside every area
+    # (TDoom3Map.OutsideAllAreas); below it, the doorway's plane x = 256
+    # splits area 0 from area 1
+    out.append('nodes { /* numNodes = */ 2')
     out.append('')
     out.append('/* node format is: ( planeVector ) positiveChild negativeChild */')
     out.append('/* a child number of 0 is an opaque, solid area */')
     out.append('/* negative child numbers are areas: (-1-child) */')
-    out.append('/* node 0 */ ( 1 0 0 -256 ) -2 -1 ')
+    out.append('/* node 0 */ ( 0 0 1 -2000 ) 0 1 ')
+    out.append('/* node 1 */ ( 1 0 0 -256 ) -2 -1 ')
     out.append('}')
     out.append('')
     return '\n'.join(out)

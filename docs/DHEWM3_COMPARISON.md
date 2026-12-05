@@ -71,7 +71,7 @@ The same 27 maps toured again (`tour_output6`) against the same dhewm3 views, af
 
 What still differs most, by view:
 
-- Views from outside every area (the eye in a wall or in a parked monorail car: `caverns2`, `delta4`, `monorail`): Doom 3 draws all areas there, this port the last area the view was in (drawing all of them compiles shaders for every light at once).
+- Views from outside every area (the eye in a wall or in a parked monorail car: `caverns2`, `delta4`, `monorail`): Doom 3 draws all areas there, this port the last area the view was in (drawing all of them compiles shaders for every light at once). Since 2026-12-05 the port draws all areas there too (`r_outsideAllAreas`): monorail's views 8 and 10 show the wreck outside like dhewm3 (`tour_output11`).
 - Sealed item closets: dhewm3 draws them black, here the sky shows through (`alphalabs2`, `delta5`, `site3`).
 - Doors open here and stay shut in dhewm3: the tour flies with noclip, and Doom 3 doesn't touch triggers in noclip (this port does, for the routes).
 - The global ambient gray and the lights' soft outer parts (analytic shapes, roadmap item 10), as before.
