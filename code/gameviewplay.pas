@@ -4309,10 +4309,10 @@ begin
   end else
   if Cmd = 'r_shadowlights' then
   begin
-    { how many lights cast shadow volumes at once (CGE change A) }
+    { how many lights cast shadow volumes at once (CGE change A: every
+      light marked shadowVolumesMain casts; the map marks this many) }
     if Args <> '' then
       Map.ShadowLightsMax := Max(1, StrToIntDef(Args, 1));
-    MainViewport.ShadowVolumesMaxLights := Map.ShadowLightsMax;
     Console.Print('r_shadowLights ' + IntToStr(Map.ShadowLightsMax) +
       ' (depth bounds test: ' + Iff(GLFeatures.DepthBoundsTest, 'supported', 'not supported by this OpenGL') + ')');
   end else

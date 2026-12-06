@@ -546,8 +546,8 @@ type
       PrelightShadows is on (and not ShadowMaps); with several shadow lights
       it casts for its light only (CastShadowVolumesLight). }
     function PrelightScene(const I: Integer): TCastleScene;
-    { How many lights cast shadow volumes at once
-      (TCastleViewport.ShadowVolumesMaxLights, CGE change A, doom3-port):
+    { How many lights cast shadow volumes at once (the lights marked
+      ShadowVolumesMain: CGE change A, doom3-port, casts with every one):
       1 (the default) = the strongest light at the player, with its
       precomputed shadow volume; more = the strongest lights that are on,
       without the precomputed volumes (they would cast for every light). }
