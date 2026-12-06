@@ -546,6 +546,9 @@ type
     { the saved game Start loads instead of MapName (the title menu's
       load page) }
     StartSave: String;
+    { the next map starts a new game (the menu's New Game, the intro):
+      no play testing items (Doom 3's "devmap"); cleared by the load }
+    NewGame: Boolean;
     AutoTestPrefix: String;
     AutoTestDemo: String;
     procedure SaveGame(const AName: String);
@@ -1435,6 +1438,14 @@ begin
     FCarryInfo := FileToString(FilenameToUriSafe(GetEnvironmentVariable('CD3_CARRY_INVENTORY')));
   if (FCarryInfo <> '') and (FPendingRestore = '') then
     FGame.RestorePersistentInfo(FCarryInfo);
+  { the spawn spot's targets, and the play testing items when the map wasn't
+    reached from the level before or a new game (Doom 3's console map
+    command: the map list, --autotest, the command line); a save already
+    holds what they did }
+  if FPendingRestore = '' then
+    FGame.StartSpawnSpot((FCarryInfo = '') and not NewGame and
+      (GetEnvironmentVariable('CD3_DEVMAP') <> '0'));
+  NewGame := False;
   FCarryInfo := '';
   if FPendingRestore <> '' then
   begin
@@ -3453,7 +3464,7 @@ end;
 
 procedure TViewPlay.HandleConsoleCommand(const Cmd, Args: String);
 var
-  Maps: TStringList;
+  Maps, CensusList: TStringList;
   Profile: TD3LightProfile;
   ProfileImage: TCastleImage;
   ProfileColor: TVector4;
@@ -3792,6 +3803,23 @@ begin
   begin
     FGame.MonsterReport;
     Console.Print('monsters: see the log');
+  end else
+  if Cmd = 'census' then
+  begin
+    { the entities alive now, for tools/map_census.py: to a file, or the log }
+    CensusList := FGame.EntityCensus;
+    try
+      if Trim(Args) <> '' then
+        CensusList.SaveToFile(Trim(Args))
+      else
+        for I := 0 to CensusList.Count - 1 do
+          WritelnLog('Census', CensusList[I]);
+      WritelnLog('Census', 'Census at %.1f s: %d entities%s',
+        [FGame.Time, CensusList.Count, BoolToStr(Trim(Args) <> '', ' written to "' + Trim(Args) + '"', '')]);
+      Console.Print(Format('census: %d entities', [CensusList.Count]));
+    finally
+      FreeAndNil(CensusList);
+    end;
   end else
   if Cmd = 'call' then
     FGame.RunScriptFunction(Trim(Args))
@@ -7331,6 +7359,13 @@ begin
     Param := '';
   end;
 
+  if Action = 'WT' then
+  begin
+    { until the game's clock says Param seconds (the time a dhewm3 census
+      printed: tools/dhewm3_census.ps1) }
+    if FGame.Time < StrToFloatDef(Param, 0) then
+      Exit;
+  end else
   if Action = 'W' then
   begin
     FDemoTimer := FDemoTimer + SecondsPassed;

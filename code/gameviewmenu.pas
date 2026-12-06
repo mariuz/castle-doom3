@@ -441,6 +441,7 @@ begin
     Exit;
   end;
   ViewPlay.MapName := AMapName;
+  ViewPlay.NewGame := True;
   Container.View := ViewPlay;
 end;
 

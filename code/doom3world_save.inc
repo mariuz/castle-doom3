@@ -898,6 +898,9 @@ begin
     for ME in FMap.Models do
       if ME.Hidden then
         Add(['hidden', ME.Entity.Name]);
+    { fx entities that removed themselves (idEntityFx::Event_ClearFx) }
+    for I := 0 to FFxGone.Count - 1 do
+      Add(['fxgone', FFxGone[I]]);
     for Mon in FMonsters do
       if Mon.Model <> nil then
         Add(['monster', Mon.Model.Entity.Name, IntToStr(Mon.Health), IntToStr(Ord(Mon.State = msDead)),
@@ -1408,6 +1411,11 @@ begin
           end;
         'count': FCounts.AddOrSetValue(LoadText(Name), FieldInt(2));
         'relay': FRelayNext.AddOrSetValue(LoadText(Name), LoadFloat(Field(2)));
+        'fxgone':
+          begin
+            FFxGone.Add(LowerCase(Name));
+            FRemovedNames.Add(LowerCase(Name));
+          end;
         'light':
           begin
             I := FMap.FindLight(Name);

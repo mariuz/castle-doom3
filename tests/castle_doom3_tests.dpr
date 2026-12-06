@@ -7245,6 +7245,7 @@ var
   Kids: TMFNode;
   I, Shapes, Hidden, Before: Integer;
   D: TD3Decal;
+  Census: TStringList;
 
   procedure Step(const Seconds: Single);
   var
@@ -7518,6 +7519,25 @@ begin
     end;
     Step(4.5);
     CheckEquals(0, Game.Decals.Decals.Count, 'decals faded after 4 s');
+    { idEntityFx::Event_ClearFx: neither "triggered" nor "restart", so the
+      entity removed itself when its effect ended }
+    Game.Activate(Game.FindEntity('fx_test_1'));
+    Step(0.1);
+    CheckEquals(0, Game.Decals.Decals.Count, 'fx_test_1 removed itself: no second play');
+    Census := Game.EntityCensus;
+    try
+      Check(Census.IndexOf('fx_test_1'#9'func_fx'#9'removed'#9) >= 0, 'the census says fx_test_1 is removed');
+    finally
+      Census.Free;
+    end;
+    { idEntity::RemoveBinds: door_light_1 is bound to door_1, and goes with it }
+    Game.RemoveEntity(Game.FindEntity('door_1'));
+    Census := Game.EntityCensus;
+    try
+      Check(Census.IndexOf('door_light_1'#9'func_static'#9'removed'#9) >= 0, 'an entity bound to a removed one goes too');
+    finally
+      Census.Free;
+    end;
   finally
     Game.Free;
     World.Free;
