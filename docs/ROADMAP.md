@@ -130,7 +130,7 @@ Proposed 2026-11-10 after the full playthroughs (Doom 3, Resurrection of Evil) a
 **Comparing with other ports**
 
 11. **dhewm3 on every map**: done (unreleased): `tools/dhewm3_refs.ps1` shoots the tour's spots on the 27 maps and writes a table with the luma and image difference per map (`docs/DHEWM3_COMPARISON.md`). Next: the default of `r_globalAmbient` (0 is Doom 3's black, and then the lights' soft outer parts are missing: item 10), the views that are black here and lit in dhewm3 (`delta4`, `monorail`), Resurrection of Evil's maps.
-12. **Behavior, not only pixels**: monster and item counts and trigger firings at the same point of a map, from dhewm3's console and this port's log.
+12. **Behavior, not only pixels**: monster and item counts and trigger firings at the same point of a map, from dhewm3's console and this port's log. Started (unreleased): `tools/dhewm3_census.ps1` compares every entity's state at the same game time; four maps match at their start (45 s) but for mars_city2's `func_fx_9`, which dhewm3 removes between 10 and 20 s with nothing that triggers it. Next: all 27 maps at the start, then at points along a route (a census at each screenshot of a tour, with dhewm3 at the same view and time).
 13. **Chocolate DOOM-3-BFG** as the reference for the BFG data (renders and behavior, like dhewm3 for the 2004 data); it has to be built first (CMake; Windows builds are cross-compiled with MinGW-w64).
 14. Other idTech 4 data (The Dark Mod, Quake 4, Prey) to check the readers against: low priority.
 

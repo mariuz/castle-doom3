@@ -812,6 +812,15 @@ type
     Entity: TD3MapEntity;
   end;
 
+  { An fx entity's posted event (idEntityFx): at Time, activate it
+    (EV_Activate) or, Clear, end its effect (Event_ClearFx: play again,
+    restart later or remove itself). }
+  TD3FxEntityTimer = record
+    Time: Single;
+    Entity: TD3MapEntity;
+    Clear: Boolean;
+  end;
+
   { A damage def's screen blob (idPlayerView's screenBlob_t): a material
     drawn on the 640 x 480 screen, fading out from Start to Finish. }
   TD3ScreenBlob = record
@@ -1127,6 +1136,8 @@ type
       games make them again }
     FScriptSpawned: specialize TList<TD3MapEntity>;
     FRemovedSpawned: TStringList;
+    { every entity removed (lowercase, sorted): the census }
+    FRemovedNames: TStringList;
     { the grabber (idGrabber): on, what it holds, since when, the last throw }
     FGrabEnabled: Boolean;
     FGrabbed: TD3Moveable;
@@ -1162,6 +1173,10 @@ type
     FEmitters: specialize TObjectList<TD3ParticleEmitter>;
     FEmitterEntities: specialize TObjectList<TD3EmitterEntity>;
     FFx: specialize TObjectList<TD3Fx>;
+    { idEntityFx entities' posted events, and the ones that removed
+      themselves (lowercase names, sorted) }
+    FFxTimers: specialize TList<TD3FxEntityTimer>;
+    FFxGone: TStringList;
     FDecals: TD3DecalSystem;
     { player information (PDAs, objectives, tips, radio chatter, fades) }
     FPdas, FEmails, FVideos: TStringList;
@@ -1240,6 +1255,9 @@ type
     procedure ActivatePhantom(const M: TD3MiscEntity);
     procedure UpdatePhantom(const M: TD3MiscEntity);
     procedure UpdateParticles;
+    { idEntityFx entities: their posted activations and ends }
+    procedure UpdateFxEntities;
+    procedure PostFxEntity(const E: TD3MapEntity; const Time: Single; const Clear: Boolean);
     procedure StartFxAction(const Fx: TD3Fx; const Index: Integer);
     procedure EndFxAction(const Fx: TD3Fx; const Index: Integer);
     procedure RemoveFx(const Index: Integer);
@@ -1289,8 +1307,6 @@ type
     procedure FireTrigger(const T: TD3Trigger);
     procedure ActivateTargetsNow(const E: TD3MapEntity);
     procedure Unsupported(const What: String);
-    { func_remove: remove (hide) an entity for good }
-    procedure RemoveEntity(const E: TD3MapEntity);
     procedure UpdateTriggers(const Feet: TVector3);
     procedure UpdateFlashlightTriggers(const Eye: TVector3);
     procedure SpawnBindings;
@@ -1619,6 +1635,13 @@ type
     destructor Destroy; override;
     { Create movers, monsters, speakers for the loaded map. }
     procedure Spawn;
+    { After Spawn on a map started fresh (not a restored save):
+      idPlayer::Spawn fires the "devmap" entity's targets when the map came
+      from the console's map command (DevMap), not from the level before or
+      a new game: the level's play testing weapons; and
+      idPlayer::SelectInitialSpawnPoint the spawn spot's targets, a frame
+      later (objectives, relays). }
+    procedure StartSpawnSpot(const DevMap: Boolean);
     procedure Clear;
     { sys.setShaderParm: Doom 3's global shader parameter Index (0..7,
       global0..7 of every material; D3ShaderGlobals) }
@@ -1823,6 +1846,16 @@ type
     function ScriptStatus: String;
     { One line per actor: state, legs state, animation, position. }
     function ActorStatus: String;
+    { Every map entity and script spawned one, a line each: name, class,
+      state (alive, spawned, removed, picked, carried, inhibited, spawnfunc, nodef,
+      dead)
+      and, for
+      actors, the script state and health, tab separated, to compare with
+      dhewm3's listEntities / listMonsters (tools/map_census.py). }
+    function EntityCensus: TStringList;
+    { Remove (hide) an entity for good (func_remove, a script's remove()),
+      and what is bound to it (idEntity::RemoveBinds). }
+    procedure RemoveEntity(const E: TD3MapEntity);
     { A cinematic camera (idCameraAnim, idCameraView) sets the view. }
     function CinematicActive: Boolean;
     { The cinematic camera's view in CGE coordinates, its horizontal field
@@ -2601,6 +2634,10 @@ begin
   FScriptSounds := specialize TObjectDictionary<String, TCastlePlayingSoundSource>.Create([doOwnsValues]);
   FCounts := specialize TDictionary<String, Integer>.Create;
   FRelayNext := specialize TDictionary<String, Single>.Create;
+  FFxTimers := specialize TList<TD3FxEntityTimer>.Create;
+  FFxGone := TStringList.Create;
+  FFxGone.Sorted := True;
+  FFxGone.Duplicates := dupIgnore;
   FUnsupported := TStringList.Create;
   FUnsupported.Sorted := True;
   FOneShotSeen := TStringList.Create;
@@ -2610,6 +2647,9 @@ begin
   FEmitterEntities := specialize TObjectList<TD3EmitterEntity>.Create(True);
   FScriptSpawned := specialize TList<TD3MapEntity>.Create;
   FRemovedSpawned := TStringList.Create;
+  FRemovedNames := TStringList.Create;
+  FRemovedNames.Sorted := True;
+  FRemovedNames.Duplicates := dupIgnore;
   FFx := specialize TObjectList<TD3Fx>.Create(True);
   FDecals := TD3DecalSystem.Create(nil);
   FPdas := TStringList.Create;
@@ -2655,12 +2695,15 @@ begin
   FBindings.Free;
   FCounts.Free;
   FRelayNext.Free;
+  FFxTimers.Free;
+  FFxGone.Free;
   FUnsupported.Free;
   FOneShotSeen.Free;
   FFx.Free;
   FEmitterEntities.Free;
   FScriptSpawned.Free;
   FRemovedSpawned.Free;
+  FRemovedNames.Free;
   FEmitters.Free;
   FreeAndNil(FDecals);
   FreeAndNil(FPdas);
@@ -2761,6 +2804,7 @@ begin
   FStreamedSounds := 0;
   FScriptSpawned.Clear;
   FRemovedSpawned.Clear;
+  FRemovedNames.Clear;
   FPortalSky := nil;
   FBrass.Clear;
   FShatters.Clear;
@@ -2780,6 +2824,8 @@ begin
   FLightBindings := nil;
   FCounts.Clear;
   FRelayNext.Clear;
+  FFxTimers.Clear;
+  FFxGone.Clear;
   FUnsupported.Clear;
   FOneShotSeen.Clear;
   FActors.Clear;
@@ -4044,8 +4090,17 @@ begin
     Size := B.LocalMax - B.LocalMin;
     M.Mass := Max(1, E.FloatValue('density') * Abs(Size.X * Size.Y * Size.Z));
   end;
-  M.HalfSize := (B.LocalMax - B.LocalMin) * 0.5;
-  M.CenterOffset := (B.LocalMax + B.LocalMin) * 0.5;
+  { its clip model's box when "clipmodel" names one (idEntity's clip
+    model is the rigid body's shape), else its model's }
+  if B.HasClip then
+  begin
+    M.HalfSize := (B.ClipMax - B.ClipMin) * 0.5;
+    M.CenterOffset := (B.ClipMax + B.ClipMin) * 0.5;
+  end else
+  begin
+    M.HalfSize := (B.LocalMax - B.LocalMin) * 0.5;
+    M.CenterOffset := (B.LocalMax + B.LocalMin) * 0.5;
+  end;
   FMoveables.Add(M);
   Result := M;
 end;
@@ -7451,6 +7506,45 @@ begin
     Result := nil;
 end;
 
+function FxDuration(const Decl: TD3FxDecl): Single;
+var
+  A: TD3FxAction;
+begin
+  { idEntityFx::Duration: the latest delay + duration of its actions }
+  Result := 0;
+  for A in Decl.Actions do
+    Result := Max(Result, A.Delay + A.Duration);
+end;
+
+procedure TD3Game.StartSpawnSpot(const DevMap: Boolean);
+var
+  I: Integer;
+  E: TD3MapEntity;
+begin
+  if (FMap = nil) or (FMap.MapFile = nil) then
+    Exit;
+  if DevMap then
+  begin
+    E := FindEntity('devmap');
+    if E <> nil then
+    begin
+      WritelnLog('Doom3World', 'Play testing items: "devmap" fires its targets (the map was started directly)');
+      ActivateTargetsNow(E);
+    end;
+  end;
+  { idGameLocal::SelectInitialSpawnPoint: the first info_player_start, as
+    TDoom3Map.SpawnOrigin }
+  for I := 1 to FMap.MapFile.Entities.Count - 1 do
+  begin
+    E := FMap.MapFile.Entities[I];
+    if SameText(E.ClassName_, 'info_player_start') then
+    begin
+      ActivateTargets(E, 0);
+      Break;
+    end;
+  end;
+end;
+
 procedure TD3Game.Unsupported(const What: String);
 begin
   if FUnsupported.IndexOf(What) < 0 then
@@ -7495,7 +7589,9 @@ procedure TD3Game.FireTrigger(const T: TD3Trigger);
 begin
   if T.Disabled then
     Exit;
-  if T.Kind = tkOnce then
+  { idTrigger_Multi::TriggerAction: "wait" below 0 (trigger_once's) fires
+    once, then the trigger removes itself }
+  if (T.Kind = tkOnce) or (T.Wait < 0) then
     T.Disabled := True;
   T.NextTime := FTime + T.Wait;
   WritelnLog('Doom3World', 'Trigger %s fired', [T.Entity.Name]);
@@ -7511,9 +7607,15 @@ var
   S: TD3Speaker;
   SL: TD3ScriptLight;
   Trig: TD3Trigger;
+  Em: TD3EmitterEntity;
+  Bnd: TD3Binding;
+  Master: TCastleTransform;
+  Bound: TStringList;
+  Other: TD3MapEntity;
 begin
   if (FScriptSpawned.IndexOf(E) >= 0) and (FRemovedSpawned.IndexOf(LowerCase(E.Name)) < 0) then
     FRemovedSpawned.Add(LowerCase(E.Name));
+  FRemovedNames.Add(LowerCase(E.Name));
   { a trigger volume bound to it stays where it is }
   if TransformOf(E.Name) <> nil then
     for Trig in FTriggers do
@@ -7561,6 +7663,52 @@ begin
       S.On := False;
       S.Source.Sound := nil;
     end;
+  Em := EmitterEntityOf(E);
+  if Em <> nil then
+  begin
+    Em.On := False;
+    Em.Emitter.Enabled := False;
+  end;
+  { an fx entity: its effect stops, and it doesn't play again }
+  if (LowerCase(E.ClassName_) = 'func_fx') or (E.Value('spawnclass') = 'idEntityFx') then
+  begin
+    FFxGone.Add(LowerCase(E.Name));
+    for I := FFx.Count - 1 downto 0 do
+      if FFx[I].Entity = E then
+        RemoveFx(I);
+  end;
+
+  { idEntity::RemoveBinds: what is bound to it goes too (the dropship's
+    lights and exhaust in Mars City 1); the bindings of transforms, and the
+    map's "bind" keys of the others (lights, emitters, fx) }
+  Bound := TStringList.Create;
+  try
+    Master := TransformOf(E.Name);
+    if Master <> nil then
+      for Bnd in FBindings do
+        if (Bnd.Parent = Master) and (NameOfTransform(Bnd.Child) <> '') then
+          Bound.Add(NameOfTransform(Bnd.Child));
+    if FMap.MapFile <> nil then
+      for I := 1 to FMap.MapFile.Entities.Count - 1 do
+      begin
+        Other := FMap.MapFile.Entities[I];
+        if SameText(Other.Value('bind'), E.Name) and (TransformOf(Other.Name) = nil) then
+          Bound.Add(Other.Name);
+      end;
+    for I := 0 to Bound.Count - 1 do
+    begin
+      Other := FindEntity(Bound[I]);
+      { trigger volumes stay (TD3Trigger.Master is let go above) }
+      if (Other <> nil) and (Other <> E) and (FRemovedNames.IndexOf(LowerCase(Other.Name)) < 0) and
+         (Copy(LowerCase(Other.ClassName_), 1, 8) <> 'trigger_') then
+      begin
+        WritelnLog('Doom3World', '%s goes with %s, bound to it', [Other.Name, E.Name]);
+        RemoveEntity(Other);
+      end;
+    end;
+  finally
+    FreeAndNil(Bound);
+  end;
 end;
 
 procedure TD3Game.RelayActivated(const E: TD3MapEntity; const DefaultWait: Single);
@@ -7605,6 +7753,7 @@ var
   SpawnClass: String;
   Em: TD3EmitterEntity;
   GS: TD3GuiSurface;
+  F: TD3Fx;
 begin
   Inc(ActivationCount);
   { not spawned at this skill (the map's hard-only monsters): nothing to do }
@@ -7640,9 +7789,15 @@ begin
   end;
   if (Cls = 'func_fx') or (E.Value('spawnclass') = 'idEntityFx') then
   begin
-    { idEntityFx::Event_Trigger: plays its fx again, fires its targets }
-    StartFx(E.Value('fx'), EntityOriginNow(E), E.Rotation, E);
-    ActivateTargets(E, 0);
+    { removed itself when its effect ended (Event_ClearFx) }
+    if FFxGone.IndexOf(LowerCase(E.Name)) >= 0 then
+      Exit;
+    { idEntityFx::Event_Trigger: plays its fx again, ends it (EV_Fx_KillFx)
+      after Duration, fires its targets after fxActionDelay }
+    F := StartFx(E.Value('fx'), EntityOriginNow(E), E.Rotation, E);
+    if F <> nil then
+      PostFxEntity(E, FTime + FxDuration(F.Decl), True);
+    ActivateTargets(E, E.FloatValue('fxActionDelay', 0));
     Exit;
   end;
 
@@ -7751,11 +7906,14 @@ begin
 
   if Cls = 'func_remove' then
   begin
-    { removes its targets }
+    { idTarget_Remove::Event_Activate: removes its targets, then itself }
+    if FRemovedNames.IndexOf(LowerCase(E.Name)) >= 0 then
+      Exit;
     for I := 0 to E.Pairs.Count - 1 do
       if Copy(LowerCase(E.Pairs.Names[I]), 1, 6) = 'target' then
         if FindEntity(E.Pairs.ValueFromIndex[I]) <> nil then
           RemoveEntity(FindEntity(E.Pairs.ValueFromIndex[I]));
+    RemoveEntity(E);
     Exit;
   end;
 
@@ -8313,6 +8471,7 @@ begin
   Part(4);
   UpdateBrass(SecondsPassed);
   Part(5);
+  UpdateFxEntities;
   UpdateParticles;
   Part(6);
   UpdatePvs(PlayerEye);
@@ -10820,8 +10979,14 @@ begin
     if (Cls = 'func_fx') or (E.Value('spawnclass') = 'idEntityFx') then
     begin
       Inc(FxCount);
-      if E.BoolValue('start') and (StartFx(E.Value('fx'), E.Origin, E.Rotation, E) <> nil) then
+      { idEntityFx::Spawn: unless "triggered", "test", "start" or a
+        "restart" time activate it (its targets too) the next frame }
+      if not E.BoolValue('triggered') and (E.BoolValue('test') or E.BoolValue('start') or
+        (E.FloatValue('restart', 0) <> 0)) then
+      begin
+        PostFxEntity(E, FTime, False);
         Inc(FxStarted);
+      end;
       Continue;
     end;
     ModelName := E.Value('model');
@@ -10959,6 +11124,59 @@ begin
     if (Fx.Decl.Actions[Index].Kind = fxModel) and (Fx.Decl.Actions[Index].Duration > 0) then
       FEmitters.Remove(Fx.Actions[Index].Emitter);
     Fx.Actions[Index].Emitter := nil;
+  end;
+end;
+
+procedure TD3Game.PostFxEntity(const E: TD3MapEntity; const Time: Single; const Clear: Boolean);
+var
+  T: TD3FxEntityTimer;
+begin
+  T.Time := Time;
+  T.Entity := E;
+  T.Clear := Clear;
+  FFxTimers.Add(T);
+end;
+
+procedure TD3Game.UpdateFxEntities;
+var
+  I: Integer;
+  T: TD3FxEntityTimer;
+  Due: array of TD3FxEntityTimer;
+  Restart: Single;
+begin
+  { the ones due now, out of the list first: what they post waits for the
+    next frame }
+  Due := nil;
+  for I := FFxTimers.Count - 1 downto 0 do
+    if FTime >= FFxTimers[I].Time then
+    begin
+      SetLength(Due, Length(Due) + 1);
+      Due[High(Due)] := FFxTimers[I];
+      FFxTimers.Delete(I);
+    end;
+  for I := High(Due) downto 0 do
+  begin
+    T := Due[I];
+    if not T.Clear then
+    begin
+      Activate(T.Entity);
+      Continue;
+    end;
+    { idEntityFx::Event_ClearFx }
+    if T.Entity.BoolValue('test') then
+      PostFxEntity(T.Entity, FTime, False)
+    else
+    begin
+      Restart := T.Entity.FloatValue('restart', 0);
+      if Restart <> 0 then
+        PostFxEntity(T.Entity, FTime + Restart * Random, False)
+      else
+      if not T.Entity.BoolValue('triggered') then
+      begin
+        FFxGone.Add(LowerCase(T.Entity.Name));
+        FRemovedNames.Add(LowerCase(T.Entity.Name));
+      end;
+    end;
   end;
 end;
 
@@ -13877,7 +14095,11 @@ begin
   end;
   FCameraEntity := E;
   FCameraStart := FTime;
-  WritelnLog('Doom3World', 'Cinematic camera %s', [E.Name]);
+  if FCameraAnim <> nil then
+    WritelnLog('Doom3World', 'Cinematic camera %s at %.2f s (%.2f s long, %d cycles)',
+      [E.Name, FTime, FCameraAnim.Duration, FCameraCycles])
+  else
+    WritelnLog('Doom3World', 'Cinematic camera %s at %.2f s', [E.Name, FTime]);
   if (FTime < FSkipUntil) and not FSkipping then
     { the cinematic goes on with this camera: skip it too }
     StartSkipping;
@@ -13894,7 +14116,7 @@ begin
   { idCameraAnim::Stop activates its targets }
   if (E <> nil) and (E.Value('spawnclass') = 'idCameraAnim') then
   begin
-    WritelnLog('Doom3World', 'Cinematic camera %s done', [E.Name]);
+    WritelnLog('Doom3World', 'Cinematic camera %s done at %.2f s', [E.Name, FTime]);
     ActivateTargets(E);
   end;
 end;
@@ -14170,6 +14392,105 @@ begin
       Result := Result + ', in ' + A.Main.CallStack;
     Result := Result + LineEnding;
   end;
+end;
+
+function TD3Game.EntityCensus: TStringList;
+
+  { the entity's key, else its def's: set and not 0 }
+  function KeyOn(const E: TD3MapEntity; const Key: String): Boolean;
+  var
+    Def: TStringList;
+    V: String;
+  begin
+    V := E.Value(Key);
+    if V = '' then
+    begin
+      Def := Decls.EntityDef(E.ClassName_);
+      if Def <> nil then
+        V := Def.Values[Key];
+    end;
+    Result := (V <> '') and (StrToFloatDef(V, 1) <> 0);
+  end;
+
+  function Line(const E: TD3MapEntity; const Spawned: Boolean): String;
+  var
+    State, Extra: String;
+    Item: TD3Item;
+    Mon: TD3Monster;
+    A: TD3Actor;
+    Trig: TD3Trigger;
+    Next: Single;
+  begin
+    Extra := '';
+    if FRemovedNames.IndexOf(LowerCase(E.Name)) >= 0 then
+      State := 'removed'
+    else
+    if TDoom3Map.EntityInhibited(E) then
+      State := 'inhibited'
+    else
+    if TDoom3Map.EntitySpawnFunc(E) then
+      State := 'spawnfunc'
+    else
+    { idGameLocal::SpawnEntityDef: no entityDef, no entity }
+    if (Decls.EntityDef(E.ClassName_) = nil) and not Spawned then
+      State := 'nodef'
+    else
+    if Spawned then
+      State := 'spawned'
+    else
+      State := 'alive';
+    { idTrigger_Multi removes itself after firing when "wait" is below 0
+      (trigger_once): here it stays, disabled for good }
+    if State = 'alive' then
+      for Trig in FTriggers do
+        if (Trig.Entity = E) and (Trig.Kind <> tkHurt) and Trig.Disabled and
+           ((Trig.Kind = tkOnce) or (Trig.Wait < 0)) then
+          State := 'removed';
+    { a relay too (idTrigger_Multi): fired with "wait" below 0 }
+    if (State = 'alive') and FRelayNext.TryGetValue(LowerCase(E.Name), Next) and (Next >= 1E29) then
+      State := 'removed';
+    if State = 'alive' then
+      for Item in FItems do
+        if (Item.Entity = E) and Item.PickedUp then
+        begin
+          { idItem::Pickup keeps the (hidden) entity of an item that is
+            carried, an objective or respawns; the others go 5 s later }
+          if KeyOn(E, 'inv_carry') or KeyOn(E, 'inv_objective') or KeyOn(E, 'no_respawn') or
+             KeyOn(E, 'respawn') then
+            State := 'carried'
+          else
+            State := 'picked';
+        end;
+    for Mon in FMonsters do
+      if (Mon.Model <> nil) and (Mon.Model.Entity = E) then
+      begin
+        if Mon.Removed then
+          State := 'removed'
+        else
+        if ((Mon.State = msDead) or (Mon.Health <= 0)) and (State <> 'removed') then
+          State := 'dead';
+        Extra := Format('health %d', [Mon.Health]);
+      end;
+    for A in FActors do
+      if (A.Model <> nil) and (A.Model.Entity = E) then
+        Extra := Trim(A.StateName + ' ' + Extra);
+    Result := E.Name + #9 + E.ClassName_ + #9 + State + #9 + Extra;
+  end;
+
+var
+  I: Integer;
+  E: TD3MapEntity;
+begin
+  Result := TStringList.Create;
+  { the first one is the worldspawn }
+  for I := 1 to FMap.MapFile.Entities.Count - 1 do
+  begin
+    E := FMap.MapFile.Entities[I];
+    if E.Name <> '' then
+      Result.Add(Line(E, False));
+  end;
+  for E in FScriptSpawned do
+    Result.Add(Line(E, True));
 end;
 
 function TD3Game.ScriptStatus: String;

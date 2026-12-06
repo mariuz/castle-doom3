@@ -42,7 +42,7 @@ KINDS = KEY_KINDS + ['gui', 'camera', 'trigger', 'script', 'kill']
 
 PATTERNS = [
     ('objective', re.compile(r'Doom3World: (?:New objective|Objective complete): ([^(]*?)\s*(?:\(|$)')),
-    ('cinematic', re.compile(r'Doom3World: Cinematic camera (\S+)$')),
+    ('cinematic', re.compile(r'Doom3World: Cinematic camera (\S+)(?: at [\d.]+ s.*)?$')),
     ('elevator', re.compile(r'Doom3World: Elevator (\S+ at floor \S+)$')),
     ('gui', re.compile(r'Doom3World: GUI (\S+ \(\S+\)) triggered')),
     ('camera', re.compile(r'Doom3World: Security camera (\S+) alerts')),

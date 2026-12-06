@@ -72,6 +72,11 @@ type
     Scene: TCastleScene;
     { Model bounds in the entity's local Doom 3 coordinates. }
     LocalMin, LocalMax: TVector3;
+    { The bounds of the clip model its "clipmodel" key names (a
+      func_clipmodel's, in the entity's local coordinates): a moveable's
+      physics box; only with HasClip. }
+    ClipMin, ClipMax: TVector3;
+    HasClip: Boolean;
     { Areas the entity's bounding box touches (empty: always drawn). }
     Areas: TD3IntArray;
     { "hide": not shown (nor colliding) until activated }
@@ -682,6 +687,10 @@ type
     { Not spawned at the current skill (idGameLocal::InhibitEntitySpawn:
       "not_easy", "not_medium", "not_hard"; nightmare counts as hard). }
     class function EntityInhibited(const E: TD3MapEntity): Boolean;
+    { Its def has a "spawnfunc": idGameLocal::SpawnEntityDef calls that
+      script function instead of making an entity (func_clipmodel, whose
+      brushes are only another entity's clip model). }
+    class function EntitySpawnFunc(const E: TD3MapEntity): Boolean;
     { Area of a CGE point, -1 outside. }
     function AreaAt(const P: TVector3): Integer;
     { The area a view at P looks from: AreaAt, else (an eye in a wall or a
@@ -4021,7 +4030,7 @@ begin
   CollectReferencedNames;
   for E in FMapFile.Entities do
   begin
-    if EntityInhibited(E) then
+    if EntityInhibited(E) or EntitySpawnFunc(E) then
       Continue;
     if SameText(E.ClassName_, 'worldspawn') then
       Continue;
@@ -4078,7 +4087,27 @@ begin
     ClipOnly := False;
     if (FCollision <> nil) and E.BoolValue('solid', True) and not E.BoolValue('noclipmodel') then
     begin
-      Cm := FCollision.FindModel(E.Value('model', E.Name));
+      { idEntity::InitDefaultPhysics: "clipmodel" names the model to
+        collide with (a func_clipmodel's brushes: moveables' simpler hulls) }
+      if E.Value('clipmodel') <> '' then
+      begin
+        Cm := FCollision.FindModel(E.Value('clipmodel'));
+        if (Cm <> nil) and (Length(Cm.Vertices) > 0) then
+        begin
+          B.HasClip := True;
+          B.ClipMin := Cm.Vertices[0];
+          B.ClipMax := Cm.Vertices[0];
+          for I := 1 to High(Cm.Vertices) do
+          begin
+            B.ClipMin := Vector3(Min(B.ClipMin.X, Cm.Vertices[I].X), Min(B.ClipMin.Y, Cm.Vertices[I].Y),
+              Min(B.ClipMin.Z, Cm.Vertices[I].Z));
+            B.ClipMax := Vector3(Max(B.ClipMax.X, Cm.Vertices[I].X), Max(B.ClipMax.Y, Cm.Vertices[I].Y),
+              Max(B.ClipMax.Z, Cm.Vertices[I].Z));
+          end;
+        end;
+      end;
+      if Cm = nil then
+        Cm := FCollision.FindModel(E.Value('model', E.Name));
       if (Cm = nil) and (E.Name <> '') then
         Cm := FCollision.FindModel(E.Name);
     end;
@@ -4987,6 +5016,14 @@ begin
     1: Result := E.BoolValue('not_medium');
     else Result := E.BoolValue('not_hard');
   end;
+end;
+
+class function TDoom3Map.EntitySpawnFunc(const E: TD3MapEntity): Boolean;
+var
+  Def: TStringList;
+begin
+  Def := Decls.EntityDef(E.ClassName_);
+  Result := (Def <> nil) and (Def.Values['spawnfunc'] <> '');
 end;
 
 class function TDoom3Map.MapBasePath(const AMapName: String): String;
