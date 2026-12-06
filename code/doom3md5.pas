@@ -1523,7 +1523,9 @@ begin
         Continue;
       MeshMaterials[I] := MaterialName;
       { an invisible material (nodraw: the grenade's "nonade" skin) only
-        hides the shape; back to the material it shows, only shows it }
+        hides the shape; back to the material it shows, only shows it (a
+        real swap to nodraw works too since the replaced appearances are
+        freed late, but builds an appearance nothing draws) }
       if Decls.Material(MaterialName).IsInvisible then
       begin
         MeshShapes[I].Visible := False;
