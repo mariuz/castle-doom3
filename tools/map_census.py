@@ -108,12 +108,18 @@ def compare(port, d_entities, d_monsters):
         elif p["state"] not in PRESENT:
             only_dhewm3.append((p["name"], p["class"], p["state"], d["class"]))
     port_renamed = collections.Counter()
+    spawned_matched = 0
     for key, p in port.items():
         if p["class"] in RENAMED_CLASSES:
             if p["state"] in PRESENT:
                 port_renamed[p["class"]] += 1
             continue
         if p["state"] in PRESENT and key not in d_entities:
+            # script spawns: named differently in dhewm3, matched by class
+            if p["state"] == "spawned" and runtime[p["class"]] > 0:
+                runtime[p["class"]] -= 1
+                spawned_matched += 1
+                continue
             only_port.append((p["name"], p["class"], p["state"]))
     for c in sorted(set(renamed) | set(port_renamed)):
         if renamed[c] != port_renamed[c]:
@@ -135,6 +141,7 @@ def compare(port, d_entities, d_monsters):
     matched = sum(1 for k, p in port.items()
                   if p["state"] in PRESENT and k in d_entities and p["class"] not in RENAMED_CLASSES)
     matched += sum(min(renamed[c], port_renamed[c]) for c in renamed)
+    matched += spawned_matched
     summary = {
         "port": present, "dhewm3": len(d_entities), "matched": matched,
         "only_dhewm3": len(only_dhewm3), "only_port": len(only_port),
@@ -169,10 +176,10 @@ def compare(port, d_entities, d_monsters):
         lines.append("Other script states (port, dhewm3):")
         for n, pf, df in sorted(state_diff):
             lines.append("  %s: %s; %s" % (n, pf, df))
-    if runtime:
+    if +runtime:
         lines.append("")
         lines.append("dhewm3 runtime entities (not map entities) by def:")
-        lines.append("  " + ", ".join("%s %d" % (k, v) for k, v in runtime.most_common()))
+        lines.append("  " + ", ".join("%s %d" % (k, v) for k, v in runtime.most_common() if v > 0))
     return summary, lines
 
 
@@ -247,7 +254,7 @@ def cmd_table(args):
             continue
         with open(os.path.join(args.dir, name), encoding="utf-8") as f:
             first = f.readline()
-        nums = [int(x) for x in re.findall(r"(\d+)", first)]
+        nums = [int(x) for x in re.findall(r"(\d+)", first.replace("dhewm3", "dhewm"))]
         if len(nums) < 9:
             continue
         rows.append((name[:-len("_census.txt")], nums))

@@ -156,6 +156,10 @@ type
     function EntityObject(const E: Integer): TD3ScriptObject; virtual;
     { sys.waitFor: is the entity (a mover) still moving? }
     function EntityBusy(const E: Integer): Boolean; virtual;
+    { A thread that just yielded: if it asked for a state switch of its
+      actor (setState), switch it now and say True, so it runs again in the
+      same frame (idActor::UpdateScript: up to 20 switches a frame). }
+    function SwitchState(const T: TD3ScriptThread): Boolean; virtual;
     { Run an event on an entity (Target > 0) or sys (Target = 0). Result
       is preset to the event's return type default. False if the event isn't
       implemented (the VM logs it once). }
@@ -203,6 +207,8 @@ type
     procedure Emit(const Op: TD3Op; const A: Integer = 0; const B: Integer = 0);
     function AddConst(const V: TD3Value): Integer;
     procedure Execute(const T: TD3ScriptThread);
+    { Execute, then again after each state switch it asks (SwitchState) }
+    procedure ExecuteSwitching(const T: TD3ScriptThread);
     function SysEvent(const T: TD3ScriptThread; const Target: Integer;
       const Ev: TD3ScriptEvent; const Args: TD3ValueArray; var R: TD3Value): Boolean;
     procedure ReportOnce(const Msg: String);
@@ -554,6 +560,11 @@ begin
 end;
 
 function TD3ScriptHost.EntityBusy(const E: Integer): Boolean;
+begin
+  Result := False;
+end;
+
+function TD3ScriptHost.SwitchState(const T: TD3ScriptThread): Boolean;
 begin
   Result := False;
 end;
@@ -3022,7 +3033,7 @@ begin
        (T.State <> tsDone) and Ready(T) then
     begin
       T.State := tsRunning;
-      Execute(T);
+      ExecuteSwitching(T);
     end;
   for I := FThreads.Count - 1 downto 0 do
     if (FThreads[I].State = tsDone) and not FThreads[I].Persistent then
@@ -3035,6 +3046,20 @@ begin
   if (T <> nil) and (FThreads.IndexOf(T) >= 0) and (T.State <> tsDone) and Ready(T) then
   begin
     T.State := tsRunning;
+    ExecuteSwitching(T);
+  end;
+end;
+
+procedure TD3ScriptVM.ExecuteSwitching(const T: TD3ScriptThread);
+var
+  Switches: Integer;
+begin
+  Execute(T);
+  Switches := 0;
+  while (FHost <> nil) and (T.State = tsWaitFrame) and (Switches < 20) and
+    FHost.SwitchState(T) do
+  begin
+    Inc(Switches);
     Execute(T);
   end;
 end;
