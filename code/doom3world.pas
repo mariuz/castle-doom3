@@ -2319,6 +2319,9 @@ var
   { Script objects of monsters that run their AI script (the others use the
     game's simple AI): the object or one it derives from. }
   ScriptedMonsterObjects: array of String;
+  { "cinematic" 1 AI run their AI scripts (Doom 3); env
+    CD3_CINEMATIC_SCRIPTS=0: they only play their anim when activated }
+  CinematicScripts: Boolean = True;
 
 { A monster: a class named monster_*, or an idAI of another name whose
   script object is a monster's (the maps' own defs that inherit a monster:
@@ -8017,8 +8020,12 @@ begin
   end;
   if FindActor(EntityHandle(E)) <> nil then
   begin
-    { idAI::Event_Activate: the script sees AI_ACTIVATED }
+    { idAI::Event_Activate: the script sees AI_ACTIVATED; a "cinematic"
+      one's script runs at once, so it doesn't start its anim or show
+      itself a frame late }
     FindActor(EntityHandle(E)).SetFlag('AI_ACTIVATED', 1);
+    if E.BoolValue('cinematic') then
+      FScript.UpdateThread(FindActor(EntityHandle(E)).Main, FTime);
     Exit;
   end;
 
@@ -9479,7 +9486,11 @@ begin
   E := ME.Entity;
   { characters, and monsters whose script object is supported; cinematic
     characters just play their anim (Activate) }
-  if (E.Value('spawnclass') <> 'idAI') or E.BoolValue('cinematic') or D3CinematicAI(E) then
+  { an idAI with "cinematic" 1 runs its script like any other (idAI only
+    skips it for num_cinematics); CD3_CINEMATIC_SCRIPTS=0: it only plays
+    its anim when activated (Activate) }
+  if (E.Value('spawnclass') <> 'idAI') or D3CinematicAI(E) or
+     (E.BoolValue('cinematic') and not CinematicScripts) then
     Exit;
   T := FScript.FindType(E.Value('scriptobject'));
   if T = nil then
@@ -10771,14 +10782,16 @@ end;
 
 function D3IsMonster(const E: TD3MapEntity): Boolean;
 begin
-  { not the cinematics' actors, which borrow a monster's script object
-    (hell1_cin_guardian: "cinematic" 1, monster_zombie): they only play
-    their anims }
+  { not the ones playing a cinematic (num_cinematics); a "cinematic" 1
+    AI is a monster like any other in Doom 3 (it also thinks while a
+    cinematic runs), unless CD3_CINEMATIC_SCRIPTS=0: then the cinematics'
+    actors that borrow a monster's script object (hell1_cin_guardian) only
+    play their anims }
   if D3CinematicAI(E) then
     Exit(False);
   Result := (Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_') or
     ((E.Value('spawnclass') = 'idAI') and (Copy(LowerCase(E.Value('scriptobject')), 1, 8) = 'monster_') and
-     not E.BoolValue('cinematic'));
+     (CinematicScripts or not E.BoolValue('cinematic')));
 end;
 
 function TD3Game.SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
@@ -16855,6 +16868,7 @@ end;
 {$I doom3world_save.inc}
 
 initialization
+  CinematicScripts := GetEnvironmentVariable('CD3_CINEMATIC_SCRIPTS') <> '0';
   ScriptedMonsterObjects := ['monster_zombie', 'monster_zombie_bernie', 'monster_zombie_security_pistol',
     'monster_demon_imp', 'monster_test',
     { the full game's walking monsters (not in the demo, so not checked
