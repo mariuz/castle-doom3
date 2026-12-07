@@ -1184,6 +1184,8 @@ type
       themselves (lowercase names, sorted) }
     FFxTimers: specialize TList<TD3FxEntityTimer>;
     FFxGone: TStringList;
+    { lights broken by a trigger ("break") or damage (idLight::BecomeBroken) }
+    FBrokenLights: TStringList;
     FDecals: TD3DecalSystem;
     { player information (PDAs, objectives, tips, radio chatter, fades) }
     FPdas, FEmails, FVideos: TStringList;
@@ -1297,6 +1299,7 @@ type
       var EventResult: TD3Value): Boolean;
     procedure UpdateScriptLights;
     procedure SpawnLightSound(const E: TD3MapEntity);
+    procedure BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
     procedure OccludeSoundSource(const Source: TCastleSoundSource; const MaxDistance: Single;
       const Sound: TCastleSound = nil);
     procedure UpdateSoundOcclusion;
@@ -2664,6 +2667,9 @@ begin
   FFxGone := TStringList.Create;
   FFxGone.Sorted := True;
   FFxGone.Duplicates := dupIgnore;
+  FBrokenLights := TStringList.Create;
+  FBrokenLights.Sorted := True;
+  FBrokenLights.Duplicates := dupIgnore;
   FUnsupported := TStringList.Create;
   FUnsupported.Sorted := True;
   FOneShotSeen := TStringList.Create;
@@ -2723,6 +2729,7 @@ begin
   FRelayNext.Free;
   FFxTimers.Free;
   FFxGone.Free;
+  FBrokenLights.Free;
   FUnsupported.Free;
   FOneShotSeen.Free;
   FFx.Free;
@@ -2853,6 +2860,7 @@ begin
   FStateSwitch := nil;
   FFxTimers.Clear;
   FFxGone.Clear;
+  FBrokenLights.Clear;
   FUnsupported.Clear;
   FOneShotSeen.Clear;
   FActors.Clear;
@@ -3054,6 +3062,56 @@ begin
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
     FLightSounds[I].StartTime := 1E9;
+end;
+
+procedure TD3Game.BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
+var
+  I, K: Integer;
+  Shader, Alt: TD3SoundShader;
+  Snd: TCastleSound;
+  AltName: String;
+begin
+  { idLight::BecomeBroken }
+  FBrokenLights.Add(LowerCase(E.Name));
+  I := FMap.FindLight(E.Name);
+  if not Restoring then
+  begin
+    WritelnLog('Doom3World', 'Light %s breaks', [E.Name]);
+    { SHADERPARM_MODE 1: the light's and its model's broken stages }
+    if I >= 0 then
+      FMap.SetLightParm(I, 7, 1);
+    if EntityParms(E) <> nil then
+      SetEntityParm(E, 7, 1);
+    ActivateTargets(E, 0);
+  end;
+  { its sound: the shader's altSound (the break, then the broken loop),
+    "snd_broken", or none; a sound driven light follows it }
+  Shader := Decls.SoundShader(E.Value('s_shader'));
+  AltName := '';
+  if (Shader <> nil) and (Shader.AltSound <> '') then
+    AltName := Shader.AltSound
+  else
+    AltName := E.Value('snd_broken');
+  Alt := nil;
+  Snd := nil;
+  if AltName <> '' then
+  begin
+    Alt := Decls.SoundShader(AltName);
+    Snd := SoundFromShader(AltName);
+  end;
+  if (not Restoring) and (AltName <> '') then
+    PlaySoundAt(AltName, D3ToCge(EntityOriginNow(E)));
+  for K := 0 to High(FLightSounds) do
+    if FLightSounds[K].Light = I then
+    begin
+      if Snd <> nil then
+      begin
+        FLightSounds[K].Envelope := SoundEnvelope(Snd.Url);
+        FLightSounds[K].Looping := (Alt <> nil) and Alt.Looping;
+      end else
+        FLightSounds[K].Envelope := nil;
+      FLightSounds[K].StartTime := FTime;
+    end;
 end;
 
 procedure TD3Game.UpdateLightSounds;
@@ -7835,7 +7893,25 @@ begin
 
   if Cls = 'light' then
   begin
-    { idLight::Event_ToggleOnOff }
+    { idLight::Event_ToggleOnOff: every "count" activations; a "break"
+      light breaks on the first toggle (once) }
+    if E.IntValue('count', 1) > 1 then
+    begin
+      if not FCounts.TryGetValue(LowerCase(E.Name), Count) then
+        Count := 0;
+      Inc(Count);
+      if Count < E.IntValue('count', 1) then
+      begin
+        FCounts.AddOrSetValue(LowerCase(E.Name), Count);
+        Exit;
+      end;
+      FCounts.AddOrSetValue(LowerCase(E.Name), 0);
+    end;
+    if E.BoolValue('break') and (FBrokenLights.IndexOf(LowerCase(E.Name)) < 0) then
+    begin
+      BreakLight(E, False);
+      Exit;
+    end;
     I := FMap.FindLight(E.Name);
     if I >= 0 then
     begin

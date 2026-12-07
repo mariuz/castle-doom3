@@ -406,7 +406,7 @@ begin
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
   CheckEquals('models/test/player_berserk', Decls.Skin('skins/test/player_berserk').Remap('models/test/player'),
     'the berserk skin remaps the body');
-  CheckEquals(15, Decls.DeclCount(dtSound), 'sound shader count');
+  CheckEquals(16, Decls.DeclCount(dtSound), 'sound shader count');
   CheckEquals(3, Decls.DeclCount(dtTable), 'table count');
 
   M := Decls.Material('textures/test/floor');
@@ -1225,7 +1225,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(116, MapFile.Entities.Count, 'entity count');
+    CheckEquals(117, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -3530,6 +3530,27 @@ begin
       Game.Update(0.1, Away);
     Check(not Blob.Holder.Exists, 'hidden after its last anim');
     Check(Map.Light(Light5).StartOn <> Light5On, 'the cinematic''s end fired its target (light_trig)');
+
+    { a "break" light: the first toggle breaks it (idLight::BecomeBroken:
+      parm7 1, its targets fired, still on), the next ones toggle it }
+    I := Map.FindLight('light_break_1');
+    Check(I >= 0, 'light_break_1 built');
+    if I < 0 then
+      Exit;
+    Light5On := Map.Light(Light5).StartOn;
+    CheckNear(0, Map.Light(I).Parms.Parms[7], 'light_break_1 not broken at the start');
+    Check((Decls.SoundShader('test_breakable') <> nil) and
+      (Decls.SoundShader('test_breakable').AltSound = 'test_door'), 'a sound shader''s altSound');
+    Game.Activate(Map.Light(I).Entity);
+    Game.Update(0.1, Away);
+    CheckNear(1, Map.Light(I).Parms.Parms[7], 'a break light breaks on its first toggle (parm7 1)');
+    Check(Map.Light(I).StartOn, 'a broken light stays on');
+    Check(Map.Light(Light5).StartOn <> Light5On, 'breaking fires its targets (light_trig)');
+    Light5On := Map.Light(Light5).StartOn;
+    Game.Activate(Map.Light(I).Entity);
+    Game.Update(0.1, Away);
+    Check(not Map.Light(I).StartOn, 'the next toggle switches it off');
+    Check(Map.Light(Light5).StartOn = Light5On, 'and fires no targets');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
