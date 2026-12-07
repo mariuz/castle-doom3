@@ -2125,6 +2125,11 @@ def map_text():
          'fx': 'fx/test_blast'},
         {'classname': 'light', 'name': 'light_trig', 'origin': '840 300 180',
          'light_radius': '180 180 160', '_color': '1 0.2 0.2', 'start_off': '1'},
+        # "break": the first toggle breaks it (idLight::BecomeBroken: parm7
+        # 1, its sound's altSound, its targets fired), the later ones toggle
+        {'classname': 'light', 'name': 'light_break_1', 'origin': '760 -60 150',
+         'light_radius': '96 96 96', '_color': '0.8 0.8 1', 'break': '1',
+         's_shader': 'test_breakable', 'target': 'light_trig'},
         # waits until activated, then throws homing balls (create_missile /
         # launch_missile frame commands and the attackMissile event)
         {'classname': 'monster_test_ranged', 'name': 'blob_ranged_1', 'origin': '500 -150 0',
@@ -4171,6 +4176,13 @@ test_hum {
 	maxDistance	15
 	volume		-6
 	looping
+	sound/test/hum.wav
+}
+
+// a breakable light's sound: "altSound" is what it plays once broken
+test_breakable {
+	looping
+	altSound	test_door
 	sound/test/hum.wav
 }
 

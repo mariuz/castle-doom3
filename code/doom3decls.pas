@@ -273,6 +273,8 @@ type
     Looping, Omni, Global: Boolean;
     { "shakes": how much it shakes the view of a player hearing it }
     Shakes: Single;
+    { "altSound": the shader a broken light switches to (idLight::BecomeBroken) }
+    AltSound: String;
     constructor Create;
     destructor Destroy; override;
   end;
@@ -2026,6 +2028,9 @@ begin
       else
       if L = 'looping' then
         Result.Looping := True
+      else
+      if L = 'altsound' then
+        Result.AltSound := Lexer.NextStr
       else
       if L = 'omnidirectional' then
         Result.Omni := True
