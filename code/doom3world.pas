@@ -717,6 +717,19 @@ type
   { One of the smaller entity classes (doom3world_entities.inc):
     idExplodingBarrel, idBrittleFracture, idDamagable, idForceField,
     idShaking, idEarthQuake, idActivator, idShockwave. }
+  { A mover with a "damage" key (idMover's damage): when it moves into a
+    monster, the monster is crushed (idMover::Event_PartBlocked,
+    damage_moverCrush times the key). Doom 3 pushes the monster first and
+    crushes it only when the push is blocked; the port doesn't push
+    monsters with movers, so any overlap with a moving part crushes. }
+  TD3Crusher = record
+    Entity: TD3MapEntity;
+    Transform: TCastleTransform;
+    Last: TMatrix4;
+    HasLast: Boolean;
+    Damage: Integer;
+  end;
+
   TD3MiscEntity = class
     Entity: TD3MapEntity;
     { its brush entity or static model, nil without one }
@@ -1186,6 +1199,9 @@ type
     FFxGone: TStringList;
     { lights broken by a trigger ("break") or damage (idLight::BecomeBroken) }
     FBrokenLights: TStringList;
+    { movers with a "damage" key, found at the first update after a spawn }
+    FCrushers: array of TD3Crusher;
+    FCrushersFound: Boolean;
     FDecals: TD3DecalSystem;
     { player information (PDAs, objectives, tips, radio chatter, fades) }
     FPdas, FEmails, FVideos: TStringList;
@@ -1300,6 +1316,9 @@ type
     procedure UpdateScriptLights;
     procedure SpawnLightSound(const E: TD3MapEntity);
     procedure BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
+    { idMover::Event_PartBlocked: movers with "damage" crush the monsters
+      they move into (delta1's reactor ring, alphalabs1's hydrocon) }
+    procedure UpdateMoverCrush;
     procedure OccludeSoundSource(const Source: TCastleSoundSource; const MaxDistance: Single;
       const Sound: TCastleSound = nil);
     procedure UpdateSoundOcclusion;
@@ -2861,6 +2880,8 @@ begin
   FFxTimers.Clear;
   FFxGone.Clear;
   FBrokenLights.Clear;
+  SetLength(FCrushers, 0);
+  FCrushersFound := False;
   FUnsupported.Clear;
   FOneShotSeen.Clear;
   FActors.Clear;
@@ -3062,6 +3083,70 @@ begin
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
     FLightSounds[I].StartTime := 1E9;
+end;
+
+type
+  { TCastleTransform.BoxCollision is protected: reached through a descendant }
+  TCrushTransformAccess = class(TCastleTransform);
+
+procedure TD3Game.UpdateMoverCrush;
+const
+  { the monster's box shrunk by this much (CGE units): a part grazing it
+    doesn't crush it }
+  Margin = 2;
+var
+  I, N: Integer;
+  E: TD3MapEntity;
+  T: TCastleTransform;
+  M: TMatrix4;
+  Mon: TD3Monster;
+  Box: TBox3D;
+begin
+  if not FCrushersFound then
+  begin
+    FCrushersFound := True;
+    N := 0;
+    for E in FEntities.Values do
+      if (Copy(E.ClassName_, 1, 5) = 'func_') and (E.FloatValue('damage', 0) > 0) and
+         (E.Value('solid') <> '0') then
+      begin
+        T := TransformOf(E.Name);
+        if T = nil then
+          Continue;
+        SetLength(FCrushers, N + 1);
+        FCrushers[N].Entity := E;
+        FCrushers[N].Transform := T;
+        FCrushers[N].HasLast := False;
+        FCrushers[N].Damage := Round(E.FloatValue('damage', 0));
+        Inc(N);
+      end;
+    if N > 0 then
+      WritelnLog('Doom3World', 'Movers that crush (a "damage" key): %d', [N]);
+  end;
+  for I := 0 to High(FCrushers) do
+  begin
+    T := FCrushers[I].Transform;
+    M := T.WorldTransform;
+    if FCrushers[I].HasLast and not TMatrix4.PerfectlyEquals(M, FCrushers[I].Last) and T.Exists then
+      for Mon in FMonsters do
+      begin
+        { hidden monsters (contents 0 in Doom 3) don't block movers }
+        if (Mon.State = msDead) or not Mon.Model.Holder.Exists then
+          Continue;
+        Box := Box3D(Mon.Position - Vector3(Mon.Radius - Margin, -Margin, Mon.Radius - Margin),
+          Mon.Position + Vector3(Mon.Radius - Margin, Mon.Height - Margin, Mon.Radius - Margin));
+        if T.Parent <> nil then
+          Box := Box.Transform(T.Parent.WorldInverseTransform);
+        if TCrushTransformAccess(T).BoxCollision(Box, nil) then
+        begin
+          WritelnLog('Doom3World', 'Mover %s crushes %s (damage_moverCrush, %d)',
+            [FCrushers[I].Entity.Name, Mon.Model.Entity.Name, FCrushers[I].Damage]);
+          DamageMonster(Mon, FCrushers[I].Damage, 'damage_moverCrush', TVector3.Zero);
+        end;
+      end;
+    FCrushers[I].Last := M;
+    FCrushers[I].HasLast := True;
+  end;
 end;
 
 procedure TD3Game.BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
@@ -8570,6 +8655,7 @@ begin
     UpdateScriptMovers;
   UpdateBindings;
   UpdateLightBindings;
+  UpdateMoverCrush;
   Part(1);
   UpdateMoveables(SecondsPassed * WorldTimeScale);
   Part(2);

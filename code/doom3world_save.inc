@@ -927,7 +927,7 @@ begin
       Add(['mover', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.Locked)), IntToStr(Ord(Mov.Disabled))]);
     for M in FMisc do
       Add(['misc', M.Entity.Name, IntToStr(Ord(M.Dead)), IntToStr(M.Health), IntToStr(Ord(M.On)),
-        IntToStr(M.Count)]);
+        IntToStr(M.Count), IntToStr(Ord(M.Disabled))]);
     S := L.Text;
   finally
     L.Free;
@@ -1540,6 +1540,8 @@ begin
               M.Health := FieldInt(3);
               M.On := FieldInt(4) <> 0;
               M.Count := FieldInt(5);
+              { a random earthquake switched off by an activation }
+              M.Disabled := FieldInt(6) <> 0;
               if M.Kind = ekTimer then
                 M.NextTime := -1;
               if (FieldInt(2) <> 0) and not M.Dead then

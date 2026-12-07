@@ -2202,7 +2202,12 @@ def map_text():
         {'classname': 'func_forcefield', 'name': 'forcefield_1', 'model': 'forcefield_1',
          'origin': '600 340 40', 'uniform': '0 0 400'},
         {'classname': 'func_earthquake', 'name': 'quake_1', 'origin': '600 340 100',
-         'snd_quake': 'test_pain', 'wait': '2', 'random': '0'},
+         'snd_quake': 'test_pain', 'wait': '2', 'random': '0', 'triggered': '1'},
+        # a random earthquake (not triggered): quakes by itself every 3 s and
+        # fires its relay; an activation switches it off / on
+        {'classname': 'func_earthquake', 'name': 'quake_random_1', 'origin': '600 340 120',
+         'wait': '3', 'random': '0', 'target': 'quake_relay_1'},
+        {'classname': 'trigger_relay', 'name': 'quake_relay_1', 'origin': '600 340 130'},
         {'classname': 'func_explosion', 'name': 'explosion_1', 'origin': '680 340 30',
          'def_damage': 'damage_test_barrelsplash', 'model': 'test_explosion.prt'},
         {'classname': 'target_givesecurity', 'name': 'security_1', 'origin': '680 340 60',

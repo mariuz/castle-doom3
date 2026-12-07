@@ -252,10 +252,13 @@ begin
   if SC = 'idEarthQuake' then
   begin
     M := NewMisc(ekEarthQuake);
-    { not "triggered": it quakes by itself every wait +- random seconds }
-    M.On := not E.BoolValue('triggered', True);
+    { idEarthQuake::Spawn: not "triggered" (the default), it quakes by itself
+      every wait +- random seconds, the first time "wait" after the spawn
+      (read without a default there: 0 without the key); caverns1's and
+      caverns2's func_earthquake_4 fire their dust triggers so }
+    M.On := not E.BoolValue('triggered');
     if M.On then
-      M.NextTime := FTime + E.FloatValue('wait', 15);
+      M.NextTime := FTime + Max(0.001, E.FloatValue('wait', 0));
   end else
   if SC = 'idActivator' then
   begin
@@ -1133,7 +1136,7 @@ begin
     Exit;
   if M.Disabled and BySelf then
     Exit;
-  if not E.BoolValue('triggered', True) and not BySelf then
+  if not E.BoolValue('triggered') and not BySelf then
   begin
     { a random quake: activation switches it off / on }
     M.Disabled := not M.Disabled;
@@ -1142,7 +1145,7 @@ begin
     M.NextTime := FTime + E.FloatValue('wait', 15) + E.FloatValue('random', 5) * RandomFloatRange(-1, 1);
   end;
   ActivateTargets(E, 0);
-  if E.BoolValue('playerOnly') then
+  if E.BoolValue('playerOriented') then
     PlaySoundAt(E.Value('snd_quake'), FPlayerEye)
   else
     PlaySoundAt(E.Value('snd_quake'), D3ToCge(E.Origin));
@@ -1153,7 +1156,7 @@ begin
   if Wait > 0 then
   begin
     Wait := Max(0.5, Wait + E.FloatValue('random', 5) * RandomFloatRange(-1, 1));
-    if not E.BoolValue('triggered', True) then
+    if not E.BoolValue('triggered') then
       M.NextTime := FTime + Wait
     else
       M.NextTriggerTime := FTime + Wait;
