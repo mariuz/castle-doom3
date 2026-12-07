@@ -419,6 +419,11 @@ type
     { "num_anims": anim1, anim2... played one per activation; 0: "anim" }
     NumAnims, AnimIndex: Integer;
     Activated: Boolean;
+    { an idAI with "num_cinematics" (idAI::PlayCinematic): hidden until
+      activated, then plays anim1, anim2... one after the other, hides
+      after the last (unless "cinematic_no_hide") and fires its targets;
+      no AI script runs }
+    CinematicAI: Boolean;
     { game time of the current animation's end (-1: none or looping),
       of the "wait" activation (-1: none) }
     DoneTime, ActivateTime: Single;
@@ -1478,6 +1483,8 @@ type
       damp and approach fly_speed, collide, lean into turns }
     procedure UpdateFlying(const A: TD3Actor; const SecondsPassed: Single);
     procedure SpawnAnimated(const ME: TD3ModelEntity);
+    procedure SpawnCinematicAI(const ME: TD3ModelEntity);
+    procedure PlayCinematic(const A: TD3Animated);
     function FindAnimated(const E: TD3MapEntity): TD3Animated;
     procedure ActivateAnimated(const A: TD3Animated);
     procedure PlayAnimatedAnim(const A: TD3Animated; const AnimName: String);
@@ -2316,8 +2323,12 @@ var
 { A monster: a class named monster_*, or an idAI of another name whose
   script object is a monster's (the maps' own defs that inherit a monster:
   delta2a_imp, delta2a_fatty, alphalabs1_maggot3), unless it is a
-  cinematic's actor ("cinematic"). }
+  cinematic's actor ("cinematic") or plays a cinematic (D3CinematicAI). }
 function D3IsMonster(const E: TD3MapEntity): Boolean;
+
+{ An idAI with "num_cinematics": it only plays its anim1, anim2...
+  (idAI::PlayCinematic), no AI script. }
+function D3CinematicAI(const E: TD3MapEntity): Boolean;
 
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates. }
 function D3DirPitch(const D: TVector3): Single;
@@ -7354,6 +7365,11 @@ begin
       SpawnAnimated(ME);
       Continue;
     end;
+    if D3CinematicAI(ME.Entity) then
+    begin
+      SpawnCinematicAI(ME);
+      Continue;
+    end;
     if (not D3IsMonster(ME.Entity)) or ME.Hidden then
       Continue;
     SpawnMonster(ME);
@@ -9463,7 +9479,7 @@ begin
   E := ME.Entity;
   { characters, and monsters whose script object is supported; cinematic
     characters just play their anim (Activate) }
-  if (E.Value('spawnclass') <> 'idAI') or E.BoolValue('cinematic') then
+  if (E.Value('spawnclass') <> 'idAI') or E.BoolValue('cinematic') or D3CinematicAI(E) then
     Exit;
   T := FScript.FindType(E.Value('scriptobject'));
   if T = nil then
@@ -10748,11 +10764,18 @@ begin
   Result := AddEmitter(DeclName, CgeToD3(Position), Axis, True, Who);
 end;
 
+function D3CinematicAI(const E: TD3MapEntity): Boolean;
+begin
+  Result := (E.Value('spawnclass') = 'idAI') and (E.IntValue('num_cinematics', 0) > 0);
+end;
+
 function D3IsMonster(const E: TD3MapEntity): Boolean;
 begin
   { not the cinematics' actors, which borrow a monster's script object
     (hell1_cin_guardian: "cinematic" 1, monster_zombie): they only play
     their anims }
+  if D3CinematicAI(E) then
+    Exit(False);
   Result := (Copy(LowerCase(E.ClassName_), 1, 8) = 'monster_') or
     ((E.Value('spawnclass') = 'idAI') and (Copy(LowerCase(E.Value('scriptobject')), 1, 8) = 'monster_') and
      not E.BoolValue('cinematic'));
@@ -13965,7 +13988,7 @@ var
 begin
   Found := nil;
   for A in FAnimated do
-    if A.Model.Instance = Sender then
+    if (A.Model.Instance = Sender) or (A.Model.HeadInstance = Sender) then
       Found := A;
   if Found = nil then
     Exit;
@@ -14071,8 +14094,67 @@ begin
   PlayAnimatedAnim(A, E.Value('anim' + IntToStr(A.AnimIndex)));
 end;
 
+procedure TD3Game.SpawnCinematicAI(const ME: TD3ModelEntity);
+var
+  A: TD3Animated;
+begin
+  A := TD3Animated.Create;
+  A.Model := ME;
+  A.CinematicAI := True;
+  A.NumAnims := ME.Entity.IntValue('num_cinematics', 0);
+  A.DoneTime := -1;
+  A.ActivateTime := -1;
+  ME.Instance.OnFrameCommand := @AnimatedFrameCommand;
+  if ME.HeadInstance <> nil then
+    ME.HeadInstance.OnFrameCommand := @AnimatedFrameCommand;
+  { idAI::Spawn hides it until its cinematic plays }
+  ME.Hidden := True;
+  ME.Holder.Exists := False;
+  FAnimated.Add(A);
+end;
+
+procedure TD3Game.PlayCinematic(const A: TD3Animated);
+var
+  E: TD3MapEntity;
+  AnimName: String;
+begin
+  E := A.Model.Entity;
+  A.DoneTime := -1;
+  if A.AnimIndex >= A.NumAnims then
+  begin
+    if not E.BoolValue('cinematic_no_hide') then
+    begin
+      A.Model.Hidden := True;
+      A.Model.Holder.Exists := False;
+    end;
+    A.AnimIndex := 0;
+    WritelnLog('Doom3World', 'Cinematic %s done', [E.Name]);
+    ActivateTargets(E);
+    Exit;
+  end;
+  A.Model.Hidden := False;
+  A.Model.Holder.Exists := True;
+  Inc(A.AnimIndex);
+  AnimName := E.Value('anim' + IntToStr(A.AnimIndex));
+  if AnimName = '' then
+  begin
+    WritelnWarning('Doom3World', 'Missing "anim%d" key on %s', [A.AnimIndex, E.Name]);
+    Exit;
+  end;
+  PlayAnimatedAnim(A, AnimName);
+  { the head plays its own animation of the same name (lip sync) }
+  if A.Model.HeadInstance <> nil then
+    A.Model.HeadInstance.PlayAnim(AnimName, False);
+end;
+
 procedure TD3Game.ActivateAnimated(const A: TD3Animated);
 begin
+  if A.CinematicAI then
+  begin
+    { idAI::Activate: the next anim (a sequence plays on by itself) }
+    PlayCinematic(A);
+    Exit;
+  end;
   { idAnimated::Event_Activate / Event_Start }
   if A.NumAnims > 0 then
   begin
@@ -14092,6 +14174,12 @@ var
   E: TD3MapEntity;
   Index: Integer;
 begin
+  if A.CinematicAI then
+  begin
+    { idAI::Think: the anim done, the next one }
+    PlayCinematic(A);
+    Exit;
+  end;
   { idAnimated::Event_AnimDone }
   E := A.Model.Entity;
   A.DoneTime := -1;
