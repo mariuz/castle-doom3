@@ -112,6 +112,10 @@ type
       ("neverdormant", the script's setNeverDormant) }
     LastInPvs: Single;
     NeverDormant: Boolean;
+    { it was in the player's PVS once, or can't be dormant (idEntity's
+      fl.hasAwakened): one that never was is asleep and touches nothing,
+      neither doors nor hurt volumes (TD3Game sets it) }
+    Awakened: Boolean;
     { the entity's "neverdormant" / "cinematic" keys, looked up once
       (CheckDormant runs for every monster every frame): 0 not yet, 1 it
       can go dormant, 2 never }

@@ -262,6 +262,15 @@ begin
     M := NewMisc(ekActivator);
     M.On := not E.BoolValue('start_off');
   end else
+  if SC = 'idTrigger_Timer' then
+  begin
+    { idTrigger_Timer: fires its targets every wait +- random seconds while
+      on (monorail's and delta2a's sparks, caverns1's dust); NextTime -1:
+      the first firing is posted "delay" after the next update }
+    M := NewMisc(ekTimer);
+    M.On := E.BoolValue('start_on');
+    M.NextTime := -1;
+  end else
   if SC = 'idShockwave' then
   begin
     M := NewMisc(ekShockwave);
@@ -1161,6 +1170,7 @@ var
   Q: TQuaternion;
   R: TVector4;
   S, Amp, Frac, RadiusNow, RadiusBefore, Dist, Magnitude: Single;
+  TimerWait, TimerRandom: Single;
   Touched: Boolean;
   I: Integer;
 begin
@@ -1268,6 +1278,26 @@ begin
                 Mov.Velocity := Mov.Velocity + Vector3(RandomFloatRange(-20, 20), RandomFloatRange(-20, 20), 30);
                 Mov.AtRest := False;
               end;
+        end;
+      ekTimer:
+        if M.On then
+        begin
+          if M.NextTime < 0 then
+            M.NextTime := FTime + E.FloatValue('delay', 0)
+          else
+          if FTime >= M.NextTime then
+          begin
+            { idTrigger_Timer::Event_Timer }
+            ActivateTargets(E, 0);
+            TimerWait := E.FloatValue('wait', 1);
+            TimerRandom := E.FloatValue('random', 1);
+            if (TimerRandom >= TimerWait) and (TimerWait >= 0) then
+              TimerRandom := TimerWait - 0.001;
+            if TimerWait >= 0 then
+              M.NextTime := FTime + TimerWait + (2 * Random - 1) * TimerRandom
+            else
+              M.On := False;
+          end;
         end;
       ekActivator:
         if M.On then
@@ -1390,6 +1420,13 @@ begin
         ActivatePhantom(M);
       ekActivator:
         M.On := not M.On;
+      ekTimer:
+        begin
+          { idTrigger_Timer::Event_Use: toggles; on again, the first firing
+            "delay" later }
+          M.On := not M.On;
+          M.NextTime := -1;
+        end;
       ekShockwave:
         begin
           M.On := True;
@@ -1414,6 +1451,9 @@ begin
     if SameText(ExtractFileExt(E.Value('model')), '.prt') then
       EmitSmoke(E.Value('model'), E.Name, Pos, E.Rotation);
     ActivateTargets(E, 0);
+    { removed (2 s later in Doom 3, when its particle model is done; the
+      smoke here is on its own) }
+    RemoveEntity(E);
   end else
   if SC = 'idItemRemover' then
   begin

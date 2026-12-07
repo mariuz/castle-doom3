@@ -1534,6 +1534,8 @@ begin
               M.Health := FieldInt(3);
               M.On := FieldInt(4) <> 0;
               M.Count := FieldInt(5);
+              if M.Kind = ekTimer then
+                M.NextTime := -1;
               if (FieldInt(2) <> 0) and not M.Dead then
               begin
                 M.Dead := True;

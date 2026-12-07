@@ -707,7 +707,7 @@ type
   end;
 
   TD3MiscKind = (ekBarrel, ekFracture, ekDamagable, ekForceField, ekShaking,
-    ekEarthQuake, ekActivator, ekShockwave, ekHarvest, ekSecurityCamera, ekPhantom);
+    ekEarthQuake, ekActivator, ekShockwave, ekHarvest, ekSecurityCamera, ekPhantom, ekTimer);
 
   { One of the smaller entity classes (doom3world_entities.inc):
     idExplodingBarrel, idBrittleFracture, idDamagable, idForceField,
@@ -1164,6 +1164,8 @@ type
       before which an activation does nothing ("wait"; 1E30: "wait" -1,
       fired once and removed), by lowercase name; -1: "triggerFirst" used up }
     FRelayNext: specialize TDictionary<String, Single>;
+    { the actor whose main thread just yielded on setState (ScriptSwitchState) }
+    FStateSwitch: TD3Actor;
     { classes whose activation is not supported yet (logged once) }
     FUnsupported: TStringList;
     { the one-shot emitters' names seen this map (the first of each logged) }
@@ -1443,6 +1445,9 @@ type
       const Args: TD3ValueArray; var EventResult: TD3Value): Boolean;
     procedure UpdateActors(const SecondsPassed: Single);
     procedure ActorFrameCommand(const Sender: TD3Md5Instance; const Command: String);
+    { idAnimated's frame commands (idAnimBlend::CallFrameCommands): trigger,
+      sound, fx, call (enpro's tube ride explodes the tubes by them) }
+    procedure AnimatedFrameCommand(const Sender: TD3Md5Instance; const Command: String);
     procedure UpdateLook(const A: TD3Actor; const SecondsPassed: Single);
     { where a monster's joint is (CGE), its chest when it has no such joint }
     function MuzzlePosition(const A: TD3Actor; const JointName: String): TVector3;
@@ -1839,6 +1844,7 @@ type
     function ScriptFindEntity(const AName: String): Integer;
     function ScriptEntityName(const Handle: Integer): String;
     function ScriptEntityBusy(const Handle: Integer): Boolean;
+    function ScriptSwitchState(const T: TD3ScriptThread): Boolean;
     function ScriptEvent(const Thread: TD3ScriptThread; const Target: Integer; const Event: TD3ScriptEvent;
       const Args: TD3ValueArray; var EventResult: TD3Value): Boolean;
     function ScriptEntityObject(const Handle: Integer): TD3ScriptObject;
@@ -2541,6 +2547,7 @@ type
     function FindEntity(const AName: String): Integer; override;
     function EntityName(const E: Integer): String; override;
     function EntityBusy(const E: Integer): Boolean; override;
+    function SwitchState(const T: TD3ScriptThread): Boolean; override;
     function EntityObject(const E: Integer): TD3ScriptObject; override;
     function CallEvent(const Thread: TD3ScriptThread; const Target: Integer;
       const Event: TD3ScriptEvent; const Args: TD3ValueArray;
@@ -2566,6 +2573,11 @@ end;
 function TD3GameScriptHost.EntityBusy(const E: Integer): Boolean;
 begin
   Result := Game.ScriptEntityBusy(E);
+end;
+
+function TD3GameScriptHost.SwitchState(const T: TD3ScriptThread): Boolean;
+begin
+  Result := Game.ScriptSwitchState(T);
 end;
 
 function TD3GameScriptHost.EntityObject(const E: Integer): TD3ScriptObject;
@@ -2824,6 +2836,7 @@ begin
   FLightBindings := nil;
   FCounts.Clear;
   FRelayNext.Clear;
+  FStateSwitch := nil;
   FFxTimers.Clear;
   FFxGone.Clear;
   FUnsupported.Clear;
@@ -8114,7 +8127,10 @@ begin
   for T in FTriggers do
     if (T.Kind = tkHurt) and not T.Disabled and (FTime >= T.NextTime) then
       for Mon in FMonsters do
-        if (Mon.State <> msDead) and Mon.Model.Holder.Exists and
+        { dormant monsters, and ones the player never saw, don't think
+          (idAI::Think, idEntity::DoDormantTests), so they touch nothing
+          (comm1's waiting cacodemons in a hurt volume) }
+        if (Mon.State <> msDead) and Mon.Model.Holder.Exists and Mon.Model.Awakened and not Mon.Model.Dormant and
            T.Box.Collision(Box3D(Mon.Position - Vector3(Mon.Radius, 0, Mon.Radius),
              Mon.Position + Vector3(Mon.Radius, Mon.Height, Mon.Radius))) then
         begin
@@ -8417,9 +8433,12 @@ begin
       AAS routes them through doorways }
     if (Mover.Kind = mkDoor) and not Mover.NoTouch and not Mover.Disabled and (Mover.State <> dsOpen) then
       for Mon in FMonsters do
-        if (Mon.State <> msDead) and Mon.Model.Holder.Exists and
+        if (Mon.State <> msDead) and Mon.Model.Holder.Exists and Mon.Model.Awakened and not Mon.Model.Dormant and
            Mover.TriggerBox.Contains(Mon.Center) then
         begin
+          if Mover.State = dsClosed then
+            WritelnLog('Doom3World', 'Door %s: %s opens it (%s)', [Mover.Brush.Entity.Name,
+              Mon.Model.Entity.Name, BoolToStr(Mon.Model.Dormant, 'dormant', 'awake')]);
           OpenTeam(Mover);
           Break;
         end;
@@ -9677,7 +9696,10 @@ begin
         A.IdealName := D3ValueToString(Args[0]);
         A.HasIdeal := True;
         if (N = 'setState') and (Thread = A.Main) then
+        begin
           Thread.Yield;
+          FStateSwitch := A;
+        end;
       end;
     'getState': EventResult := D3StringValue(A.StateName);
     'animState':
@@ -11738,10 +11760,14 @@ begin
   begin
     Area := FMap.AreaAt(ME.Holder.WorldTranslation + Vector3(0, 16, 0));
     if (Area < 0) or (Area > High(FPvs)) or FPvs[Area] then
-      ME.LastInPvs := FTime
-    else
+    begin
+      ME.LastInPvs := FTime;
+      ME.Awakened := True;
+    end else
       Result := FTime - ME.LastInPvs > DormantDelay;
-  end;
+  end else
+  if (ME <> nil) and FPvsValid then
+    ME.Awakened := True;
   { held by the grabber (a ragdoll in Doom 3): it does nothing }
   if (ME <> nil) and (FGrabbedMonster <> nil) and (FGrabbedMonster.Model = ME) then
     Result := True;
@@ -13932,6 +13958,42 @@ begin
     ActorAttackMelee(A, Arg);
 end;
 
+procedure TD3Game.AnimatedFrameCommand(const Sender: TD3Md5Instance; const Command: String);
+var
+  A, Found: TD3Animated;
+  Cmd, Arg, Shader: String;
+begin
+  Found := nil;
+  for A in FAnimated do
+    if A.Model.Instance = Sender then
+      Found := A;
+  if Found = nil then
+    Exit;
+  A := Found;
+  Cmd := LowerCase(Copy(Command, 1, Pos(' ', Command + ' ') - 1));
+  Arg := Trim(Copy(Command, Length(Cmd) + 2, MaxInt));
+  if Cmd = 'trigger' then
+  begin
+    if FindEntity(Arg) <> nil then
+      Activate(FindEntity(Arg));
+  end else
+  if Copy(Cmd, 1, 5) = 'sound' then
+  begin
+    Shader := A.Model.Entity.Value(Arg);
+    if Shader = '' then
+      Shader := Arg;
+    PlaySoundAt(Shader, D3ToCge(EntityOriginNow(A.Model.Entity)));
+  end else
+  if Cmd = 'fx' then
+  begin
+    Shader := Copy(Arg, 1, Pos(' ', Arg + ' ') - 1);
+    StartFx(Shader, EntityOriginNow(A.Model.Entity), A.Model.Entity.Rotation, A.Model.Entity);
+  end else
+  if Cmd = 'call' then
+    { a global script function (idGameLocal::CallFrameCommand) }
+    CallScript(Arg, A.Model.Entity.Name);
+end;
+
 procedure TD3Game.SpawnAnimated(const ME: TD3ModelEntity);
 var
   A: TD3Animated;
@@ -13941,6 +14003,7 @@ begin
   E := ME.Entity;
   A := TD3Animated.Create;
   A.Model := ME;
+  ME.Instance.OnFrameCommand := @AnimatedFrameCommand;
   A.NumAnims := E.IntValue('num_anims', 0);
   A.DoneTime := -1;
   A.ActivateTime := -1;
@@ -14420,6 +14483,7 @@ function TD3Game.EntityCensus: TStringList;
     A: TD3Actor;
     Trig: TD3Trigger;
     Next: Single;
+    I: Integer;
   begin
     Extra := '';
     if FRemovedNames.IndexOf(LowerCase(E.Name)) >= 0 then
@@ -14440,7 +14504,12 @@ function TD3Game.EntityCensus: TStringList;
     else
       State := 'alive';
     { idTrigger_Multi removes itself after firing when "wait" is below 0
-      (trigger_once): here it stays, disabled for good }
+      (trigger_once): here it stays, disabled for good; one whose "delay"
+      hasn't passed yet hasn't fired (TriggerAction removes it) }
+    if State = 'alive' then
+      for I := 0 to FPending.Count - 1 do
+        if FPending[I].Entity = E then
+          State := 'pending';
     if State = 'alive' then
       for Trig in FTriggers do
         if (Trig.Entity = E) and (Trig.Kind <> tkHurt) and Trig.Disabled and
@@ -14449,6 +14518,8 @@ function TD3Game.EntityCensus: TStringList;
     { a relay too (idTrigger_Multi): fired with "wait" below 0 }
     if (State = 'alive') and FRelayNext.TryGetValue(LowerCase(E.Name), Next) and (Next >= 1E29) then
       State := 'removed';
+    if State = 'pending' then
+      State := 'alive';
     if State = 'alive' then
       for Item in FItems do
         if (Item.Entity = E) and Item.PickedUp then
@@ -15064,6 +15135,26 @@ begin
     Result := E.Name
   else
     Result := '';
+end;
+
+function TD3Game.ScriptSwitchState(const T: TD3ScriptThread): Boolean;
+var
+  A: TD3Actor;
+begin
+  { idActor::UpdateScript: a setState switches in the same frame, so an
+    actor's init reaches its state function before a later entity's script
+    looks at it (cpu's archvile marks its minions a frame after the start:
+    they must be waiting in monster_begin by then, or they teleport in) }
+  A := FStateSwitch;
+  FStateSwitch := nil;
+  Result := (A <> nil) and (FActors.IndexOf(A) >= 0) and (A.Main = T) and A.HasIdeal and
+    (GetEnvironmentVariable('CD3_SAME_FRAME_STATES') <> '0');
+  if not Result then
+    Exit;
+  A.HasIdeal := False;
+  A.StateName := A.IdealName;
+  FScript.RestartThread(A.Main, A.IdealFunction, A.Handle);
+  Result := A.Main.State = tsRunning;
 end;
 
 function TD3Game.ScriptEntityBusy(const Handle: Integer): Boolean;
