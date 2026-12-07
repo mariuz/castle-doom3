@@ -2084,6 +2084,11 @@ def map_text():
         # switches light_5 (its target) and is removed
         {'classname': 'test_animated_blob', 'name': 'animated_blob_1', 'origin': '650 150 0',
          'angle': '90', 'hide': '1', 'target': 'light_5'},
+        # an idAI with num_cinematics (idAI::PlayCinematic): hidden until
+        # activated, then walk and idle one after the other, hidden again
+        # after them, firing light_trig
+        {'classname': 'test_cinematic_blob', 'name': 'cinematic_blob_1', 'origin': '700 300 0',
+         'angle': '180', 'target': 'light_trig'},
         {'classname': 'trigger_fade', 'name': 'trigger_fade_in', 'origin': '380 -340 150',
          'fadeColor': '0 0 0 0', 'fadeTime': '0.5'},
         {'classname': 'test_cinematic_cam', 'name': 'test_cam_1', 'origin': '600 0 100',
@@ -3184,6 +3189,18 @@ entityDef test_animated_blob {
 	"anim"					"walk"
 	"cycle"					"2"
 	"remove"				"1"
+	"def_head"				"test_blob_head"
+	"head_joint"			"head"
+}
+
+entityDef test_cinematic_blob {
+	"editor_usage"			"An AI playing a cinematic (num_cinematics): anim1, then anim2 when activated, no AI script."
+	"spawnclass"			"idAI"
+	"scriptobject"			"character"
+	"model"					"test_blob"
+	"num_cinematics"		"2"
+	"anim1"					"walk"
+	"anim2"					"idle"
 	"def_head"				"test_blob_head"
 	"head_joint"			"head"
 }

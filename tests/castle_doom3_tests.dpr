@@ -400,7 +400,7 @@ var
   Snd: TD3SoundShader;
 begin
   CheckEquals(63, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(85, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(86, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
@@ -1225,7 +1225,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(115, MapFile.Entities.Count, 'entity count');
+    CheckEquals(116, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -3461,7 +3461,7 @@ begin
     Check(Blob <> nil, 'animated_blob_1 built');
     if Blob = nil then
       Exit;
-    CheckEquals(2, Game.Animated.Count, 'two idAnimated entities (the cinematic''s, the x-ray window''s)');
+    CheckEquals(3, Game.Animated.Count, 'two idAnimated entities (the cinematic''s, the x-ray window''s) and an idAI cinematic');
     Check(not Blob.Holder.Exists, 'the idAnimated blob is hidden until triggered');
     { def_head: a head model at the "head" joint (Doom 3 z 76 = CGE y) }
     Check(Blob.HeadInstance <> nil, 'def_head built a head');
@@ -3503,6 +3503,33 @@ begin
       Game.Update(0.1, Away);
     Check(not Blob.Holder.Exists, 'the idAnimated blob is removed after its anim');
     Check(Map.Light(Light5).StartOn <> Light5On, 'the blob''s anim end fired its target (light_5)');
+
+    { an idAI with num_cinematics (idAI::PlayCinematic): no AI script,
+      hidden until activated, then anim1 and anim2 one after the other,
+      hidden after them, its targets fired }
+    Blob := Map.FindModelEntity('cinematic_blob_1');
+    Check(Blob <> nil, 'cinematic_blob_1 built');
+    if Blob = nil then
+      Exit;
+    Walk := 0;
+    for I := 0 to Game.Actors.Count - 1 do
+      if Game.Actors[I].Model = Blob then
+        Walk := 1;
+    CheckNear(0, Walk, 'a num_cinematics AI runs no AI script');
+    Check(not Blob.Holder.Exists, 'a num_cinematics AI is hidden until activated');
+    Light5 := Map.FindLight('light_trig');
+    Light5On := Map.Light(Light5).StartOn;
+    Game.Activate(Blob.Entity);
+    Check(Blob.Holder.Exists, 'activated, it shows');
+    Walk := Blob.Instance.AnimLength;
+    Check(Walk > 0, 'it plays anim1 (walk)');
+    for I := 1 to Round(Walk * 10) + 1 do
+      Game.Update(0.1, Away);
+    Check(Blob.Holder.Exists, 'after anim1, anim2 plays');
+    for I := 1 to Round(Blob.Instance.AnimLength * 10) + 2 do
+      Game.Update(0.1, Away);
+    Check(not Blob.Holder.Exists, 'hidden after its last anim');
+    Check(Map.Light(Light5).StartOn <> Light5On, 'the cinematic''s end fired its target (light_trig)');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
