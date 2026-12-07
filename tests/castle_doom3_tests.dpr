@@ -1225,7 +1225,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(117, MapFile.Entities.Count, 'entity count');
+    CheckEquals(119, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -6531,6 +6531,68 @@ end;
 
 { The smaller entity classes (doom3world_entities.inc): exploding barrels,
   a pane that shatters, a damagable, a lift, a force field, an explosion }
+{ idMover::Event_PartBlocked: a mover with "damage" crushes a monster it
+  moves into (delta1's reactor ring kills monster_flying_lostsoul_28) }
+procedure TestMoverCrush;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Door: TD3Mover;
+  Blob, Other: TD3Monster;
+  M: TD3Mover;
+  I: Integer;
+  Far, DoorCenter: TVector3;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for the mover crush');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    Door := nil;
+    for M in Game.Movers do
+      if M.Brush.Entity.Name = 'door_1' then
+        Door := M;
+    Blob := nil;
+    Other := nil;
+    for I := 0 to Game.Monsters.Count - 1 do
+      if Game.Monsters[I].Model.Entity.Name = 'blob_1' then
+        Blob := Game.Monsters[I]
+      else
+      if Game.Monsters[I].Model.Entity.Name = 'blob_ranged_1' then
+        Other := Game.Monsters[I];
+    Check((Door <> nil) and (Blob <> nil) and (Other <> nil), 'door_1, blob_1 and blob_ranged_1');
+    if (Door = nil) or (Blob = nil) or (Other = nil) then
+      Exit;
+    { the key is read at the first update; NoTouch: blob_1 in the doorway
+      doesn't open the doors of the team (door_1, door_2) itself }
+    Door.Brush.Entity.SetValue('damage', '1000');
+    for M in Game.Movers do
+      M.NoTouch := True;
+    Far := D3ToCge(Vector3(-200, -200, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Game.Update(0.05, Far);
+    Check(Blob.State <> msDead, 'blob_1 alive before the door moves');
+    { blob_1 in the doorway, where the door slides up through it }
+    DoorCenter := Door.Brush.Scene.BoundingBox.Center;
+    Blob.Model.Holder.Translation := Vector3(DoorCenter.X, DoorCenter.Y - 20, DoorCenter.Z);
+    for I := 1 to 3 do
+      Game.Update(0.05, Far);
+    Check(Blob.State <> msDead, 'a mover that doesn''t move crushes nothing');
+    Game.Activate(Game.FindEntity('door_1'));
+    for I := 1 to 10 do
+      Game.Update(0.05, Far);
+    Check(Blob.State = msDead, 'the opening door crushed blob_1');
+    Check(Other.State <> msDead, 'blob_ranged_1, away from the door, lives');
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 procedure TestMiscEntities;
 var
   World: TCastleRootTransform;
@@ -6541,7 +6603,8 @@ var
   Far, Eye: TVector3;
   I, Before, HealthBefore: Integer;
   HazardWhat: String;
-  H: Single;
+  H, QuakeNext: Single;
+  Quake: TD3MiscEntity;
 begin
   World := TCastleRootTransform.Create(nil);
   Map := TDoom3Map.Create(World);
@@ -6668,6 +6731,28 @@ begin
     Before := Game.ActivationCount;
     Game.Activate(Game.FindEntity('quake_1'));
     Check(Game.ActivationCount > Before, 'the earthquake was activated');
+
+    { idEarthQuake without "triggered": it quakes by itself every "wait"
+      seconds (the first "wait" after the spawn); an activation switches it
+      off, the next one on again (caverns1's func_earthquake_4) }
+    Quake := Game.MiscOf(Game.FindEntity('quake_random_1'));
+    Check((Quake <> nil) and Quake.On and not Quake.Disabled, 'the random earthquake runs by itself');
+    QuakeNext := Quake.NextTime;
+    Check(QuakeNext > 0, 'its next quake is set');
+    if Game.Time < 3 then
+      CheckNear(3, QuakeNext, 'its first quake is 3 s after the spawn', 0.01);
+    while Game.Time < QuakeNext + 0.05 do
+      Game.Update(0.05, Eye);
+    CheckNear(QuakeNext + 3, Quake.NextTime, 'it quaked and waits 3 s for the next', 0.06);
+    Game.Activate(Game.FindEntity('quake_random_1'));
+    Check(Quake.Disabled, 'an activation switches it off');
+    QuakeNext := Quake.NextTime;
+    while Game.Time < QuakeNext + 0.5 do
+      Game.Update(0.05, Eye);
+    CheckNear(QuakeNext, Quake.NextTime, 'switched off, it doesn''t quake', 0.001);
+    Game.Activate(Game.FindEntity('quake_random_1'));
+    Check(not Quake.Disabled, 'the next activation switches it on');
+    CheckNear(Game.Time + 3, Quake.NextTime, 'on again, the next quake is 3 s later', 0.06);
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
@@ -10203,6 +10288,7 @@ begin
   TestBindToJoint;
   TestMoveablePush;
   TestMiscEntities;
+  TestMoverCrush;
   TestHitLocations;
   TestSoundShakesAndPaths;
   TestBurnAway;
