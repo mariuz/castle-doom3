@@ -2028,8 +2028,15 @@ function TD3DeclManager.Skin(const Name: String): TD3Skin;
 var
   Key, Body, Tok, Value: String;
   Lexer: TDoom3Lexer;
+  Dot: Integer;
 begin
-  Key := LowerCase(Name);
+  Key := LowerCase(StringReplace(Name, '', '/', [rfReplaceAll]));
+  { Doom 3's decl names lose what follows their last dot
+    (idDeclManager::MakeNameCanonical): the zombie security helmet's model
+    names "skins/monsters/zombies/dsechelmet.skin" }
+  Dot := LastDelimiter('./', Key);
+  if (Dot > 0) and (Key[Dot] = '.') then
+    SetLength(Key, Dot - 1);
   if FSkins.TryGetValue(Key, Result) then
     Exit;
   if not FBodies[dtSkin].TryGetValue(Key, Body) then

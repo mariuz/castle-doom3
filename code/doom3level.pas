@@ -758,6 +758,11 @@ type
       are 1.5 times as strong (env CD3_BFG_LIGHTSCALE=1 for the 2004
       scale). }
     function EffectiveLightScale: Single;
+    { The intensity of a map light's CGE light node: Doom 3's interactions
+      multiply a light's color by r_lightScale (2 in the 2004 game) times
+      the data's part (EffectiveLightScale); env CD3_BASE_LIGHT for another
+      base (1.5 before 2026-12-08). }
+    function LightIntensity: Single;
     { The data's part of it: 1.5 on BFG data (D3BfgLook), else 1. }
     class function DataLightScale: Single;
     { The profile of a light shader's images, like BuildLights' (the
@@ -1951,7 +1956,7 @@ begin
       Node.AmbientIntensity := DataLightScale;
     end else
     begin
-      Node.Intensity := 1.5 * EffectiveLightScale;
+      Node.Intensity := LightIntensity;
       Node.AmbientIntensity := 0;
     end;
     Node.IsOn := not E.BoolValue('start_off');
@@ -2501,6 +2506,17 @@ begin
   Result := FLightScale * DataLightScale;
 end;
 
+var
+  { env CD3_BASE_LIGHT: the 2004 game's r_lightScale, -1 until read }
+  BaseLightIntensity: Single = -1;
+
+function TDoom3Map.LightIntensity: Single;
+begin
+  if BaseLightIntensity < 0 then
+    BaseLightIntensity := StrToFloatDef(GetEnvironmentVariable('CD3_BASE_LIGHT'), 2);
+  Result := BaseLightIntensity * EffectiveLightScale;
+end;
+
 function TDoom3Map.PointLightProfile(const ShaderName: String): TD3LightProfile;
 var
   Shader: TD3Material;
@@ -2909,7 +2925,7 @@ begin
     Node.AmbientIntensity := M * DataLightScale;
   end else
   begin
-    Base := 1.5 * EffectiveLightScale;
+    Base := LightIntensity;
     Node.Intensity := Base * M;
     Node.AmbientIntensity := 0;
   end;
@@ -4870,7 +4886,7 @@ begin
     XLight.Radius := Max(1, FSpectrumLightRadii[I]);
     XLight.RadiusFalloff := True;
     XLight.Attenuation := Vector3(1, 0, 2 / Sqr(XLight.Radius));
-    XLight.Intensity := 1.5 * EffectiveLightScale;
+    XLight.Intensity := LightIntensity;
     XLight.Shadows := False;
     FXrayRoot.Add(XLight);
     FXrayLights.Add(XLight);

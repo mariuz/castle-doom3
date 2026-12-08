@@ -406,6 +406,10 @@ begin
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
   CheckEquals('models/test/player_berserk', Decls.Skin('skins/test/player_berserk').Remap('models/test/player'),
     'the berserk skin remaps the body');
+  { Doom 3's decl names lose their extension: a model decl's
+    "skin skins/x.skin" names the skin skins/x }
+  Check(Decls.Skin('skins/test/player_berserk.skin') = Decls.Skin('skins/test/player_berserk'),
+    'a skin name with its file''s extension');
   CheckEquals(16, Decls.DeclCount(dtSound), 'sound shader count');
   CheckEquals(3, Decls.DeclCount(dtTable), 'table count');
 
