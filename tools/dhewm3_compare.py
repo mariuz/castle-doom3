@@ -1,10 +1,13 @@
 """Compare castle-doom3 screenshots with dhewm3's of the same views.
 
-  python tools/dhewm3_compare.py cfg <our map log> <out.cfg> [--wait N] [--every K]
+  python tools/dhewm3_compare.py cfg <our map log> <out.cfg> [--wait N] [--every K] [--unpause]
       writes a dhewm3 console script that puts the eye where each of our
       screenshots was taken ("Screenshot ... eye x y z, yaw a" log lines),
       waits and takes a screenshot there, then quits. Copy it to
       <fs_savepath>\\base and run dhewm3 with +map <map> +exec <out.cfg>.
+      --unpause sets com_pause 0 at every view: Doom 3 BFG (Chocolate
+      DOOM-3-BFG) pauses the game while its window isn't the active one,
+      and every later view is then the same picture.
   python tools/dhewm3_compare.py compare <our map log> <dhewm3 screenshot dir> <out.jpg> [--ref name]
       pairs our screenshots with dhewm3's (in order, the same --every),
       prints each pair's mean luma and image difference (the mean absolute
@@ -12,12 +15,16 @@
       white; under 5 is the same view) and writes a sheet: ours left,
       dhewm3 right (--ref names the other engine, e.g. chocolate). Views
       taken from outside every area ("area -1") are marked "outside areas".
+      When over half of the reference views are the same picture as the
+      one before (the reference engine froze), a line
+      "Reference views frozen: ..." says so and the table leaves the map out.
   python tools/dhewm3_compare.py table <dir with *_compare.txt> <out.md>
       one row per map from those files: the pairs, the median lumas, the
       median luma difference, the pairs within 15% of dhewm3's luma, the
       median image difference and the pairs under 5, without the views from
       outside every area (Doom 3 draws all areas there, this port almost
-      nothing): the last column counts them.
+      nothing): the last column counts them. Maps whose reference views
+      froze are listed under the table, not in it.
 
   python tools/dhewm3_compare.py ours <reference cfg>
       prints a --demo script for this port that takes the cfg's views
@@ -61,15 +68,23 @@ def option(args, name, default):
 def write_cfg(args):
     wait = option(args, '--wait', 600)
     every = option(args, '--every', 1)
+    unpause = '--unpause' in args
+    if unpause:
+        args.remove('--unpause')
     log, out = args
     lines = ['// reference views for castle-doom3 (tools/dhewm3_compare.py)',
              'wait %d' % wait, 'god', 'notarget', 'noclip', 'g_showHud 0', 'ui_showGun 0', 'r_screenshotFormat 2']
+    views = 0
     for path, fps, x, y, z, yaw, area in shots(log, every):
-        lines += ['setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw), 'wait 90', 'screenshot']
+        lines.append('setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw))
+        if unpause:
+            lines.append('com_pause 0')
+        lines += ['wait 90', 'screenshot']
+        views += 1
     lines += ['quit', '']
     with open(out, 'w', newline='\n') as f:
         f.write('\n'.join(lines))
-    print('%s: %d views' % (out, (len(lines) - 8) // 3))
+    print('%s: %d views' % (out, views))
 
 
 def luma(im):
@@ -100,6 +115,7 @@ PAIR = re.compile(r'^\s*\d+\s+ours\s+([\d.]+)\s+(\S+)\s+([\d.]+)\s+\(\s*([-+\d.]
 def table(args):
     folder, out = args
     rows = []
+    frozen = []
     ref_name = 'dhewm3'
     outside_all = 0
     for path in sorted(glob.glob(os.path.join(folder, '*_compare.txt'))):
@@ -107,6 +123,10 @@ def table(args):
         outside = 0
         with open(path, encoding='utf-8-sig', errors='replace') as f:
             for line in f:
+                if line.startswith(FROZEN):
+                    frozen.append('%s (%s)' % (os.path.basename(path)[:-len('_compare.txt')], line[len(FROZEN):].strip()))
+                    ours = []
+                    break
                 m = PAIR.match(line)
                 if m:
                     ref_name = m.group(2)
@@ -134,6 +154,8 @@ def table(args):
     lines.append('| **all** | %d | | | %.0f%% | %d | %.1f | %d | %d |' % (
         len(all_rel), median(all_rel), sum(1 for r in all_rel if r <= 15),
         median(all_diffs), sum(1 for d in all_diffs if d < 5), outside_all))
+    if frozen:
+        lines += ['', 'Left out, the reference views froze: %s.' % ', '.join(frozen)]
     with open(out, 'w', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
@@ -151,6 +173,9 @@ def compare(args):
     ours = shots(log, every)
     refs = sorted(glob.glob(os.path.join(refdir, 'shot*.png')) + glob.glob(os.path.join(refdir, 'shot*.tga')))
     n = min(len(ours), len(refs))
+    stuck = frozen_count(refs)
+    if stuck * 2 > len(refs):
+        print('%s%d of %d the same picture as the one before' % (FROZEN, stuck, len(refs)))
     w, h = 400, 225
     sheet = Image.new('RGB', (2 * w, n * h), (0, 0, 0))
     draw = ImageDraw.Draw(sheet)
@@ -190,17 +215,24 @@ def ours_demo(args):
     print(','.join(steps))
 
 
-def same(args):
+FROZEN = 'Reference views frozen: '
+
+
+def frozen_count(paths):
+    # how many of the screenshots look the same as the one before
     from PIL import Image
-    folder, = args
-    refs = sorted(glob.glob(os.path.join(folder, 'shot*.png')) + glob.glob(os.path.join(folder, 'shot*.tga')))
     count, last = 0, None
-    for path in refs:
+    for path in paths:
         im = Image.open(path).convert('RGB')
         if last is not None and image_diff(im, last) < 0.3:
             count += 1
         last = im
-    print(count)
+    return count
+
+
+def same(args):
+    folder, = args
+    print(frozen_count(sorted(glob.glob(os.path.join(folder, 'shot*.png')) + glob.glob(os.path.join(folder, 'shot*.tga')))))
 
 
 if __name__ == '__main__':
