@@ -3343,7 +3343,9 @@ begin
           Mon.Position + Vector3(Mon.Radius - Margin, Mon.Height - Margin, Mon.Radius - Margin));
         if T.Parent <> nil then
           Box := Box.Transform(T.Parent.WorldInverseTransform);
-        if TCrushTransformAccess(T).BoxCollision(Box, nil) then
+        { through a Pointer: a checked class cast (debug builds) refuses the
+          access class }
+        if TCrushTransformAccess(Pointer(T)).BoxCollision(Box, nil) then
         begin
           WritelnLog('Doom3World', 'Mover %s crushes %s (damage_moverCrush, %d)',
             [FCrushers[I].Entity.Name, Mon.Model.Entity.Name, FCrushers[I].Damage]);
@@ -15522,11 +15524,6 @@ begin
     WritelnLog('Doom3World', 'Entities without a scene bound to movers: %d', [Length(FPointBindings)]);
 end;
 
-function CompareBindingDepth(constref A, B: TD3Binding): Integer;
-begin
-  Result := A.Depth - B.Depth;
-end;
-
 function TD3Game.TriggerMasterMatrix(const T: TD3Trigger): TMatrix4;
 var
   Model: TD3ModelEntity;
@@ -15617,6 +15614,7 @@ end;
 procedure TD3Game.UpdateBindings;
 var
   Bnd, P: TD3Binding;
+  I, K: Integer;
   M: TMatrix4;
   T, Scale: TVector3;
   R: TVector4;
@@ -15635,7 +15633,17 @@ begin
         P := FindBinding(P.Parent);
       end;
     end;
-    FBindings.Sort(specialize TComparer<TD3Binding>.Construct(@CompareBindingDepth));
+    { an insertion sort by depth (stable; a TComparer's function takes
+      constref arguments in FPC 3.2.2 and const ones in newer FPCs) }
+    for I := 1 to FBindings.Count - 1 do
+    begin
+      K := I;
+      while (K > 0) and (FBindings[K - 1].Depth > FBindings[K].Depth) do
+      begin
+        FBindings.Exchange(K - 1, K);
+        Dec(K);
+      end;
+    end;
     FBindingsSorted := True;
   end;
   for Bnd in FBindings do

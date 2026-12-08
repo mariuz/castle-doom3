@@ -1378,7 +1378,7 @@ var
 
   procedure Build(const M: TMaMesh);
   var
-    I, K, E, V, Base: Integer;
+    I, K, E, V, Base, C: Integer;
     Tr: TMaTransform;
     Surf: TD3StaticSurface;
     Mat: String;
@@ -1436,15 +1436,20 @@ var
             V := M.Edges[E][0];
         if (V < 0) or (V >= Length(M.Verts)) then
           raise Exception.CreateFmt('Bad vertex index %d', [V]);
-        Surf.Positions[Base + I * 3 + K] := M.Verts[V];
+        { the corner's index in one variable: FPC 3.2's aarch64 code for the
+          expression used both as an index and as a value added a 64-bit
+          register to a 32-bit one ("add w0,x0,w20"), which the assembler
+          refuses }
+        C := Base + I * 3 + K;
+        Surf.Positions[C] := M.Verts[V];
         if (M.Faces[I].TVert[K] >= 0) and (M.Faces[I].TVert[K] < Length(M.TVerts)) then
-          Surf.TexCoords[Base + I * 3 + K] := M.TVerts[M.Faces[I].TVert[K]];
-        Surf.Indexes[Base + I * 3 + K] := Base + I * 3 + K;
+          Surf.TexCoords[C] := M.TVerts[M.Faces[I].TVert[K]];
+        Surf.Indexes[C] := C;
         if Length(Surf.Colors) > 0 then
         begin
-          Surf.Colors[Base + I * 3 + K] := Vector4(1, 1, 1, 1);
+          Surf.Colors[C] := Vector4(1, 1, 1, 1);
           if HasColors and (M.Faces[I].Color[K] >= 0) and (M.Faces[I].Color[K] < Length(M.Colors)) then
-            Surf.Colors[Base + I * 3 + K] := M.Colors[M.Faces[I].Color[K]];
+            Surf.Colors[C] := M.Colors[M.Faces[I].Color[K]];
         end;
       end;
   end;
