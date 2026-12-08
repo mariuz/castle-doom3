@@ -1670,13 +1670,12 @@ type
     God, NoTarget: Boolean;
     { monsters out of the player's PVS stop thinking (console g_dormant) }
     DormancyEnabled: Boolean;
-    { a monster never awake goes dormant at once when its area isn't
-      connected to the player's through open portals (idEntity::
-      DoDormantTests, InPlayerConnectedArea). Off by default (env
-      CD3_DORMANT_CONNECTED=1 on): delta1's lost soul, which thinks in its
-      first second in dhewm3 (the reactor ring crushes it there), stays
-      dormant from its spawn with it, so the port's connected areas at a
-      map's start aren't Doom 3's yet }
+    { Doom 3's dormancy rule (idEntity::DoDormantTests): a monster whose
+      area isn't connected to the player's through open portals
+      (idRenderWorld::AreasAreConnected) is dormant 3 s after it was cut
+      off; a connected one is dormant only until it was once in the
+      player's PVS, then it stays awake. Env CD3_DORMANT_CONNECTED=0: the
+      PVS alone (dormant 3 s after it left the PVS), the old rule }
     DormantConnected: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
@@ -2189,6 +2188,11 @@ type
       where it is, alive or dead, how far it went, its feet over the
       floor; FLOATING / SUNK / NEVER MOVED mark suspects. }
     procedure MonsterReport;
+    { console dormancy: why a monster is dormant or not, and the closed
+      portals that cut its area off from the player's }
+    procedure DormancyReport(const Name: String);
+    { why it is dormant or not: its area, connected, in the PVS, awake }
+    function DormancyInfo(const ME: TD3ModelEntity): String;
     { a monster the hunt (fight 2) can go for: alive and shown }
     function MonsterHuntable(const Mon: TD3Monster): Boolean;
     { The slot of the strongest weapon the player has ammo for (the fists
@@ -2846,7 +2850,7 @@ begin
   FMap := AMap;
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
-  DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') = '1';
+  DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
   FBroadTime := -1;
@@ -4191,6 +4195,7 @@ var
   Dir, Size: TVector3;
   TriggerSize: Single;
   Box: TBox3D;
+  Portal: Integer;
 begin
   E := B.Entity;
   Cls := LowerCase(E.ClassName_);
@@ -4246,7 +4251,22 @@ begin
       B.Scene.AddBehavior(M.Sounds);
     end;
     if FMap.Portals <> nil then
-      M.Portals := FMap.Portals.PortalsInBox(Box.Grow(16));
+    begin
+      { idDoor: idRenderWorld::FindPortal of its bounds (the clip model's,
+        grown by CM_BOX_EPSILON): the first portal whose bounds touch
+        them, only one (env CD3_DOOR_PORTALS=all: every portal whose
+        center is within 16, the old way) }
+      if GetEnvironmentVariable('CD3_DOOR_PORTALS') = 'all' then
+        M.Portals := FMap.Portals.PortalsInBox(Box.Grow(16))
+      else
+      begin
+        Portal := FMap.Portals.FindPortal(Box.Grow(1));
+        if Portal >= 0 then
+          M.Portals := [Portal]
+        else
+          M.Portals := nil;
+      end;
+    end;
     FMovers.Add(M);
   end else
   if Cls = 'func_elevator' then
@@ -6317,7 +6337,8 @@ begin
   begin
     Mon.State := msDead;
     Mon.StateTime := 0;
-    WritelnLog('Doom3World', 'Killed %s (%s, %s)', [Mon.Model.Entity.Name, Mon.Model.Entity.ClassName_, DamageDefName]);
+    WritelnLog('Doom3World', 'Killed %s (%s, %s; %s)', [Mon.Model.Entity.Name, Mon.Model.Entity.ClassName_,
+      DamageDefName, DormancyInfo(Mon.Model)]);
     { idAFEntity_Gibbable: gibbed by a gibbing def, or by taking it past
       -20, when the monster can be ("gib") }
     Gib := (Info.Gib or (Mon.Health < -20)) and
@@ -8470,6 +8491,9 @@ begin
       one's script runs at once, so it doesn't start its anim or show
       itself a frame late }
     FindActor(EntityHandle(E)).SetFlag('AI_ACTIVATED', 1);
+    { idAI::Activate: "make sure he's not dormant" (dormantStart = 0:
+      3 s more when cut off) }
+    FindActor(EntityHandle(E)).Model.ClosedOff := False;
     { idAI::Activate: the player (the activator, or the local player) is
       its enemy when it would attack on activation (idAI::ReactionTo:
       another team, also under notarget; deltax's bernie, woken by the
@@ -12300,6 +12324,7 @@ const
   DormantDelay = 3;
 var
   Area: Integer;
+  InPvs, Connected, FirstCheck: Boolean;
 begin
   Result := False;
   if (ME <> nil) and (ME.DormantKeys = 0) then
@@ -12313,18 +12338,54 @@ begin
      (ME.Holder.Exists or (ME.DiedIntoModel and not ME.Hidden)) and (ME.DormantKeys = 1) then
   begin
     Area := FMap.AreaAt(ME.Holder.WorldTranslation + Vector3(0, 16, 0));
-    if (Area < 0) or (Area > High(FPvs)) or FPvs[Area] then
+    InPvs := (Area < 0) or (Area > High(FPvs)) or FPvs[Area];
+    if DormantConnected then
+    begin
+      { idEntity::DoDormantTests; outside every area, or no connected
+        areas known yet: connected }
+      Connected := (Area < 0) or (Area > High(FConnected)) or FConnected[Area];
+      { idEntity::Spawn: "go dormant within 100ms so that when the map
+        starts most monsters are dormant" (delta1's lost soul, crushed by
+        the reactor ring at 0.5 s, stays in state_Killed) }
+      if not ME.ClosedOffSpawned then
+      begin
+        ME.ClosedOffSpawned := True;
+        ME.ClosedOffSpawnTime := FTime;
+        ME.ClosedOff := True;
+        ME.ClosedOffStart := FTime - DormantDelay + 0.1;
+      end;
+      FirstCheck := FTime = ME.ClosedOffSpawnTime;
+      if FirstCheck then
+        { it thinks once first (its script's init: Doom 3's frames are
+          short enough for one before the 0.1 s) }
+        Result := False
+      else
+      if not Connected then
+      begin
+        { just closed off: not dormant yet }
+        if not ME.ClosedOff then
+        begin
+          ME.ClosedOff := True;
+          ME.ClosedOffStart := FTime;
+        end;
+        Result := FTime - ME.ClosedOffStart >= DormantDelay;
+      end else
+      if not ME.Awakened and not InPvs then
+        { never awake: the more precise PVS check, dormant until then }
+        Result := True
+      else
+      begin
+        { awake, and dormant from now on only when closed off }
+        ME.ClosedOff := False;
+        ME.Awakened := True;
+        ME.LastInPvs := FTime;
+      end;
+    end else
+    if InPvs then
     begin
       ME.LastInPvs := FTime;
       ME.Awakened := True;
     end else
-    { never awake, behind closed doors: dormant at once, not after
-      DormantDelay (delta1's lost soul crushed by the reactor ring in its
-      first second stays in state_Killed, its body kept) }
-    if DormantConnected and not ME.Awakened and (Area <= High(FConnected)) and
-       not FConnected[Area] then
-      Result := True
-    else
       Result := FTime - ME.LastInPvs > DormantDelay;
   end else
   if (ME <> nil) and FPvsValid then
@@ -12341,6 +12402,130 @@ begin
       Dec(FDormantCount);
     ME.Dormant := Result;
   end;
+end;
+
+function TD3Game.DormancyInfo(const ME: TD3ModelEntity): String;
+var
+  Area: Integer;
+begin
+  Area := FMap.AreaAt(ME.Holder.WorldTranslation + Vector3(0, 16, 0));
+  Result := Format('at %.2f s: area %d', [FTime, Area]);
+  if (Area >= 0) and (Area <= High(FConnected)) then
+    Result := Result + BoolToStr(FConnected[Area], ', connected', ', closed off');
+  if ME.ClosedOff then
+    Result := Result + Format(' for %.2f s', [FTime - ME.ClosedOffStart]);
+  if (Area >= 0) and (Area <= High(FPvs)) then
+    Result := Result + BoolToStr(FPvs[Area], ', in the PVS', ', out of the PVS');
+  Result := Result + BoolToStr(ME.Awakened, ', awake once', ', never awake') +
+    BoolToStr(ME.Dormant, ', dormant', '');
+end;
+
+procedure TD3Game.DormancyReport(const Name: String);
+var
+  Mon: TD3Monster;
+  ME: TD3ModelEntity;
+  Mover: TD3Mover;
+  Area, P, Q: Integer;
+  Test: Doom3Portals.TD3BoolArray;
+  Names, Owner: String;
+  Saved: Doom3Portals.TD3BoolArray;
+  Closed: Integer;
+  Parent, Queue: array of Integer;
+  Head, Cur: Integer;
+begin
+  ME := nil;
+  for Mon in FMonsters do
+    if SameText(Mon.Model.Entity.Name, Name) then
+      ME := Mon.Model;
+  if ME = nil then
+  begin
+    WritelnLog('Doom3World', 'Dormancy: no monster "%s"', [Name]);
+    Exit;
+  end;
+  WritelnLog('Doom3World', 'Dormancy of %s: %s (the player in area %d)', [Name, DormancyInfo(ME), FPvsArea]);
+  if (FMap.Portals = nil) or (FPvsArea < 0) then
+    Exit;
+  Area := FMap.AreaAt(ME.Holder.WorldTranslation + Vector3(0, 16, 0));
+  if (Area < 0) or (Area > High(FConnected)) or FConnected[Area] then
+    Exit;
+  Names := '';
+  Test := nil;
+  for P := 0 to FMap.Portals.PortalCount - 1 do
+    if FMap.Portals.PortalClosed[P] then
+    begin
+      FMap.Portals.PortalClosed[P] := False;
+      FMap.Portals.ConnectedAreas(FPvsArea, Test);
+      FMap.Portals.PortalClosed[P] := True;
+      if (Area <= High(Test)) and Test[Area] then
+      begin
+        Owner := 'a func_portal';
+        for Mover in FMovers do
+          for Q in Mover.Portals do
+            if Q = P then
+              Owner := Mover.Brush.Entity.Name;
+        Names := Names + Format(' %s (portal %d)', [Owner, P]);
+      end;
+    end;
+  if Names = '' then
+  begin
+    SetLength(Saved, FMap.Portals.PortalCount);
+    for P := 0 to FMap.Portals.PortalCount - 1 do
+    begin
+      Saved[P] := FMap.Portals.PortalClosed[P];
+      FMap.Portals.PortalClosed[P] := False;
+    end;
+    FMap.Portals.ConnectedAreas(FPvsArea, Test);
+    for P := 0 to High(Saved) do
+      FMap.Portals.PortalClosed[P] := Saved[P];
+    Closed := 0;
+    for P := 0 to High(Saved) do
+      if Saved[P] then
+        Inc(Closed);
+    WritelnLog('Doom3World', 'Dormancy of %s: no single closed portal cuts it off (%d closed; all open: %s)',
+      [Name, Closed, BoolToStr((Area <= High(Test)) and Test[Area], 'connected', 'still not connected')]);
+    { the shortest way through the portals, its closed ones }
+    SetLength(Parent, FMap.Portals.AreaCount);
+    for P := 0 to High(Parent) do
+      Parent[P] := -2;
+    Parent[FPvsArea] := -1;
+    Queue := [FPvsArea];
+    Head := 0;
+    while (Head < Length(Queue)) and (Parent[Area] = -2) do
+    begin
+      Cur := Queue[Head];
+      Inc(Head);
+      for P := 0 to FMap.Portals.PortalCount - 1 do
+        for Q := 0 to 1 do
+          if (FMap.Portals.PortalArea(P, Q) = Cur) and (Parent[FMap.Portals.PortalArea(P, 1 - Q)] = -2) then
+          begin
+            Parent[FMap.Portals.PortalArea(P, 1 - Q)] := P;
+            Queue := Concat(Queue, [FMap.Portals.PortalArea(P, 1 - Q)]);
+          end;
+    end;
+    Names := '';
+    Cur := Area;
+    while (Cur >= 0) and (Parent[Cur] >= 0) do
+    begin
+      P := Parent[Cur];
+      if Saved[P] then
+      begin
+        Owner := 'a func_portal';
+        for Mover in FMovers do
+          for Q in Mover.Portals do
+            if Q = P then
+              Owner := Mover.Brush.Entity.Name;
+        Names := Names + Format(' %s (portal %d, areas %d-%d)', [Owner, P,
+          FMap.Portals.PortalArea(P, 0), FMap.Portals.PortalArea(P, 1)]);
+      end;
+      if FMap.Portals.PortalArea(P, 0) = Cur then
+        Cur := FMap.Portals.PortalArea(P, 1)
+      else
+        Cur := FMap.Portals.PortalArea(P, 0);
+    end;
+    WritelnLog('Doom3World', 'Dormancy of %s: closed on the shortest way:%s', [Name, Names]);
+  end
+  else
+    WritelnLog('Doom3World', 'Dormancy of %s: opening one of these would connect it:%s', [Name, Names]);
 end;
 
 function TD3Game.EndLevelGoal(out Goal: TVector3; out GoalName: String): Boolean;
@@ -14445,6 +14630,9 @@ begin
     A.IdealFunction := A.Obj.Typ.FindMethodToRun('state_Killed');
     A.IdealName := 'state_Killed';
     A.HasIdeal := True;
+    { idActor::SetState: the state is state_Killed at once (getState, the
+      census), even for a dormant one whose thread runs it later }
+    A.StateName := 'state_Killed';
   end;
 end;
 

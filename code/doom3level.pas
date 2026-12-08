@@ -119,6 +119,15 @@ type
     { dead into its "model_death" (the lost soul's particles): the holder
       doesn't exist, but the entity does and can go dormant }
     DiedIntoModel: Boolean;
+    { when its area was first seen not connected to the player's through
+      open portals (idEntity's dormantStart; ClosedOff False: 0, unset).
+      Doom 3 sets it at the spawn to 3 s minus 0.1 before: cut off at a
+      map's start, it is dormant 0.1 s later; activation unsets it }
+    ClosedOff: Boolean;
+    ClosedOffStart: Single;
+    ClosedOffSpawned: Boolean;
+    { the game time of its first dormancy check: it thinks that frame }
+    ClosedOffSpawnTime: Single;
     { the entity's "neverdormant" / "cinematic" keys, looked up once
       (CheckDormant runs for every monster every frame): 0 not yet, 1 it
       can go dormant, 2 never }
