@@ -52,8 +52,13 @@ function OverlayStageCondition(const M: TD3Material; const Index: Integer): TD3E
 { Conditional shapes registered (for the log). }
 function ConditionalShapeCount: Integer;
 
-{ A texture node for a texture URL. }
+{ A texture node for a texture URL (repeated; with D3Anisotropy over 1
+  it has a TextureProperties node: CGE then takes the boundary modes from
+  it, so turn the repeat off with ClampTexture). }
 function MakeTexture(const Url: String): TImageTextureNode;
+{ A texture clamped at its edges (RepeatS / RepeatT off, and the
+  TextureProperties' boundary modes when it has them). }
+procedure ClampTexture(const Texture: TImageTextureNode);
 
 { The expression context of a world surface at a time (shader parameters
   1, like Doom 3's defaults). }
@@ -247,12 +252,25 @@ var
   { The menu's bump map switch (Doom 3's r_skipBump): lit surfaces built
     from now on (the next map) get no normal map, so they light flat. }
   D3SkipBump: Boolean;
+  { Anisotropic filtering of the map's textures (Doom 3's
+    image_anisotropy; Doom 3 BFG's default is 8): textures made from now
+    on (the next map). 1 is plain mipmapping, like before 2026-12-08. }
+  D3Anisotropy: Single = 8;
 
 implementation
 
 uses
   Math, Generics.Collections, CastleLog, CastleRenderOptions, CastleTransform, X3DFields,
   Doom3Images, Doom3Files;
+
+var
+  { env CD3_SHADOW_RULE=old: surfaces cast unless noShadows (before
+    2026-12-08), not Doom 3's whole rule }
+  OldShadowRule: Boolean;
+  { env CD3_TRANSLUCENT_ADD=0: translucent lit materials alpha blended
+    (before 2026-12-08), not added like Doom 3's interactions }
+  OldTranslucentBlend: Boolean;
+
 
 type
   TColorExprs = array [0..3] of TD3Expr;
@@ -735,11 +753,32 @@ begin
 end;
 
 function MakeTexture(const Url: String): TImageTextureNode;
+var
+  Props: TTexturePropertiesNode;
 begin
   Result := TImageTextureNode.Create;
   Result.SetUrl([Url]);
   Result.RepeatS := True;
   Result.RepeatT := True;
+  if D3Anisotropy > 1 then
+  begin
+    { the default filters (mipmaps), sharper at a slant; CGE's default
+      without a TextureProperties node is an anisotropy of 1 }
+    Props := TTexturePropertiesNode.Create;
+    Props.AnisotropicDegree := D3Anisotropy;
+    Result.TextureProperties := Props;
+  end;
+end;
+
+procedure ClampTexture(const Texture: TImageTextureNode);
+begin
+  Texture.RepeatS := False;
+  Texture.RepeatT := False;
+  if Texture.TextureProperties <> nil then
+  begin
+    Texture.TextureProperties.BoundaryModeS := bmClampToEdge;
+    Texture.TextureProperties.BoundaryModeT := bmClampToEdge;
+  end;
 end;
 
 
@@ -767,8 +806,7 @@ begin
   Unlit := TUnlitMaterialNode.Create;
   Unlit.EmissiveColor := Vector3(1, 1, 1);
   Texture := MakeTexture(Url);
-  Texture.RepeatS := False;
-  Texture.RepeatT := False;
+  ClampTexture(Texture);
   Unlit.EmissiveTexture := Texture;
   Result.Material := Unlit;
   Result.AlphaMode := amOpaque;
@@ -1660,8 +1698,7 @@ var
   function Face(const I: Integer): TImageTextureNode;
   begin
     Result := MakeTexture(Urls[I]);
-    Result.RepeatS := False;
-    Result.RepeatT := False;
+    ClampTexture(Result);
   end;
 
 begin
@@ -2087,8 +2124,13 @@ begin
   { decals skip it (TD3DecalSystem.ProjectOnto) }
   if M.NoOverlays then
     Result.MetadataBoolean['d3_nooverlays'] := True;
-  { noshadows: the surface doesn't cast shadow volumes }
-  Result.ShadowCaster := not M.NoShadows;
+  { noShadows, twoSided, translucent...: the surface doesn't cast shadow
+    volumes (Doom 3's rule, TD3Material.CastsShadows; env
+    CD3_SHADOW_RULE=old: only noShadows) }
+  if OldShadowRule then
+    Result.ShadowCaster := not M.NoShadows
+  else
+    Result.ShadowCaster := M.CastsShadows;
 
   if M.DiffuseImage <> '' then
   begin
@@ -2138,6 +2180,12 @@ begin
       Result.AlphaMode := amMask;
       Result.AlphaCutoff := Max(0.01, M.AlphaTest);
     end else
+    if M.Translucent and not OldTranslucentBlend then
+      { Doom 3 adds a translucent surface's light interactions to what is
+        behind it (gl_one, gl_one): mars_city2's infirmary glass shows
+        the room through its lit texture }
+      ApplyBlendMode(Result, bmAdd, -1)
+    else
     if M.Translucent then
       Result.AlphaMode := amBlend
     else
@@ -2161,6 +2209,8 @@ begin
 end;
 
 initialization
+  OldShadowRule := GetEnvironmentVariable('CD3_SHADOW_RULE') = 'old';
+  OldTranslucentBlend := GetEnvironmentVariable('CD3_TRANSLUCENT_ADD') = '0';
   AnimatedSurfaces := specialize TList<TAnimatedSurface>.Create;
   HazeScrolls := specialize TList<THazeScroll>.Create;
   XraySurfaces := specialize TList<TXraySurface>.Create;

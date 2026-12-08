@@ -884,6 +884,7 @@ begin
   end;
   { the bump map switch is read when the map's materials are built }
   D3SkipBump := Settings.Bool('r_skipbump', False);
+  D3Anisotropy := Max(1, Settings.Float('image_anisotropy', 8));
   { a saved game picked in the title menu, else the map }
   if StartSave <> '' then
   begin
@@ -997,6 +998,9 @@ begin
   { (bump maps: from the next map on) }
   if All or (Changed = 'r_skipbump') then
     D3SkipBump := Settings.Bool('r_skipbump', False);
+  { (anisotropic filtering: from the next map on too) }
+  if All or (Changed = 'image_anisotropy') then
+    D3Anisotropy := Max(1, Settings.Float('image_anisotropy', 8));
   if (All or (Changed = 'r_skipspecular')) and (Map <> nil) then
     if Settings.Bool('r_skipspecular', False) <> Map.SkipSpecular then
       Map.SetSkipSpecular(Settings.Bool('r_skipspecular', False));
@@ -4563,6 +4567,15 @@ begin
     I := Map.SetSkipSpecular(Args = '1');
     Console.Print(Format('r_skipSpecular %s: %d lights', [BoolToStr(Args = '1', '1', '0'), I]));
     WritelnLog('GameViewPlay', 'r_skipSpecular %s: %d lights', [BoolToStr(Args = '1', '1', '0'), I]);
+  end else
+  if Cmd = 'image_anisotropy' then
+  begin
+    { the textures' anisotropic filtering (1 = none), from the next map
+      on; without a value it says what it is }
+    if Args <> '' then
+      D3Anisotropy := Max(1, StrToFloatDef(Args, D3Anisotropy));
+    Console.Print(Format('image_anisotropy %g (from the next map)', [D3Anisotropy]));
+    WritelnLog('GameViewPlay', 'image_anisotropy %g (from the next map)', [D3Anisotropy]);
   end else
   if Cmd = 'r_skipbump' then
   begin
