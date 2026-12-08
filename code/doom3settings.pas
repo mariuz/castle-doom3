@@ -279,6 +279,7 @@ begin
   D('r_brightness', '1');
   D('r_shadows', '1');
   D('r_skipbump', '0');
+  D('image_anisotropy', '8');
   D('r_skipspecular', '0');
   D('r_skipnewambient', '0');
   D('r_swapinterval', '1');

@@ -66,6 +66,15 @@ type
     StageColor: TVector4;
     AlphaTest: Single;
     Translucent, TwoSided, NonSolid, NoShadows, PlayerClip, MonsterClip: Boolean;
+    { backSided, forceShadows (idMaterial: the shadow code can't do back
+      sided surfaces; forceShadows casts whatever else the material says) }
+    BackSided, ForceShadows: Boolean;
+    { the stages (the diffusemap / bumpmap / specularmap shorthands are
+      stages too), the interaction ones among them, whether the first
+      stage blends with what is behind it and whether a stage has an
+      alpha test (coverage perforated): CastsShadows' coverage }
+    StageCount, InteractionStageCount: Integer;
+    FirstStageBlends, HasAlphaTestStage: Boolean;
     { "sort portalSky" (d3xp's textures/smf/portal_sky): the view from the
       info_portalsky entity shows on it }
     PortalSky: Boolean;
@@ -189,6 +198,13 @@ type
     { Only stages we can't draw (reflections, heat haze, mirrors, videos):
       drawn as faint glass so windows stay visible }
     function DrawAsGlass: Boolean;
+    { Whether its surfaces cast shadows (idMaterial::SurfaceCastsShadow):
+      not with noShadows, twoSided (its volume would fight the surface's
+      depth), backSided or fogLight, nor when its coverage is translucent:
+      "translucent", no stages at all (entityGui, collision), or no
+      interaction stage and a first stage that blends with what is behind
+      it, unless an alpha test made it perforated; forceShadows wins. }
+    function CastsShadows: Boolean;
     { Plain stages drawn over the base appearance: for lit materials the
       first plain stage and the extra ones, otherwise the extra ones. }
     function OverlayCount: Integer;
@@ -399,6 +415,30 @@ begin
     FreeAndNil(Ops[I].B);
   end;
   Ops := nil;
+end;
+
+function TD3Material.CastsShadows: Boolean;
+var
+  Coverage: (cvAuto, cvOpaque, cvTranslucent);
+begin
+  if ForceShadows then
+    Exit(True);
+  if NoShadows or TwoSided or BackSided or IsFogLight then
+    Exit(False);
+  if Translucent then
+    Coverage := cvTranslucent
+  else
+  if HasAlphaTestStage then
+    Coverage := cvOpaque
+  else
+  if StageCount = 0 then
+    Coverage := cvTranslucent
+  else
+  if (InteractionStageCount = 0) and FirstStageBlends then
+    Coverage := cvTranslucent
+  else
+    Coverage := cvOpaque;
+  Result := Coverage <> cvTranslucent;
 end;
 
 function TD3Material.DrawAsGlass: Boolean;
@@ -1404,6 +1444,18 @@ begin
           if Tok = '{' then
             Lexer.SkipBracedSection;
         end;
+        { the stage counts for CastsShadows' coverage }
+        if Result.StageCount = 0 then
+          { Doom 3: a destination blend other than zero, or a source
+            blend reading the destination (filter); "blend none" is
+            gl_zero, gl_one }
+          Result.FirstStageBlends := (Special = 'none') or
+            (HasBlend and (StageBlendMode <> bmOpaque));
+        Inc(Result.StageCount);
+        if (Special = 'diffusemap') or (Special = 'bumpmap') or (Special = 'specularmap') then
+          Inc(Result.InteractionStageCount);
+        if (StageAlphaTest >= 0) or (StageAlphaTestExpr <> nil) then
+          Result.HasAlphaTestStage := True;
         if StageHighQuality and (StageMap <> '') then
           FHighQualityImages.AddOrSetValue(LowerCase(StageMap), True);
         { heat haze: the first stage with a heatHaze* program }
@@ -1618,14 +1670,23 @@ begin
         end;
       end else
       if L = 'diffusemap' then
-        Result.DiffuseImage := ReadImageProgram(Lexer)
-      else
+      begin
+        Result.DiffuseImage := ReadImageProgram(Lexer);
+        Inc(Result.StageCount);
+        Inc(Result.InteractionStageCount);
+      end else
       if L = 'bumpmap' then
-        Result.BumpImage := ReadImageProgram(Lexer)
-      else
+      begin
+        Result.BumpImage := ReadImageProgram(Lexer);
+        Inc(Result.StageCount);
+        Inc(Result.InteractionStageCount);
+      end else
       if L = 'specularmap' then
-        Result.SpecularImage := ReadImageProgram(Lexer)
-      else
+      begin
+        Result.SpecularImage := ReadImageProgram(Lexer);
+        Inc(Result.StageCount);
+        Inc(Result.InteractionStageCount);
+      end else
       if L = 'qer_editorimage' then
         Result.EditorImage := ReadImageProgram(Lexer)
       else
@@ -1643,6 +1704,12 @@ begin
       else
       if L = 'noshadows' then
         Result.NoShadows := True
+      else
+      if L = 'backsided' then
+        Result.BackSided := True
+      else
+      if L = 'forceshadows' then
+        Result.ForceShadows := True
       else
       if L = 'nooverlays' then
         Result.NoOverlays := True

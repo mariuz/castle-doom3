@@ -1465,7 +1465,7 @@ begin
     FAppearanceMaterials := Concat(FAppearanceMaterials, [MaterialName]);
     FMeshShaders := Concat(FMeshShaders, [Mesh.Shader]);
     { meshes that don't cast (noshadows: eyes, glows) needn't be closed }
-    if not FModel.MeshClosed(I) and not Decls.Material(MaterialName).NoShadows then
+    if not FModel.MeshClosed(I) and Decls.Material(MaterialName).CastsShadows then
       AllClosed := False;
     Root.AddChildren(Shape);
   end;
@@ -2313,10 +2313,7 @@ begin
       DepthMode.DepthFunc := dmfLessEqual;
       App.DepthMode := DepthMode;
       if App.Texture is TImageTextureNode then
-      begin
-        TImageTextureNode(App.Texture).RepeatS := False;
-        TImageTextureNode(App.Texture).RepeatT := False;
-      end;
+        ClampTexture(TImageTextureNode(App.Texture));
       Shape := TShapeNode.Create;
       Shape.Geometry := Geometry;
       Shape.Appearance := App;
