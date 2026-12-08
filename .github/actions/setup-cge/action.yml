@@ -1,13 +1,14 @@
 # Castle Game Engine for CI: the doom3-port branch of mariuz/castle-engine
-# (tools/ci_cge.sh), its build tool, and FPC's compiled units, all cached.
+# (tools/ci_cge.sh) with its build tool, and FPC's compiled units, cached.
 #
-# - The engine and its build tool are cached by the branch's commit (and the
-#   FPC version), so a run clones and builds them only when the branch moved.
-# - The compiled units (castle-engine-output/compilation) are cached by the
-#   same commit: the engine's units are not compiled again; the project's own
-#   units are, since a fresh checkout makes their sources newer than the cache.
-#   A new engine commit starts with an empty unit cache (FPC can stop with an
-#   internal error on units compiled against another engine's interfaces).
+# - The engine is cloned (about 30 s with its build tool; cached it was
+#   1.3 GB) and its files dated by the commit, so that
+# - the compiled units (castle-engine-output/compilation), cached by the
+#   branch's commit and the FPC version, are newer than the engine's sources
+#   and aren't compiled again; the project's own units are (a fresh checkout
+#   makes their sources newer). A new engine commit starts with an empty unit
+#   cache (FPC can stop with an internal error on units compiled against
+#   another engine's interfaces).
 name: Castle Game Engine (doom3-port)
 description: Get Castle Game Engine and its build tool, restore FPC's compiled units
 
@@ -28,20 +29,12 @@ runs:
       shell: bash
       run: bash tools/ci_cge.sh resolve
 
-    - name: Restore the engine and its build tool
-      uses: actions/cache@v4
-      with:
-        path: .ci-cache/castle-engine
-        key: cge-${{ runner.os }}-${{ runner.arch }}-fpc${{ steps.cge.outputs.fpc }}-${{ steps.cge.outputs.sha }}
-
     - name: Get Castle Game Engine (doom3-port branch)
       shell: bash
-      env:
-        CGE_SHA: ${{ steps.cge.outputs.sha }}
       run: bash tools/ci_cge.sh
 
     - name: Restore FPC's compiled units
       uses: actions/cache@v4
       with:
         path: ${{ inputs.units-path }}
-        key: fpc-units-${{ runner.os }}-${{ runner.arch }}-${{ inputs.units-key }}-fpc${{ steps.cge.outputs.fpc }}-${{ steps.cge.outputs.sha }}
+        key: fpc-units-dated-${{ runner.os }}-${{ runner.arch }}-${{ inputs.units-key }}-fpc${{ steps.cge.outputs.fpc }}-${{ steps.cge.outputs.sha }}

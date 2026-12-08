@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Dead lost souls go dormant** (idEntity::CheckDormant): a monster that dies into its `model_death` (the lost soul's `lostsoul_pop.prt`) hides its model, and a hidden model never went dormant, so its `state_Dead` script went on and removed it 3 s later even out of the player's sight; Doom 3 stops its thinking there. `TD3PortalVisibility.ConnectedAreas` floods through open portals (idRenderWorld::AreasAreConnected), for Doom 3's other dormancy rule, a monster never awake dormant at once out of the player's connected areas: off until the port's door portals at a map's start match Doom 3's (env `CD3_DORMANT_CONNECTED=1`).
-- **CI**: the engine, its build tool and FPC's compiled engine units are cached by the engine branch's commit (`.github/actions/setup-cge`), the Windows and Linux packages build in parallel, docs-only pushes don't build and a newer push cancels a branch's older run. Fixed the three failures of the 0.17.0 tag's build: the mover crush test's class cast in debug builds, the bindings sort's `constref` comparer on macOS's newer FPC (now an insertion sort), and FPC's aarch64 code for `Base + I * 3 + K` in `LoadMa` (one variable now).
+- **CI**: FPC's compiled engine units are cached by the engine branch's commit (`.github/actions/setup-cge`; the engine's clone is dated by its commit so they stay newer than their sources), the Windows and Linux packages build in parallel, docs-only pushes don't build and a newer push cancels a branch's older run. Fixed the three failures of the 0.17.0 tag's build: the mover crush test's class cast in debug builds, the bindings sort's `constref` comparer on macOS's newer FPC (now an insertion sort), and FPC's aarch64 code for `Base + I * 3 + K` in `LoadMa` (one variable now).
 
 ## 0.17.0
 

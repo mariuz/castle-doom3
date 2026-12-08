@@ -11,10 +11,13 @@
 #   CGE_REPO=https://github.com/castle-engine/castle-engine.git CGE_BRANCH=master
 #
 # "ci_cge.sh resolve" only writes the branch's commit and the FPC version to
-# GITHUB_OUTPUT (sha=..., fpc=...), the keys of the workflow's caches. Without an argument the engine
-# goes to CGE_DIR (default .ci-cache/castle-engine in the workspace, which
-# actions/cache can restore in a container job too); when the cache restored
-# that commit with its build tool, nothing is cloned or built again.
+# GITHUB_OUTPUT (sha=..., fpc=...), the key of the compiled units' cache
+# (.github/actions/setup-cge). Without an argument the engine is cloned into
+# CGE_DIR (default .ci-cache/castle-engine in the workspace) and every file
+# gets the commit's date: FPC compiles a unit again when its source is newer
+# than the compiled one, so with a clone's dates every cached unit would be
+# compiled again. (The engine itself isn't cached: 1.3 GB, slower to restore
+# than to clone.)
 set -euo pipefail
 
 CGE_REPO="${CGE_REPO:-https://github.com/mariuz/castle-engine.git}"
@@ -35,17 +38,14 @@ if [ "${1:-}" = "resolve" ]; then
   exit 0
 fi
 
-tool="${CGE_DIR}/tools/build-tool/castle-engine"
-if [ -x "${tool}" ] && [ -n "${CGE_SHA:-}" ] && \
-   [ "$(git -C "${CGE_DIR}" rev-parse HEAD 2> /dev/null)" = "${CGE_SHA}" ]; then
-  echo "CGE ${CGE_BRANCH} ${CGE_SHA} and its build tool restored from the cache"
-else
-  rm -rf "${CGE_DIR}"
-  mkdir -p "$(dirname "${CGE_DIR}")"
-  git clone --depth 1 --branch "${CGE_BRANCH}" "${CGE_REPO}" "${CGE_DIR}"
-  (cd "${CGE_DIR}" && ./tools/build-tool/castle-engine_compile.sh)
-fi
+rm -rf "${CGE_DIR}"
+mkdir -p "$(dirname "${CGE_DIR}")"
+git clone --depth 1 --branch "${CGE_BRANCH}" "${CGE_REPO}" "${CGE_DIR}"
 git -C "${CGE_DIR}" log -1 --format="CGE ${CGE_BRANCH}: %H %cd %s"
+# touch -t takes the same format with GNU and BSD (macOS) touch
+stamp="$(TZ=UTC git -C "${CGE_DIR}" log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd)"
+find "${CGE_DIR}" -name .git -prune -o -type f -exec env TZ=UTC touch -t "${stamp}" {} +
+(cd "${CGE_DIR}" && ./tools/build-tool/castle-engine_compile.sh)
 
 echo "CASTLE_ENGINE_PATH=${CGE_DIR}" >> "${GITHUB_ENV}"
 echo "${CGE_DIR}/tools/build-tool" >> "${GITHUB_PATH}"
