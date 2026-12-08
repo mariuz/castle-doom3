@@ -116,6 +116,9 @@ type
       fl.hasAwakened): one that never was is asleep and touches nothing,
       neither doors nor hurt volumes (TD3Game sets it) }
     Awakened: Boolean;
+    { dead into its "model_death" (the lost soul's particles): the holder
+      doesn't exist, but the entity does and can go dormant }
+    DiedIntoModel: Boolean;
     { the entity's "neverdormant" / "cinematic" keys, looked up once
       (CheckDormant runs for every monster every frame): 0 not yet, 1 it
       can go dormant, 2 never }

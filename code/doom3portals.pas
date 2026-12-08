@@ -90,6 +90,10 @@ type
       the player's PVS for the monsters' dormancy. }
     procedure ComputeAround(const Eye: TVector3; const StartArea: Integer;
       var Visible: TD3BoolArray);
+    { The areas connected to StartArea through portals that aren't closed
+      (idRenderWorld::AreasAreConnected with PS_BLOCK_VIEW: closed doors
+      separate them), whatever can be seen; into Connected. }
+    procedure ConnectedAreas(const StartArea: Integer; var Connected: TD3BoolArray);
     { Areas a light can reach: from StartArea through portals closer than
       Radius to Center. }
     function AreasWithinRadius(const Center: TVector3; const Radius: Single;
@@ -620,6 +624,43 @@ begin
   Visible := Copy(AreaVisible);
   AreaVisible := Saved;
   VisibleCount := SavedCount;
+end;
+
+procedure TD3PortalVisibility.ConnectedAreas(const StartArea: Integer;
+  var Connected: TD3BoolArray);
+var
+  Stack: array of Integer;
+  Top, Area, Other, K, P: Integer;
+begin
+  SetLength(Connected, FAreaCount);
+  if FAreaCount > 0 then
+    FillChar(Connected[0], FAreaCount * SizeOf(Boolean), 0);
+  if (StartArea < 0) or (StartArea >= FAreaCount) then
+    Exit;
+  SetLength(Stack, FAreaCount);
+  Top := 0;
+  Stack[0] := StartArea;
+  Connected[StartArea] := True;
+  while Top >= 0 do
+  begin
+    Area := Stack[Top];
+    Dec(Top);
+    for K := 0 to High(FAreaPortals[Area]) do
+    begin
+      P := FAreaPortals[Area][K];
+      if PortalClosed[P] then
+        Continue;
+      if FAreas[P][0] = Area then
+        Other := FAreas[P][1]
+      else
+        Other := FAreas[P][0];
+      if (Other < 0) or (Other >= FAreaCount) or Connected[Other] then
+        Continue;
+      Connected[Other] := True;
+      Inc(Top);
+      Stack[Top] := Other;
+    end;
+  end;
 end;
 
 function TD3PortalVisibility.AreasWithinRadius(const Center: TVector3; const Radius: Single;

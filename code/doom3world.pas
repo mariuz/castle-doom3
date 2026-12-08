@@ -1055,6 +1055,9 @@ type
     { the areas seen from the player's eye in every direction (closed doors
       block), every PvsInterval s, and when it was computed }
     FPvs: Doom3Portals.TD3BoolArray;
+    { the areas connected to the player's through open portals (closed
+      doors separate them), every PvsInterval }
+    FConnected: Doom3Portals.TD3BoolArray;
     { idGameLocal::AlertAI: the actor that made a noise (a shot, an impact)
       and the frame until which the AI hears it (scripts' heardSound). By
       frame, like Doom 3 and Chocolate DOOM-3-BFG: the BFG edition counted
@@ -1667,6 +1670,14 @@ type
     God, NoTarget: Boolean;
     { monsters out of the player's PVS stop thinking (console g_dormant) }
     DormancyEnabled: Boolean;
+    { a monster never awake goes dormant at once when its area isn't
+      connected to the player's through open portals (idEntity::
+      DoDormantTests, InPlayerConnectedArea). Off by default (env
+      CD3_DORMANT_CONNECTED=1 on): delta1's lost soul, which thinks in its
+      first second in dhewm3 (the reactor ring crushes it there), stays
+      dormant from its spawn with it, so the port's connected areas at a
+      map's start aren't Doom 3's yet }
+    DormantConnected: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
   public
@@ -2835,6 +2846,7 @@ begin
   FMap := AMap;
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
+  DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') = '1';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
   FBroadTime := -1;
@@ -7700,6 +7712,7 @@ begin
   begin
     FAasIncoming := nil;
     FPvsValid := False;
+    FConnected := nil;
     FWorldBox := TBox3D.Empty;
     FDormantCount := 0;
     FAas := TD3AasFile.Create;
@@ -9587,6 +9600,7 @@ begin
       Mon.Position + Vector3(0, Mon.Height / 2, 0), AxisFromDirection(Vector3(0, 0, 1)));
   Mon.Model.Holder.Pickable := False;
   Mon.Model.Holder.Exists := False;
+  Mon.Model.DiedIntoModel := True;
   WritelnLog('Doom3World', '%s dies into %s', [Mon.Model.Entity.Name, Value]);
 end;
 
@@ -12254,6 +12268,10 @@ begin
   if (FMap.Portals = nil) or (FPvsValid and (FTime - FPvsTime < PvsInterval) and (FTime >= FPvsTime)) then
     Exit;
   FPvsTime := FTime;
+  { the doors open and close: the connected areas every time }
+  Area := FMap.AreaAt(Eye);
+  if (Area >= 0) and DormantConnected then
+    FMap.Portals.ConnectedAreas(Area, FConnected);
   { the set is of the map's geometry (closed doors don't count), so it
     only changes with the eye: the flood through the portals takes 20 to
     60 ms in an open map (game/commoutside) }
@@ -12292,7 +12310,7 @@ begin
       ME.DormantKeys := 1;
   end;
   if (ME <> nil) and FPvsValid and DormancyEnabled and not ME.NeverDormant and
-     ME.Holder.Exists and (ME.DormantKeys = 1) then
+     (ME.Holder.Exists or (ME.DiedIntoModel and not ME.Hidden)) and (ME.DormantKeys = 1) then
   begin
     Area := FMap.AreaAt(ME.Holder.WorldTranslation + Vector3(0, 16, 0));
     if (Area < 0) or (Area > High(FPvs)) or FPvs[Area] then
@@ -12300,6 +12318,13 @@ begin
       ME.LastInPvs := FTime;
       ME.Awakened := True;
     end else
+    { never awake, behind closed doors: dormant at once, not after
+      DormantDelay (delta1's lost soul crushed by the reactor ring in its
+      first second stays in state_Killed, its body kept) }
+    if DormantConnected and not ME.Awakened and (Area <= High(FConnected)) and
+       not FConnected[Area] then
+      Result := True
+    else
       Result := FTime - ME.LastInPvs > DormantDelay;
   end else
   if (ME <> nil) and FPvsValid then

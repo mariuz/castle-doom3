@@ -1708,6 +1708,16 @@ begin
       V.ComputeAround(EyeA, 0, Around);
       Check((Length(Around) = 2) and Around[0] and Around[1], 'all around: both rooms');
       CheckEquals(2, V.FlowCalls, 'all around: 2 flow calls');
+      { connected areas (idRenderWorld::AreasAreConnected): through the
+        open doorway both rooms, through the closed door only the eye's }
+      V.ConnectedAreas(1, Around);
+      Check((Length(Around) = 2) and Around[0] and Around[1], 'connected: both rooms');
+      V.PortalClosed[0] := True;
+      V.ConnectedAreas(1, Around);
+      Check(Around[1] and not Around[0], 'connected: a closed door separates the rooms');
+      V.PortalClosed[0] := False;
+      V.ConnectedAreas(-1, Around);
+      Check(not Around[0] and not Around[1], 'connected: outside every area, none');
       { a map entity's name follows its pairs (it is kept between asks) }
       Ent := TD3MapEntity.Create;
       try
