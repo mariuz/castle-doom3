@@ -735,7 +735,7 @@ begin
           if Other <> nil then
             for I := 0 to FTriggers.Count - 1 do
               if (FTriggers[I].Entity = Other) and
-                 FTriggers[I].Box.Contains(PlayerFeet + Vector3(0, 8, 0)) then
+                 FTriggers[I].ContainsPoint(PlayerFeet + Vector3(0, 8, 0)) then
                 EventResult := D3FloatValue(1);
         end;
       'setDamageCap', 'hideTip', 'activateTargets', 'enableEyeFocus', 'disableEyeFocus':

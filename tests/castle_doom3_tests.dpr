@@ -1225,7 +1225,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(119, MapFile.Entities.Count, 'entity count');
+    CheckEquals(122, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -1527,7 +1527,7 @@ begin
   Cm := TD3CollisionFile.Create;
   try
     Check(Cm.LoadFromVfs('maps/testmap.cm'), 'load testmap.cm');
-    CheckEquals(18, Cm.ModelCount, 'cm models (world + 12 brush entities + 4 triggers + a force field)');
+    CheckEquals(21, Cm.ModelCount, 'cm models (world + 12 brush entities + 7 triggers + a force field)');
     CheckEquals(1234567890, Cm.Crc, 'cm crc');
     W := Cm.World;
     Check((W <> nil) and (W.Name = 'worldMap'), 'worldMap model');
@@ -3042,7 +3042,7 @@ begin
     Check(Map.LoadMap('testmap'), 'load testmap for triggers');
     Game := TD3Game.Create(Map);
     Game.Spawn;
-    CheckEquals(4, Game.Triggers.Count, 'four trigger volumes (trigger_once_1, trigger_once_cin, trigger_hurt_1, trigger_flashlight_1)');
+    CheckEquals(7, Game.Triggers.Count, 'seven trigger volumes (trigger_once_1, trigger_once_cin, trigger_hurt_1, trigger_flashlight_1, trigger_frame_1, trigger_name_1, trigger_noclient_1)');
     if Game.Triggers.Count <> 2 then
       Exit;
     { the volume comes from the .cm model at the entity origin (330 0 56):
@@ -6593,6 +6593,81 @@ begin
   end;
 end;
 
+procedure TestTriggerShapes;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  T, Frame, Named, NoClient: TD3Trigger;
+  Blob: TD3Monster;
+  I: Integer;
+  Far, C: TVector3;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for the trigger shapes');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    Frame := nil;
+    Named := nil;
+    NoClient := nil;
+    for T in Game.Triggers do
+      if T.Entity.Name = 'trigger_frame_1' then
+        Frame := T
+      else
+      if T.Entity.Name = 'trigger_name_1' then
+        Named := T
+      else
+      if T.Entity.Name = 'trigger_noclient_1' then
+        NoClient := T;
+    Blob := nil;
+    for I := 0 to Game.Monsters.Count - 1 do
+      if Game.Monsters[I].Model.Entity.Name = 'blob_1' then
+        Blob := Game.Monsters[I];
+    Check((Frame <> nil) and (Named <> nil) and (NoClient <> nil) and (Blob <> nil),
+      'trigger_frame_1, trigger_name_1, trigger_noclient_1 and blob_1');
+    if (Frame = nil) or (Named = nil) or (NoClient = nil) or (Blob = nil) then
+      Exit;
+
+    { a volume of several brushes: touched where a brush is, not in the
+      middle of their bounds }
+    CheckEquals(2, Length(Frame.Parts), 'the frame''s two brushes');
+    C := D3ToCge(Vector3(420, -320, 200));
+    Check(Frame.Box.Collision(Box3DAroundPoint(C, 8)), 'the frame''s bounds take its middle in');
+    Check(not Frame.Touches(Box3DAroundPoint(C, 8)), 'its middle touches nothing');
+    Check(not Frame.ContainsPoint(C), 'its middle isn''t in it');
+    Check(Frame.Touches(Box3DAroundPoint(D3ToCge(Vector3(456, -320, 200)), 8)), 'its east brush');
+    Check(Frame.ContainsPoint(D3ToCge(Vector3(384, -320, 200))), 'a point in its west brush');
+
+    { idTrigger_Multi's touchClient / touchOther, idTrigger_EntityName }
+    Check(NoClient.TouchOther and not NoClient.TouchClient, 'noClient: others touch it, not the player');
+    Check(Frame.TouchClient and not Frame.TouchOther, 'a plain trigger: only the player');
+    Far := D3ToCge(Vector3(-200, -200, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Game.Update(0.05, Far);
+    { the player's body in each volume (feet at z 170) }
+    Game.Update(0.05, D3ToCge(Vector3(520, -330, 170)) + Vector3(0, PlayerEyeHeight, 0));
+    Check(not Named.Disabled, 'the player doesn''t fire blob_1''s trigger_entityname');
+    Game.Update(0.05, D3ToCge(Vector3(600, -330, 170)) + Vector3(0, PlayerEyeHeight, 0));
+    Check(not NoClient.Disabled, 'the player doesn''t fire a noClient trigger');
+    Game.Update(0.05, Far);
+    { blob_1 moved into them fires them }
+    Blob.Model.Holder.Translation := D3ToCge(Vector3(520, -330, 190));
+    Game.Update(0.05, Far);
+    Check(Named.Disabled, 'blob_1 moving into its trigger_entityname fires it');
+    Check(not NoClient.Disabled, 'not the noClient one, away from it');
+    Blob.Model.Holder.Translation := D3ToCge(Vector3(600, -330, 190));
+    Game.Update(0.05, Far);
+    Check(NoClient.Disabled, 'blob_1 moving into the noClient trigger fires it');
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 procedure TestMiscEntities;
 var
   World: TCastleRootTransform;
@@ -6666,6 +6741,7 @@ begin
       for I := 1 to 100 do
         Game.Update(0.05, Far);
       CheckEquals(0, Game.ShatterCount, 'the shards are gone after 5 s');
+      Check(Game.EntityRemoved('glass_1'), 'the pane goes with its last shard (idBrittleFracture::Think)');
     end;
 
     { idDamagable: its target each time its health is gone, "count" times }
@@ -7338,8 +7414,13 @@ begin
     if M <> nil then
     begin
       Health0 := M.Health;
-      M.Model.Holder.Translation := D3ToCge(Vector3(640, -260, 0));
-      Step(0.6);
+      { moving in it: an AI touches triggers only when it moved
+        (idAI::AnimMove) }
+      for I := 1 to 12 do
+      begin
+        M.Model.Holder.Translation := D3ToCge(Vector3(640 + 4 * (I mod 2), -260, 0));
+        Step(0.05);
+      end;
       Check(M.Health < Health0, Format('%s is hurt in the trigger (%d of %d)', [M.Model.Entity.Name, M.Health, Health0]));
     end;
 
@@ -10289,6 +10370,7 @@ begin
   TestMoveablePush;
   TestMiscEntities;
   TestMoverCrush;
+  TestTriggerShapes;
   TestHitLocations;
   TestSoundShakesAndPaths;
   TestBurnAway;

@@ -4953,8 +4953,9 @@ begin
     for T in FGame.Triggers do
       if (Args = '') or (Pos(LowerCase(Args), LowerCase(T.Entity.Name)) > 0) then
       begin
-        S := Format('Trigger %s (%s): %s - %s%s%s%s%s', [T.Entity.Name, T.Entity.ClassName_,
+        S := Format('Trigger %s (%s): %s - %s%s%s%s%s%s', [T.Entity.Name, T.Entity.ClassName_,
           CgeToD3(T.Box.Data[0]).ToString, CgeToD3(T.Box.Data[1]).ToString,
+          Iff(Length(T.Parts) > 0, Format(' (%d brushes)', [Length(T.Parts)]), ''),
           BoolToStr(T.Disabled, ' disabled', ''), BoolToStr(T.NoTouch, ' noTouch', ''),
           BoolToStr(T.WaitingForActivation, ' waiting for activation', ''),
           BoolToStr(T.Flashlight, ' flashlight', '')]);
@@ -5163,10 +5164,10 @@ begin
   try
     for T in FGame.Triggers do
       { flashlight triggers: the beam fires them, walking there doesn't }
-      if (T.Kind <> tkHurt) and not T.NoTouch and not T.Flashlight and not SameText(T.Entity.Name, GoalName) then
+      if (T.Kind <> tkHurt) and not T.NoTouch and not T.Flashlight and not SameText(T.Entity.Name, GoalName) and
+         ((T.EntityName = '') or (T.EntityName = 'player1')) then
       begin
-        P := CgeToD3(T.Box.Center);
-        P.Z := CgeToD3(T.Box.Data[0]).Z;
+        P := CgeToD3(T.TouchGoal);
         if PointsDistance(P, Goal) < 64 then
           Continue;
         Spots := Concat(Spots, [P]);
@@ -7567,7 +7568,7 @@ begin
   Found := nil;
   for T in FGame.Triggers do
     if (T.Kind <> tkHurt) and
-       T.Box.Collision(Box3DAroundPoint(FRouteLastEye, Reach * 2)) then
+       T.Touches(Box3DAroundPoint(FRouteLastEye, Reach * 2)) then
     begin
       Found := T;
       Break;
@@ -7608,6 +7609,7 @@ var
   Hit: TRayCollision;
 begin
   FRide := nil;
+  FGame.SetPlayerRide(nil, TVector3.Zero, TVector3.Zero);
   if FInCinematic or FNoclip or FGame.PlayerDead or FGame.KnockbackAirborne or
      (GetEnvironmentVariable('CD3_RIDE') = '0') then
     Exit;
@@ -7622,12 +7624,10 @@ begin
     FRideEye := Camera.Translation;
     FRideLocal := FRide.WorldToLocal(FRideEye);
   end;
+  FGame.SetPlayerRide(FRide, FRideLocal, FRideEye);
 end;
 
 procedure TViewPlay.RideEnd;
-const
-  { more in one frame is a teleport (of the mover or the player) }
-  RideMaxStep = 200;
 var
   Delta: TVector3;
 begin
@@ -7643,7 +7643,9 @@ begin
     Exit;
   end;
   Delta := FRide.LocalToWorld(FRideLocal) - FRideEye;
-  if (Delta.IsZero(0.0001)) or (Delta.Length > RideMaxStep) then
+  { a big step is a teleport (of the mover or the player), unless the
+    mover is still under the feet }
+  if (Delta.IsZero(0.0001)) or not FGame.RideCarries(FRide, FRideEye, Delta) then
   begin
     FRide := nil;
     Exit;
