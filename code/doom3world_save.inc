@@ -898,6 +898,12 @@ begin
     for ME in FMap.Models do
       if ME.Hidden then
         Add(['hidden', ME.Entity.Name]);
+    { dormancy (idEntity's fl.hasAwakened, dormantStart): awake once, when
+      it was cut off from the player's areas }
+    for ME in FMap.Models do
+      if ME.ClosedOffSpawned or ME.Awakened then
+        Add(['dormancy', ME.Entity.Name, IntToStr(Ord(ME.Awakened)), IntToStr(Ord(ME.ClosedOff)),
+          SaveFloat(ME.ClosedOffStart), SaveFloat(ME.LastInPvs)]);
     { fx entities that removed themselves (idEntityFx::Event_ClearFx) }
     for I := 0 to FFxGone.Count - 1 do
       Add(['fxgone', FFxGone[I]]);
@@ -1441,6 +1447,20 @@ begin
             begin
               ME.Hidden := True;
               ME.Holder.Exists := False;
+            end;
+          end;
+        'dormancy':
+          begin
+            ME := FMap.FindModelEntity(Name);
+            if ME <> nil then
+            begin
+              ME.Awakened := FieldInt(2) <> 0;
+              ME.ClosedOff := FieldInt(3) <> 0;
+              ME.ClosedOffStart := LoadFloat(Field(4));
+              ME.LastInPvs := LoadFloat(Field(5));
+              { not its first check (that one thinks) }
+              ME.ClosedOffSpawned := True;
+              ME.ClosedOffSpawnTime := -1;
             end;
           end;
         'mreview':

@@ -3848,6 +3848,11 @@ begin
     WritelnLog('GameViewPlay', 'Route walk on foot: %s', [BoolToStr(FRouteWalkMode, 'on', 'off')]);
     Console.Print('route_walk ' + BoolToStr(FRouteWalkMode, 'ON', 'OFF'));
   end else
+  if Cmd = 'dormancy' then
+  begin
+    FGame.DormancyReport(Trim(Args));
+    Console.Print('dormancy: see the log');
+  end else
   if Cmd = 'monsters' then
   begin
     FGame.MonsterReport;

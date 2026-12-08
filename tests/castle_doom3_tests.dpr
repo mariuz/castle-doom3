@@ -3793,6 +3793,9 @@ begin
   try
     Check(Map.LoadMap('testmap'), 'load testmap for AAS routes');
     Game := TD3Game.Create(Map);
+    { the route, not dormancy: the door closes behind the player, and
+      behind a closed door it would be dormant 3 s later, like in Doom 3 }
+    Game.DormantConnected := False;
     Game.Spawn;
     Check(Game.Aas <> nil, 'the game loads maps/testmap.aas48');
     if Game.Aas = nil then
@@ -4292,6 +4295,7 @@ begin
   try
     Check(Map.LoadMap('testmap'), 'load testmap for flying routes and throws');
     Game := TD3Game.Create(Map);
+    Game.DormantConnected := False;
     Game.Spawn;
     Flyer := nil;
     Thrower := nil;
@@ -4447,7 +4451,8 @@ begin
       Exit;
     CheckNear(16, Game.ActorRadius(Stepper), 'a character''s radius: half its size (32)');
     CheckNear(72, Game.ActorHeight(Stepper), 'a character''s height: its size (72)');
-    Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    { in room A with it (behind the closed door it would be dormant) }
+    Eye := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     Start := CgeToD3(Stepper.Model.Holder.Translation);
     for I := 1 to 5 do
       Step(0.1);
@@ -6656,7 +6661,9 @@ begin
     { idTrigger_Multi's touchClient / touchOther, idTrigger_EntityName }
     Check(NoClient.TouchOther and not NoClient.TouchClient, 'noClient: others touch it, not the player');
     Check(Frame.TouchClient and not Frame.TouchOther, 'a plain trigger: only the player');
-    Far := D3ToCge(Vector3(-200, -200, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    { in room B, under the volumes (blob_1 behind the closed door would be
+      dormant, and a dormant monster touches nothing) }
+    Far := D3ToCge(Vector3(420, -150, 0)) + Vector3(0, PlayerEyeHeight, 0);
     Game.Update(0.05, Far);
     { the player's body in each volume (feet at z 170) }
     Game.Update(0.05, D3ToCge(Vector3(520, -330, 170)) + Vector3(0, PlayerEyeHeight, 0));
@@ -10146,6 +10153,84 @@ begin
   end;
 end;
 
+{ Doom 3's dormancy (idEntity::DoDormantTests): a monster behind the
+  closed door is dormant 3 s after it was cut off, not at once; seen once
+  it is awake. }
+procedure TestDormancyConnected;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Eye: TVector3;
+  Mon, M: TD3Monster;
+  RemoveMe: TRemoveType;
+  Saved: String;
+
+  procedure Step(const Seconds: Single);
+  var
+    I: Integer;
+  begin
+    for I := 1 to Round(Seconds / 0.1) do
+    begin
+      Game.Update(0.1, Eye);
+      RemoveMe := rtNone;
+      Map.Update(0.1, RemoveMe);
+    end;
+  end;
+
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for dormancy');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.God := True;
+    Game.NoTarget := True;
+    Check(Game.DormantConnected, 'Doom 3''s dormancy rule by default');
+    Mon := nil;
+    for M in Game.Monsters do
+      if M.Model.Entity.Name = 'blob_ranged_1' then
+        Mon := M;
+    Check(Mon <> nil, 'blob_ranged_1 in room B');
+    if Mon = nil then
+      Exit;
+    { the player in room A's south-west corner, the door shut: cut off
+      at the map's start, dormant 0.1 s later (idEntity::Spawn) }
+    Eye := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.3);
+    Check(Mon.Model.Dormant, 'cut off at the start: dormant within 0.1 s');
+    { activated: 3 s more before it is dormant again (idAI::Activate) }
+    Game.Activate(Game.FindEntity('blob_ranged_1'));
+    Step(1);
+    Check(not Mon.Model.Dormant, 'activated: not dormant at once');
+    Step(2.5);
+    Check(Mon.Model.Dormant, 'cut off for 3 s: dormant');
+    { in room B: connected and in the PVS, awake }
+    Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.5);
+    Check(not Mon.Model.Dormant and Mon.Model.Awakened, 'seen: awake');
+    { a saved game keeps it (fl.hasAwakened): the load spawns it anew }
+    Saved := Game.SaveState('testmap');
+    Check(Pos('dormancy'#9'blob_ranged_1'#9'1', Saved) > 0, 'the saved game has its dormancy');
+    FreeAndNil(Game);
+    Check(Map.LoadMap('testmap'), 'load testmap again for its dormancy');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Check(Game.RestoreState(Saved), 'restore the saved game');
+    Mon := nil;
+    for M in Game.Monsters do
+      if M.Model.Entity.Name = 'blob_ranged_1' then
+        Mon := M;
+    Check((Mon <> nil) and Mon.Model.Awakened, 'restored: awake once');
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 { A monster without a ragdoll sinks into the floor and disappears;
   it must stop sinking then (corpses ended 22000 units down). }
 procedure TestDeadMonsterSinkStops;
@@ -10165,6 +10250,7 @@ begin
   try
     Check(Map.LoadMap('testmap'), 'load testmap for a sinking corpse');
     Game := TD3Game.Create(Map);
+    Game.DormantConnected := False;
     Game.RagdollEnabled := False;
     Game.Health := 100;
     Game.Spawn;
@@ -10409,6 +10495,7 @@ begin
   TestFight;
   TestSaveLoad;
   TestDeadMonsterSinkStops;
+  TestDormancyConnected;
   TestXray;
   TestActivationsAndSpawns;
   TestReloadMemory;

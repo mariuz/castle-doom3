@@ -2026,13 +2026,13 @@ def map_text():
          'texture': 'lights/test_ambient'},
         # brush entities
         {'classname': 'func_door', 'name': 'door_1', 'model': 'door_1',
-         'origin': '264 0 56', 'movedir': '-1', 'speed': '160', 'lip': '8', 'wait': '3',
+         'origin': '258 0 56', 'movedir': '-1', 'speed': '160', 'lip': '8', 'wait': '3',
          'snd_open': 'test_door', 'snd_close': 'test_door', 'team': 'tunnel'},
         {'classname': 'func_door', 'name': 'door_2', 'model': 'door_2',
          'origin': '300 0 124', 'angle': '90', 'movedir': '0', 'speed': '160',
          'lip': '8', 'team': 'tunnel'},
         {'classname': 'func_static', 'name': 'door_light_1', 'model': 'door_light_1',
-         'origin': '259 0 80', 'bind': 'door_1'},
+         'origin': '253 0 80', 'bind': 'door_1'},
         {'classname': 'func_static', 'name': 'crate_1', 'model': 'crate_1',
          'origin': '128 -160 32', 'angle': '20'},
         {'classname': 'func_static', 'name': 'crawl_bar_1', 'model': 'crawl_bar_1',
@@ -2120,8 +2120,10 @@ def map_text():
         {'classname': 'info_location', 'name': 'info_location_2',
          'origin': '448 0 64', 'location': 'room_b'},
         # a monster running its AI script, on the balcony
+        # it chases the player through the door, which closes behind the
+        # player long before it gets there: never dormant (Doom 3's key)
         {'classname': 'monster_test_scripted', 'name': 'blob_scripted_1', 'origin': '840 300 96',
-         'angle': '180'},
+         'angle': '180', 'neverdormant': '1'},
         # a character (AI script): walks to path_corner_1 when triggered
         {'classname': 'char_test_walker', 'name': 'test_walker_1', 'origin': '-200 60 0',
          'angle': '0', 'target': 'path_corner_1'},
@@ -2155,8 +2157,9 @@ def map_text():
          'angle': '90'},
         # flies once activated (MOVETYPE_FLY): up to the player's eyes,
         # chasing, charging like a lost soul
+        # chases through the closed door into room A: never dormant
         {'classname': 'monster_test_flyer', 'name': 'blob_flyer_1', 'origin': '620 -100 0',
-         'angle': '180'},
+         'angle': '180', 'neverdormant': '1'},
         # goes to its combat node once activated (the player in the node's
         # cone), marks it used, then dodges (evade_left) every second
         {'classname': 'monster_test_dodger', 'name': 'blob_dodger_1', 'origin': '420 200 0',
