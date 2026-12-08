@@ -55,3 +55,6 @@ chocolate_fog*/
 
 # this computer's paths for the tools (tools/local_paths.example.txt)
 tools/local_paths.txt
+
+# CI caches (.github/actions/setup-cge)
+.ci-cache/

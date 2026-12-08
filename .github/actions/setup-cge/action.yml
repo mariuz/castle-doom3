@@ -1,0 +1,40 @@
+# Castle Game Engine for CI: the doom3-port branch of mariuz/castle-engine
+# (tools/ci_cge.sh) with its build tool, and FPC's compiled units, cached.
+#
+# - The engine is cloned (about 30 s with its build tool; cached it was
+#   1.3 GB) and its files dated by the commit, so that
+# - the compiled units (castle-engine-output/compilation), cached by the
+#   branch's commit and the FPC version, are newer than the engine's sources
+#   and aren't compiled again; the project's own units are (a fresh checkout
+#   makes their sources newer). A new engine commit starts with an empty unit
+#   cache (FPC can stop with an internal error on units compiled against
+#   another engine's interfaces).
+name: Castle Game Engine (doom3-port)
+description: Get Castle Game Engine and its build tool, restore FPC's compiled units
+
+inputs:
+  units-key:
+    description: What the cached units were compiled for (target and mode), e.g. win64-release
+    required: true
+  units-path:
+    description: The compilation output folders to cache
+    required: false
+    default: castle-engine-output/compilation
+
+runs:
+  using: composite
+  steps:
+    - name: Find the engine's commit
+      id: cge
+      shell: bash
+      run: bash tools/ci_cge.sh resolve
+
+    - name: Get Castle Game Engine (doom3-port branch)
+      shell: bash
+      run: bash tools/ci_cge.sh
+
+    - name: Restore FPC's compiled units
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.units-path }}
+        key: fpc-units-dated-${{ runner.os }}-${{ runner.arch }}-${{ inputs.units-key }}-fpc${{ steps.cge.outputs.fpc }}-${{ steps.cge.outputs.sha }}

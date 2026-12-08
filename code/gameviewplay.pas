@@ -536,6 +536,18 @@ type
     function CameraYaw: Single;
     { the player rides the mover it stands on (FRide) }
     procedure RideStart;
+  private
+    { WalkNavigation.OnMoveAllowed: CGE checks a move's end (a sphere of
+      the navigation's radius around the eye) and the eye's segment, so a
+      step longer than the radius (CI's frames of 0.5 s, knockback) passed
+      through thin obstacles under the eye, like the test map's crawl bar.
+      This checks the sphere along the way too and stops at the last free
+      point (env CD3_MOVE_SWEEP=0: CGE's check only). }
+    FMoveSweep: Boolean;
+  private
+    function NavigationMoveAllowed(const Sender: TCastleNavigation;
+      const OldPos, ProposedNewPos: TVector3; out NewPos: TVector3;
+      const Radius: Single; const BecauseOfGravity: Boolean): Boolean;
     { the walk goes on from the route's point nearest to where a ride
       left the player (the route was planned from where it got on) }
     procedure RouteAfterRide;
@@ -742,9 +754,46 @@ end;
 
 procedure MinimizeGameWindow; forward;
 
+function TViewPlay.NavigationMoveAllowed(const Sender: TCastleNavigation;
+  const OldPos, ProposedNewPos: TVector3; out NewPos: TVector3;
+  const Radius: Single; const BecauseOfGravity: Boolean): Boolean;
+var
+  Delta, P, Last: TVector3;
+  Len: Single;
+  I, N: Integer;
+begin
+  Result := True;
+  NewPos := ProposedNewPos;
+  if (not FMoveSweep) or (not Sender.CheckCollisions) or (Radius <= 0) or (Map = nil) or
+     (Map.World = nil) then
+    Exit;
+  Delta := ProposedNewPos - OldPos;
+  Len := Delta.Length;
+  if Len <= Radius then
+    Exit;
+  { points at most half the radius apart, the start and the end left out
+    (CGE checked the end) }
+  N := Ceil(Len / (Radius * 0.5));
+  Last := OldPos;
+  for I := 1 to N - 1 do
+  begin
+    P := OldPos + Delta * (I / N);
+    if Map.World.WorldSphereCollision(P, Radius) then
+    begin
+      if I = 1 then
+        Exit(False);
+      NewPos := Last;
+      Exit;
+    end;
+    Last := P;
+  end;
+end;
+
 procedure TViewPlay.Start;
 begin
   inherited Start;
+  FMoveSweep := GetEnvironmentVariable('CD3_MOVE_SWEEP') <> '0';
+  WalkNavigation.OnMoveAllowed := @NavigationMoveAllowed;
   if StartMinimized then
   begin
     StartMinimized := false;

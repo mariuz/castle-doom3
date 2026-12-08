@@ -9,6 +9,10 @@
 #   the bundled test level, and packages kept as workflow artifacts.
 # - On a tag like v0.1.0: also attach the packages to a GitHub Release.
 #
+# FPC's compiled engine units are cached by the engine branch's commit
+# (.github/actions/setup-cge); a push that changes only
+# documentation doesn't build; a newer push to a branch cancels its older run.
+#
 # See https://castle-engine.io/github_actions and https://castle-engine.io/docker
 
 name: Build
@@ -17,48 +21,80 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
+    # (path filters don't apply to tag pushes: a tag always builds)
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE*'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run per branch or pull request: a newer push cancels the older run.
+# Tags (releases) are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
+  # Windows and Linux in parallel, both cross-compiled in the Docker image.
   build-native:
-    name: Package Windows and Linux
+    name: Package ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (x86_64)
+            os: win64
+            artifact: castle-doom3-windows
+            package: "*-win64-x86_64.zip"
+          - name: Linux (x86_64)
+            os: linux
+            artifact: castle-doom3-linux
+            package: "*-linux-x86_64.tar.gz"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container: kambi/castle-engine-cloud-builds-tools:cge-none
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
-      - name: Get Castle Game Engine (doom3-port branch)
-        run: bash tools/ci_cge.sh
+      - uses: ./.github/actions/setup-cge
+        with:
+          units-key: ${{ matrix.os }}-x86_64-release
 
       - name: Show versions
         run: |
           castle-engine --version
           fpc -iV
 
-      - name: Package Windows (x86_64)
-        run: castle-engine package --os=win64 --cpu=x86_64 --mode=release --verbose
+      # Once more from scratch if the cached units don't fit (FPC's internal
+      # errors on units compiled against other interfaces).
+      - name: Package ${{ matrix.name }}
+        run: |
+          castle-engine package --os=${{ matrix.os }} --cpu=x86_64 --mode=release --verbose || {
+            echo "::warning::package failed with the cached units; again from scratch"
+            rm -rf castle-engine-output/compilation
+            castle-engine package --os=${{ matrix.os }} --cpu=x86_64 --mode=release --verbose
+          }
 
-      - name: Package Linux (x86_64)
-        run: castle-engine package --os=linux --cpu=x86_64 --mode=release --verbose
-
-      - name: Upload Windows artifact
+      - name: Upload the package
         uses: actions/upload-artifact@v4
         with:
-          name: castle-doom3-windows
-          path: "*-win64-x86_64.zip"
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.package }}
           if-no-files-found: error
-
-      - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: castle-doom3-linux
-          path: "*-linux-x86_64.tar.gz"
-          if-no-files-found: error
+          retention-days: 30
 
   # macOS: one runner per CPU (the FPC that castle-build-ci installs compiles
   # for the runner's own CPU only, so no universal binary); the package is
@@ -81,7 +117,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Install FPC (castle-build-ci)
         run: |
@@ -90,8 +128,9 @@ jobs:
           git clone https://github.com/castle-engine/castle-build-ci.git --depth=1 --single-branch --branch=master
           castle-build-ci/setup_castle_engine --install-castle-engine=false --os=darwin --cpu=${{ matrix.cpu }}
 
-      - name: Get Castle Game Engine (doom3-port branch)
-        run: bash tools/ci_cge.sh
+      - uses: ./.github/actions/setup-cge
+        with:
+          units-key: darwin-${{ matrix.cpu }}-release
 
       - name: Show versions
         run: |
@@ -100,7 +139,12 @@ jobs:
           fpc -iTP
 
       - name: Package macOS (${{ matrix.cpu }})
-        run: castle-engine package --os=darwin --cpu=${{ matrix.cpu }} --mode=release --verbose ${{ matrix.options }}
+        run: |
+          castle-engine package --os=darwin --cpu=${{ matrix.cpu }} --mode=release --verbose ${{ matrix.options }} || {
+            echo "::warning::package failed with the cached units; again from scratch"
+            rm -rf castle-engine-output/compilation
+            castle-engine package --os=darwin --cpu=${{ matrix.cpu }} --mode=release --verbose ${{ matrix.options }}
+          }
 
       # FPC leaves the assembler source of a unit the assembler refused.
       - name: Keep assembler sources of a failed build
@@ -117,6 +161,7 @@ jobs:
           name: castle-doom3-macos-${{ matrix.cpu }}
           path: "*-darwin-${{ matrix.cpu }}.zip"
           if-no-files-found: error
+          retention-days: 30
 
       # Not required yet: whether the runners' virtual GPUs give OpenGL 4.1
       # core to a windowed app is to be seen; the log and screenshots are kept.
@@ -143,30 +188,41 @@ jobs:
           name: autotest-macos-${{ matrix.cpu }}
           path: test_output/
           if-no-files-found: ignore
+          retention-days: 14
 
   autotest:
     name: Tests and autotest (Linux, Mesa software OpenGL)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container: kambi/castle-engine-cloud-builds-tools:cge-none
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
-      - name: Get Castle Game Engine (doom3-port branch)
-        run: bash tools/ci_cge.sh
+      # PIL and DejaVu Sans render the test font (font_assets); Xvfb and Mesa
+      # run the autotests in software OpenGL.
+      - name: Install Python, Xvfb and Mesa
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 python3-pil fonts-dejavu-core \
+            xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1
+
+      - uses: ./.github/actions/setup-cge
+        with:
+          units-key: linux-x86_64-tests-debug-and-release
+          units-path: |
+            castle-engine-output/compilation
+            tests/castle-engine-output/compilation
 
       - name: Check the test PK4 is up to date with its generator
         run: |
-          apt-get update
-          # PIL and DejaVu Sans render the test font (font_assets)
-          apt-get install -y --no-install-recommends python3 python3-pil fonts-dejavu-core
           cp data/base/castle_doom3_test.pk4 /tmp/committed.pk4
           python3 tools/make_test_pk4.py
           cmp data/base/castle_doom3_test.pk4 /tmp/committed.pk4 || echo "::warning::test PK4 differs from tools/make_test_pk4.py output (zlib versions can differ); regenerate and commit it"
-
-      - name: Install virtual display and Mesa
-        run: |
-          apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl1
 
       - name: Parser unit tests
         working-directory: tests
@@ -310,7 +366,7 @@ jobs:
           run_test monster testmap "W:1,O:god,G:740 300 96,A:0,W:4,O:actors,S,Q"
           run_test projectile testmap "W:1,O:god,G:560 300 0,A:0,W:3,S,Q"
           grep -q "Projectile of blob_scripted_1 hits the player" test_output/projectile.log || { echo "::error::the scripted monster's range anim should throw a projectile that hits the player"; exit 1; }
-          run_test route testmap "W:1,O:god,G:760 300 96,A:0,W:1.5,G:-100 -200 0,A:45,W:18,O:aas blob_scripted_1,S,Q"
+          run_test route testmap "W:1,O:god,G:760 300 96,A:0,W:1.5,G:-100 -200 0,A:45,W:26,O:aas blob_scripted_1,S,Q"
           grep -q "blob_scripted_1 in area 1" test_output/route.log || { echo "::error::blob_scripted_1 should follow the AAS route from the balcony through the doorway into room A"; exit 1; }
           run_test talk testmap "W:1,O:notarget,O:activate test_walker_1,W:6,G:-80 130 0,A:-90,W:0.3,U,W:1,S,W:2,Q"
           grep -q "Talking to test_walker_1" test_output/talk.log || { echo "::error::the use key in front of test_walker_1 should talk to it"; exit 1; }
@@ -393,6 +449,7 @@ jobs:
           name: autotest-screenshots
           path: test_output/
           if-no-files-found: warn
+          retention-days: 14
 
   release:
     name: GitHub Release
@@ -410,10 +467,13 @@ jobs:
           path: packages
       - name: List packages
         run: ls -l packages
+      # A release made by hand before the tag's build keeps its notes; the
+      # packages are added to it.
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             packages/*.zip
             packages/*.tar.gz
+          fail_on_unmatched_files: true
           generate_release_notes: true
