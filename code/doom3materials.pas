@@ -270,6 +270,9 @@ var
   { env CD3_TRANSLUCENT_ADD=0: translucent lit materials alpha blended
     (before 2026-12-08), not added like Doom 3's interactions }
   OldTranslucentBlend: Boolean;
+  { env CD3_SPECULAR_SCALE: the specular maps' factor, 2 like Doom 3's
+    interaction program (1 before 2026-12-08) }
+  SpecularMapScale: Single;
 
 
 type
@@ -2169,7 +2172,8 @@ begin
     Url := ImageProgramUrl(M.SpecularImage, ikColor);
     if Url <> '' then
     begin
-      Mat.SpecularColor := Vector3(1, 1, 1);
+      { Doom 3's interaction program doubles the specular map }
+      Mat.SpecularColor := Vector3(SpecularMapScale, SpecularMapScale, SpecularMapScale);
       Mat.SpecularTexture := MakeTexture(Url);
     end else
       Mat.SpecularColor := Vector3(DefaultSpecular, DefaultSpecular, DefaultSpecular);
@@ -2211,6 +2215,7 @@ end;
 initialization
   OldShadowRule := GetEnvironmentVariable('CD3_SHADOW_RULE') = 'old';
   OldTranslucentBlend := GetEnvironmentVariable('CD3_TRANSLUCENT_ADD') = '0';
+  SpecularMapScale := StrToFloatDef(GetEnvironmentVariable('CD3_SPECULAR_SCALE'), 2);
   AnimatedSurfaces := specialize TList<TAnimatedSurface>.Create;
   HazeScrolls := specialize TList<THazeScroll>.Create;
   XraySurfaces := specialize TList<TXraySurface>.Create;

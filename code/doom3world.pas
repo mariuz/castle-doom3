@@ -3505,7 +3505,7 @@ begin
   { through its shader (a light volume's: flickers, tables over time) }
   FMap.SetDynamicLightColor(SL.Light,
     Vector3(SL.Color.X * SL.Tint.X, SL.Color.Y * SL.Tint.Y, SL.Color.Z * SL.Tint.Z),
-    1.5 * FMap.EffectiveLightScale * SL.Fade);
+    FMap.LightIntensity * SL.Fade);
 end;
 
 procedure TD3Game.SetScriptLightShader(const SL: TD3ScriptLight; const ShaderName: String);
@@ -11223,7 +11223,7 @@ procedure TD3Game.SetProjectileLightColor(const L: TCastlePointLight; const Colo
 begin
   { like the map's lights (TDoom3Map.ApplyLightColor): through the light's
     shader, colors over 1 raise the intensity }
-  FMap.SetDynamicLightColor(L, Color, 1.5 * FMap.EffectiveLightScale);
+  FMap.SetDynamicLightColor(L, Color, FMap.LightIntensity);
 end;
 
 procedure TD3Game.UpdateProjectileLights;
