@@ -931,6 +931,7 @@ var
   Sh: TD3Shatter;
   Scale: Single;
   Points: TVector3List;
+  E: TD3MapEntity;
 begin
   for I := FShatters.Count - 1 downto 0 do
   begin
@@ -938,7 +939,12 @@ begin
     Sh.Age := Sh.Age + SecondsPassed;
     if Sh.Age >= AliveTime then
     begin
+      { idBrittleFracture::Think: the entity goes with its last shard
+        (deltax's bj_frac1, broken by the map script at the start) }
+      E := FindEntity(Sh.Name);
       FShatters.Delete(I);
+      if (E <> nil) and (FRemovedNames.IndexOf(LowerCase(E.Name)) < 0) then
+        RemoveEntity(E);
       Continue;
     end;
     if SecondsPassed <= 0 then
@@ -1310,8 +1316,12 @@ begin
           Pos := D3ToCge(EntityOriginNow(E));
           Touched := False;
           for T in FTriggers do
+            { only the triggers others touch (idTrigger_Multi::Event_Touch's
+              touchOther), and trigger_entityname of its name }
             if not T.Disabled and not T.WaitingForActivation and (T.Kind <> tkHurt) and
-               (FTime >= T.NextTime) and T.Box.Contains(Pos) then
+               (FTime >= T.NextTime) and
+               (((T.EntityName = '') and T.TouchOther) or (T.EntityName = LowerCase(E.Name))) and
+               T.ContainsPoint(Pos) then
             begin
               FireTrigger(T);
               Touched := True;

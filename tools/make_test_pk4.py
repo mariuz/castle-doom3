@@ -1867,6 +1867,16 @@ def cm_text():
     out.append(cm_model('forcefield_1', box_quads((-24, -24, -40), (24, 24, 40), TRIGONCE), []))
     # the volume of trigger_flashlight_1 (the flashlight's beam fires it)
     out.append(cm_model('trigger_flashlight_1', box_quads((-16, -16, -16), (16, 16, 16), TRIGONCE), []))
+    # trigger_frame_1: two thin brushes 64 apart (a frame, like erebus3's
+    # around its start elevator): touched only where a brush is
+    frame = [((-40, -20, -20), (-32, 20, 20)), ((32, -20, -20), (40, 20, 20))]
+    out.append(cm_model('trigger_frame_1', [q for mn, mx in frame for q in box_quads(mn, mx, TRIGONCE)],
+                        [(mn, mx, 'trigger') for mn, mx in frame]))
+    # trigger_name_1 (trigger_entityname: blob_1 only) and trigger_noclient_1
+    # (noClient: monsters, not the player)
+    for n in ('trigger_name_1', 'trigger_noclient_1'):
+        out.append(cm_model(n, box_quads((-16, -16, -20), (16, 16, 20), TRIGONCE),
+                            [((-16, -16, -20), (16, 16, 20), 'trigger')]))
     return '\n'.join(out) + '\n'
 
 
@@ -2075,6 +2085,15 @@ def map_text():
         # whoever stands in it, the player or monsters)
         {'classname': 'trigger_hurt', 'name': 'trigger_hurt_1', 'model': 'trigger_hurt_1',
          'origin': '640 -260 56', 'def_damage': 'damage_test_hurt', 'delay': '0.5'},
+        # volumes high in room B (z 180..220, out of the player's reach) for
+        # the unit tests: a frame of two brushes, a trigger_entityname that
+        # only blob_1 fires, a noClient trigger that only monsters fire
+        {'classname': 'trigger_multiple', 'name': 'trigger_frame_1', 'model': 'trigger_frame_1',
+         'origin': '420 -320 200', 'wait': '-1'},
+        {'classname': 'trigger_entityname', 'name': 'trigger_name_1', 'model': 'trigger_name_1',
+         'origin': '520 -330 200', 'entityname': 'blob_1', 'wait': '-1'},
+        {'classname': 'trigger_once', 'name': 'trigger_noclient_1', 'model': 'trigger_noclient_1',
+         'origin': '600 -330 200', 'noClient': '1'},
         {'classname': 'trigger_fade', 'name': 'trigger_fade_out', 'origin': '340 -340 150',
          'fadeColor': '0 0 0 1', 'fadeTime': '0.3'},
         {'classname': 'trigger_relay', 'name': 'trigger_relay_cin', 'origin': '360 -340 150',

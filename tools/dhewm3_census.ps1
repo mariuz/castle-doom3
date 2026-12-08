@@ -17,6 +17,8 @@
 # Without -Maps: the 2004 game's 27 maps. -Dhewm3, -BasePath (DOOM3_BASE) and
 # -SavePath (DHEWM3_SHOTS) come from tools\local_paths.txt when not given.
 # -Extra adds the port's demo commands before the wait (e.g. "O:skipcinematic"),
+# -Game d3xp: Resurrection of Evil (its 12 maps without -Maps; dhewm3 with
+# fs_game d3xp, the port with -game d3xp).
 # -Dhewm3Extra dhewm3 console lines (separated by ;) before the listings.
 # -FramesPerSecond: dhewm3's rendered frames a second of game time, to space
 # the listings (about 380 on this machine's 144 Hz display).
@@ -30,6 +32,7 @@ param(
   [string] $OutDir = "census_output",
   [string] $Extra = "",
   [string] $Dhewm3Extra = "",
+  [string] $Game = "",
   [double] $FramesPerSecond = 400,
   [int] $TimeoutSeconds = 900
 )
@@ -43,7 +46,11 @@ $Exe = Join-Path (Get-Location) "castle-doom3.exe"
 if (-not (Test-Path $Exe)) { throw "Run from the repository root after compiling (castle-doom3.exe not found)" }
 $DhewmLog = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "My Games\dhewm3\dhewm3log.txt"
 
-if ($Maps.Count -eq 0) {
+if ($Maps.Count -eq 0 -and $Game -eq "d3xp") {
+  $Maps = "game/erebus1", "game/erebus2", "game/erebus3", "game/erebus4", "game/erebus5",
+    "game/erebus6", "game/phobos1", "game/phobos2", "game/phobos3", "game/phobos4",
+    "game/deltax", "game/hell"
+} elseif ($Maps.Count -eq 0) {
   $Maps = "game/mars_city1", "game/mc_underground", "game/mars_city2", "game/admin",
     "game/alphalabs1", "game/alphalabs2", "game/alphalabs3", "game/alphalabs4",
     "game/enpro", "game/commoutside", "game/comm1", "game/recycling1", "game/recycling2",
@@ -66,7 +73,7 @@ foreach ($Map in $Maps) {
     "--seconds", "$Seconds", "--frames-per-second", "$FramesPerSecond")
   if ($Dhewm3Extra) { foreach ($L in ($Dhewm3Extra -split ';')) { $CfgArgs += "--pre"; $CfgArgs += $L.Trim() } }
   & python @CfgArgs
-  $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath $SavePath +set r_fullscreen 0 +set r_mode 3 +set s_volume 0 +set g_skill 1 +map $Map +exec census_$Name.cfg"
+  $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath $SavePath +set r_fullscreen 0 +set r_mode 3 +set s_volume 0 +set g_skill 1$(if ($Game) { " +set fs_game $Game" }) +map $Map +exec census_$Name.cfg"
   $P = Start-Process $Dhewm3 -ArgumentList $Arguments -WorkingDirectory (Split-Path $Dhewm3) -PassThru
   if (-not $P.WaitForExit($TimeoutSeconds * 1000)) { Stop-Process $P -Force; Write-Host "$Map : dhewm3 timeout" }
   if (-not (Test-Path $DhewmLog)) { Write-Host "$Map : no dhewm3 log"; continue }
@@ -80,6 +87,7 @@ foreach ($Map in $Maps) {
   if ($Extra) { $Demo += "$Extra," }
   $Demo += "WT:$Time,O:census $PortFile,W:0.5,Q"
   $Arguments = "--minimized --mute --autotest $Map `"$OutFull\$Name`" --demo `"$Demo`" -basepath `"$BasePath`""
+  if ($Game) { $Arguments += " -game $Game" }
   $P = Start-Process $Exe -ArgumentList $Arguments -PassThru
   if (-not $P.WaitForExit($TimeoutSeconds * 1000)) { Stop-Process $P -Force; Write-Host "$Map : port timeout" }
   Copy-Item (Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log") (Join-Path $OutFull "${Name}_port.log")

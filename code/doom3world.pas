@@ -249,6 +249,10 @@ type
     { its sound key last played (snd_pain_small, snd_death...), for tests }
     LastSound: String;
     Radius, Height: Single;
+    { where it was at the last trigger touches, and whether it moved since:
+      an AI touches triggers only when it moved (idAI::AnimMove) }
+    TouchPos: TVector3;
+    TouchPosSet, Moved: Boolean;
     { "trigger" "1": doesn't wake up on sight, only when triggered (no
       triggers yet) or hurt }
     Dormant: Boolean;
@@ -354,6 +358,38 @@ type
     { "flashlight_trigger" (trigger_flashlight): the flashlight's beam
       touches it, not the player (CONTENTS_FLASHLIGHT_TRIGGER) }
     Flashlight: Boolean;
+    { The boxes of its brushes (CGE coordinates), when it has several:
+      Doom 3 touches the brushes, not their bounds, so a frame of thin
+      brushes around a cage (erebus3's start elevator) fires only for a
+      player crossing it, not for one standing inside. Empty: Box alone.
+      PartsBase: as BoxBase, at bind time. }
+    Parts, PartsBase: array of TBox3D;
+    { Placed: moved by its master since the bind, by Placement (from
+      BoxBase and PartsBase); touches are tested in that frame, as the
+      turned box's bounds would be bigger than the volume (phobos1's
+      trigger_once_108 riding the monorail around the bends would take in
+      the player 118 units ahead of it) }
+    Placed: Boolean;
+    Placement, PlacementInv: TMatrix4;
+    { trigger_entityname (idTrigger_EntityName): only the entity of this
+      name touches it (lowercase; empty: the player) }
+    EntityName: String;
+    { idTrigger_Multi's touchClient / touchOther: the player touches it
+      (not "noClient"), other entities do ("noClient" or "anyTouch":
+      activators, moving monsters; phobos1's monorail activator opens
+      trigger_once_72's door) }
+    TouchClient, TouchOther: Boolean;
+    { Whether B collides with the volume (a brush's box). }
+    function Touches(const B: TBox3D): Boolean;
+    function ContainsPoint(const P: TVector3): Boolean;
+    { Where a ray from Origin along Dir enters the volume. }
+    function TryRayEntrance(out Hit: TVector3; const Origin, Dir: TVector3): Boolean;
+    { The middle of the volume's floor, where a walk touches it: the
+      biggest brush's (CGE coordinates). }
+    function TouchGoal: TVector3;
+    { Moves the parts by Matrix (from the parts at bind time when
+      FromBase). }
+    procedure TransformParts(const Matrix: TMatrix4; const FromBase: Boolean);
   end;
 
   { An entity bound to a mover ("bind"): it keeps its placement relative
@@ -931,6 +967,14 @@ type
       MasterStart, LastMaster, Matrix0: TMatrix4;
       Location0: TVector3;
     end;
+    { other entities without a scene bound to a mover (func_activator,
+      targets...): where they are is the master's movement since the bind
+      applied to their origin (EntityOriginNow) }
+    FPointBindings: array of record
+      Entity: TD3MapEntity;
+      Master: TCastleTransform;
+      MasterStartInv: TMatrix4;
+    end;
     FMonsters: specialize TObjectList<TD3Monster>;
     FSpeakers: specialize TObjectList<TD3Speaker>;
     { fadeSound fades of script sounds (FScriptSounds keys) }
@@ -990,6 +1034,11 @@ type
     FFadeFrom, FFadeTo: TVector4;
     FFadeStart, FFadeTime: Single;
     FTeleportPending: Boolean;
+    { a teleport with "visualEffect" seconds through its "visualView"
+      camera (idPlayerStart::TeleportPlayer's private camera view), then
+      the exit (idPlayer::Event_ExitTeleporter) }
+    FTeleportExit, FTeleportView: TD3MapEntity;
+    FTeleportExitTime: Single;
     FTeleportPos: TVector3;
     FTeleportYaw: Single;
     FLightFades: specialize TList<TD3LightFade>;
@@ -1200,6 +1249,8 @@ type
     { lights broken by a trigger ("break") or damage (idLight::BecomeBroken) }
     FBrokenLights: TStringList;
     { movers with a "damage" key, found at the first update after a spawn }
+    FRideFrom: TCastleTransform;
+    FRideLocal, FRideEye: TVector3;
     FCrushers: array of TD3Crusher;
     FCrushersFound: Boolean;
     FDecals: TD3DecalSystem;
@@ -1213,6 +1264,15 @@ type
     FObjectiveNotice, FObjectiveNoticeTitle, FObjectiveNoticeText: String;
     FObjectiveNoticeTime: Single;
     FObjectiveNoticePos: TVector3;
+    { objective entities to remove (idObjective::Event_GetPlayerPos and
+      Event_HideObjective): the player's place 2 s after the trigger, then
+      removed once the player is 64 units from it }
+    FObjectiveRemovals: array of record
+      Entity: TD3MapEntity;
+      Time: Single;
+      Pos: TVector3;
+      PosSet: Boolean;
+    end;
     FRadioUntil: Single;
     FRadioEntity: TD3MapEntity;
     FFovFrom, FFovTo, FFovStart, FFovTime: Single;
@@ -1336,7 +1396,7 @@ type
     procedure FireTrigger(const T: TD3Trigger);
     procedure ActivateTargetsNow(const E: TD3MapEntity);
     procedure Unsupported(const What: String);
-    procedure UpdateTriggers(const Feet: TVector3);
+    procedure UpdateTriggers(const AFeet: TVector3);
     procedure UpdateFlashlightTriggers(const Eye: TVector3);
     procedure SpawnBindings;
     procedure SpreadLocations;
@@ -1495,7 +1555,11 @@ type
     procedure RadiusDamage(const Position, Back: TVector3; const Damage: Integer;
       const Radius: Single; const Owner: String; const SplashDefName: String = '');
     procedure ActorDamaged(const A: TD3Actor; const Killed, Pain: Boolean);
-    function ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean): Boolean;
+    { KnownEnemy: the player is already its enemy, so notarget doesn't hide
+      it (notarget only keeps monsters from finding the player:
+      idAI::ReactionTo) }
+    function ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean;
+      const KnownEnemy: Boolean = False): Boolean;
     function StepTowards(const From, Step: TVector3; const Radius, Height: Single): TVector3;
     { a flying move (no floor following): each axis of Step that isn't
       blocked; Blocked when one was. CGE coordinates, From is the feet. }
@@ -1515,6 +1579,7 @@ type
     procedure UpdateAnimated;
     procedure StartCamera(const E: TD3MapEntity);
     procedure StopCamera;
+    procedure UpdateTeleportExit;
     procedure UpdateCamera;
     procedure StartFade(const Target: TVector4; const Seconds: Single);
     procedure FadeLight(const Light: Integer; const Target, Seconds: Single);
@@ -1867,6 +1932,8 @@ type
     procedure RelayActivated(const E: TD3MapEntity; const DefaultWait: Single);
     { The map entity with this name, nil if none. }
     function FindEntity(const AName: String): TD3MapEntity;
+    { Whether the entity of this name was removed (its census state). }
+    function EntityRemoved(const AName: String): Boolean;
     { The light a script spawned with this name, nil when none. }
     function ScriptLightOf(const AName: String): TD3ScriptLight;
     { For TD3GameScriptHost: scripts' entity handles and events. }
@@ -1970,6 +2037,7 @@ type
     function Objective(const I: Integer): TD3Objective;
     property MissionObjective: String read FMissionObjective;
     procedure GiveObjective(const Title, Text, Screenshot: String);
+    procedure AddObjectiveRemoval(const E: TD3MapEntity);
     procedure CompleteObjective(const Title, Text: String);
     { The notice on the HUD: 'New Objective' / 'Objective Complete' with
       its title and text, until the player walks 64 units (2 s later). }
@@ -2301,10 +2369,23 @@ type
     { T (from RideTransform) is still a mover (only compares pointers: T
       may be freed meanwhile) }
     function IsRideTransform(const T: TCastleTransform): Boolean;
+    { Whether the mover T carries the player standing on it by Delta in
+      a frame (CGE coordinates, the eye at Eye before it): up to 200,
+      or more when T is still under the eye moved by Delta. Doom 3
+      pushes the player with whatever the mover's physics does (phobos1's
+      monorail starts its spline 524 units ahead, the player on it);
+      a mover put somewhere else under the player isn't under it then. }
+    function RideCarries(const T: TCastleTransform; const Eye, Delta: TVector3): Boolean;
     { the view carried the player by Delta (CGE space) on a mover: not the
       player's own move, so riding a lift down isn't a fall (hellhole's start
       lift, 645 down, killed with damage_fatalfall) }
     procedure PlayerCarried(const Delta: TVector3);
+    { Set by the view before Update: the mover the player stands on (nil:
+      none) and the eye's place on it, so the trigger touches see the player
+      carried along (the view moves the eye only after Update; at 0.5 s a
+      frame phobos1's monorail carried its trigger_once_108 past the eye
+      left behind) }
+    procedure SetPlayerRide(const T: TCastleTransform; const Local, Eye: TVector3);
     property OnMessage: TD3MessageEvent read FOnMessage write FOnMessage;
   end;
 
@@ -2392,6 +2473,126 @@ const
   FlashlightChargeTime = 3.0;
   FlashlightMinActivate = 0.25;
   FlashlightFlickerChance = 0.1;
+
+{ TD3Trigger }
+
+function TD3Trigger.Touches(const B: TBox3D): Boolean;
+
+  function TouchesBoxes(const Whole: TBox3D; const Ps: array of TBox3D; const BB: TBox3D): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := Whole.Collision(BB);
+    if Result and (Length(Ps) > 0) then
+    begin
+      for I := 0 to High(Ps) do
+        if Ps[I].Collision(BB) then
+          Exit(True);
+      Result := False;
+    end;
+  end;
+
+begin
+  if not Box.Collision(B) then
+    Exit(False);
+  if Placed then
+    Result := TouchesBoxes(BoxBase, PartsBase, B.Transform(PlacementInv))
+  else
+    Result := TouchesBoxes(Box, Parts, B);
+end;
+
+function TD3Trigger.ContainsPoint(const P: TVector3): Boolean;
+
+  function InBoxes(const Whole: TBox3D; const Ps: array of TBox3D; const PP: TVector3): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := Whole.Contains(PP);
+    if Result and (Length(Ps) > 0) then
+    begin
+      for I := 0 to High(Ps) do
+        if Ps[I].Contains(PP) then
+          Exit(True);
+      Result := False;
+    end;
+  end;
+
+begin
+  if Placed then
+    Result := InBoxes(BoxBase, PartsBase, PlacementInv.MultPoint(P))
+  else
+    Result := InBoxes(Box, Parts, P);
+end;
+
+function TD3Trigger.TryRayEntrance(out Hit: TVector3; const Origin, Dir: TVector3): Boolean;
+
+  function RayBoxes(out HitB: TVector3; const Whole: TBox3D; const Ps: array of TBox3D;
+    const O, D: TVector3): Boolean;
+  var
+    I: Integer;
+    H: TVector3;
+  begin
+    if Length(Ps) = 0 then
+      Exit(Whole.TryRayEntrance(HitB, O, D));
+    Result := False;
+    HitB := TVector3.Zero;
+    for I := 0 to High(Ps) do
+      if Ps[I].TryRayEntrance(H, O, D) and
+         ((not Result) or (PointsDistance(O, H) < PointsDistance(O, HitB))) then
+      begin
+        HitB := H;
+        Result := True;
+      end;
+  end;
+
+begin
+  if Placed then
+  begin
+    Result := RayBoxes(Hit, BoxBase, PartsBase, PlacementInv.MultPoint(Origin),
+      PlacementInv.MultDirection(Dir));
+    if Result then
+      Hit := Placement.MultPoint(Hit);
+  end else
+    Result := RayBoxes(Hit, Box, Parts, Origin, Dir);
+end;
+
+function TD3Trigger.TouchGoal: TVector3;
+
+  function BoxVolume(const B: TBox3D): Single;
+  begin
+    Result := B.SizeX * B.SizeY * B.SizeZ;
+  end;
+
+var
+  I, Best: Integer;
+  B: TBox3D;
+begin
+  B := Box;
+  if Length(Parts) > 0 then
+  begin
+    Best := 0;
+    for I := 1 to High(Parts) do
+      if BoxVolume(Parts[I]) > BoxVolume(Parts[Best]) then
+        Best := I;
+    B := Parts[Best];
+  end;
+  Result := B.Center;
+  Result.Y := B.Data[0].Y;
+end;
+
+procedure TD3Trigger.TransformParts(const Matrix: TMatrix4; const FromBase: Boolean);
+var
+  I: Integer;
+begin
+  if FromBase then
+  begin
+    SetLength(Parts, Length(PartsBase));
+    for I := 0 to High(PartsBase) do
+      Parts[I] := PartsBase[I].Transform(Matrix);
+  end else
+    for I := 0 to High(Parts) do
+      Parts[I] := Parts[I].Transform(Matrix);
+end;
 
 { TD3Mover }
 
@@ -2874,6 +3075,7 @@ begin
   FPending.Clear;
   FBindings.Clear;
   FLightBindings := nil;
+  FPointBindings := nil;
   FCounts.Clear;
   FRelayNext.Clear;
   FStateSwitch := nil;
@@ -2882,6 +3084,7 @@ begin
   FBrokenLights.Clear;
   SetLength(FCrushers, 0);
   FCrushersFound := False;
+  FRideFrom := nil;
   FUnsupported.Clear;
   FOneShotSeen.Clear;
   FActors.Clear;
@@ -2907,6 +3110,8 @@ begin
   FFadeTo := Vector4(0, 0, 0, 0);
   FFadeTime := 0;
   FTeleportPending := False;
+  FTeleportExit := nil;
+  FTeleportView := nil;
   FLightFades.Clear;
   FAnimated.Clear;
   { before the VM goes (it owns the actors' threads) }
@@ -2934,6 +3139,7 @@ begin
   FTipTitle := '';
   FTipText := '';
   FObjectiveNotice := '';
+  FObjectiveRemovals := nil;
   FRadioUntil := 0;
   FRadioEntity := nil;
   FFovTo := 0;
@@ -7535,7 +7741,7 @@ begin
         SpawnSpeaker(E)
       else
       if (Cls = 'trigger_once') or (Cls = 'trigger_multiple') or (Cls = 'trigger_hurt') or
-         (Cls = 'trigger_flashlight') then
+         (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') then
         SpawnTrigger(E)
       else
       if E.Value('spawnclass') = 'idCombatNode' then
@@ -7604,6 +7810,12 @@ begin
     Result.Radius := Max(8, ME.Entity.VectorValue('maxs', Vector3(20, 20, 36)).X);
   Result.Yaw := ME.Entity.Angle;
   Result.Dormant := ME.Entity.BoolValue('trigger');
+  { hidden until triggered: posed at its anim's "frame", not played (its
+    frame commands would fire now: phobos2's hunter intro starts the
+    plasma jets and fires trigger_once_36 on its first frame) }
+  if (ME.Entity.Value('anim') <> '') and ME.Entity.BoolValue('hide') then
+    ME.Instance.SetFrame(ME.Entity.Value('anim'), Max(1, ME.Entity.IntValue('frame', 1)))
+  else
   if ME.Entity.Value('anim') <> '' then
     ME.Instance.PlayAnim(ME.Entity.Value('anim'));
   FMonsters.Add(Result);
@@ -7614,8 +7826,8 @@ var
   T: TD3Trigger;
   Model: TD3CollisionModel;
   Rot: TMatrix3;
-  V, W, BoxMin, BoxMax: TVector3;
-  I, J: Integer;
+  V, W, BoxMin, BoxMax, BMin, BMax: TVector3;
+  I, J, K: Integer;
   DamageDef: TStringList;
 begin
   { the volume: the entity's collision model (brush triggers), placed at
@@ -7647,6 +7859,33 @@ begin
   T := TD3Trigger.Create;
   T.Entity := E;
   T.Box := Box3D(BoxMin, BoxMax);
+  { several brushes: each one's box (rotated, its corners' bounds) }
+  if Length(Model.Brushes) > 1 then
+  begin
+    SetLength(T.Parts, Length(Model.Brushes));
+    for I := 0 to High(Model.Brushes) do
+    begin
+      BMin := Vector3(MaxSingle, MaxSingle, MaxSingle);
+      BMax := -BMin;
+      for K := 0 to 7 do
+      begin
+        V := Vector3(
+          Iff(K and 1 = 0, Model.Brushes[I].Mins.X, Model.Brushes[I].Maxs.X),
+          Iff(K and 2 = 0, Model.Brushes[I].Mins.Y, Model.Brushes[I].Maxs.Y),
+          Iff(K and 4 = 0, Model.Brushes[I].Mins.Z, Model.Brushes[I].Maxs.Z));
+        W := D3ToCge(E.Origin + Vector3(
+          V.X * Rot.Data[0, 0] + V.Y * Rot.Data[1, 0] + V.Z * Rot.Data[2, 0],
+          V.X * Rot.Data[0, 1] + V.Y * Rot.Data[1, 1] + V.Z * Rot.Data[2, 1],
+          V.X * Rot.Data[0, 2] + V.Y * Rot.Data[1, 2] + V.Z * Rot.Data[2, 2]));
+        for J := 0 to 2 do
+        begin
+          BMin.Data[J] := Min(BMin.Data[J], W.Data[J]);
+          BMax.Data[J] := Max(BMax.Data[J], W.Data[J]);
+        end;
+      end;
+      T.Parts[I] := Box3D(BMin, BMax);
+    end;
+  end;
   if SameText(E.ClassName_, 'trigger_once') then
     T.Kind := tkOnce
   else
@@ -7671,8 +7910,18 @@ begin
   end;
   T.WaitingForActivation := E.BoolValue('triggerFirst');
   T.NoTouch := E.BoolValue('noTouch');
+  if SameText(E.ClassName_, 'trigger_entityname') then
+    T.EntityName := LowerCase(E.Value('entityname', 'player1'));
+  { idTrigger_Multi::Spawn }
+  T.TouchClient := E.BoolValue('anyTouch') or not E.BoolValue('noClient');
+  T.TouchOther := E.BoolValue('anyTouch') or E.BoolValue('noClient');
   T.Flashlight := E.BoolValue('flashlight_trigger', SameText(E.ClassName_, 'trigger_flashlight'));
   FTriggers.Add(T);
+end;
+
+function TD3Game.EntityRemoved(const AName: String): Boolean;
+begin
+  Result := FRemovedNames.IndexOf(LowerCase(AName)) >= 0;
 end;
 
 function TD3Game.FindEntity(const AName: String): TD3MapEntity;
@@ -7929,6 +8178,7 @@ var
   Em: TD3EmitterEntity;
   GS: TD3GuiSurface;
   F: TD3Fx;
+  View: TD3MapEntity;
 begin
   Inc(ActivationCount);
   { not spawned at this skill (the map's hard-only monsters): nothing to do }
@@ -8048,7 +8298,23 @@ begin
   end;
   if SpawnClass = 'idPlayerStart' then
   begin
-    { idPlayerStart::Event_TeleportPlayer }
+    { idPlayerStart::Event_TeleportPlayer; with "visualEffect" and a
+      "visualView" camera, that view for so many seconds first (the
+      player held where it is: Doom 3 puts it at the camera), then the exit
+      with a push of "push" units a second along its angle (deltax's and
+      delta3's teleporters) }
+    View := FindEntity(E.Value('visualView'));
+    if (E.FloatValue('visualEffect', 0) > 0) and (View <> nil) and
+       (View.Value('spawnclass') = 'idCameraView') and (FCameraEntity = nil) then
+    begin
+      FTeleportExit := E;
+      FTeleportView := View;
+      FTeleportExitTime := FTime + E.FloatValue('visualEffect', 0);
+      StartCamera(View);
+      WritelnLog('Doom3World', 'Teleport to %s through the view %s (%.1f s)',
+        [E.Name, View.Name, E.FloatValue('visualEffect', 0)]);
+      Exit;
+    end;
     FTeleportPending := True;
     FTeleportPos := D3ToCge(E.Origin);
     FTeleportYaw := E.Angle;
@@ -8078,11 +8344,15 @@ begin
   end;
 
   if (Cls = 'trigger_once') or (Cls = 'trigger_multiple') or (Cls = 'trigger_hurt') or
-     (Cls = 'trigger_flashlight') then
+     (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') then
   begin
     for Trig in FTriggers do
       if Trig.Entity = E then
       begin
+        { idTrigger_EntityName::Event_Trigger: only its entity activates
+          it (the activator here is the player) }
+        if (Trig.EntityName <> '') and (Trig.EntityName <> 'player1') then
+          Exit;
         if Trig.Kind = tkHurt then
           Trig.Disabled := not Trig.Disabled { switched on / off }
         else
@@ -8185,6 +8455,12 @@ begin
       one's script runs at once, so it doesn't start its anim or show
       itself a frame late }
     FindActor(EntityHandle(E)).SetFlag('AI_ACTIVATED', 1);
+    { idAI::Activate: the player (the activator, or the local player) is
+      its enemy when it would attack on activation (idAI::ReactionTo:
+      another team, also under notarget; deltax's bernie, woken by the
+      trigger the player is teleported onto, goes for the player) }
+    if D3IsMonster(E) and not PlayerDead then
+      FindActor(EntityHandle(E)).HasEnemy := True;
     if E.BoolValue('cinematic') then
       FScript.UpdateThread(FindActor(EntityHandle(E)).Main, FTime);
     Exit;
@@ -8275,8 +8551,9 @@ begin
     Unsupported('activating ' + Cls);
 end;
 
-procedure TD3Game.UpdateTriggers(const Feet: TVector3);
+procedure TD3Game.UpdateTriggers(const AFeet: TVector3);
 var
+  Feet, Delta: TVector3;
   PlayerBox: TBox3D;
   T: TD3Trigger;
   Mon: TD3Monster;
@@ -8284,6 +8561,15 @@ var
   P: TD3PendingTargets;
   I: Integer;
 begin
+  { the player carried by the mover it stands on (where the view puts it
+    after this update; a bigger step is a teleport) }
+  Feet := AFeet;
+  if (FRideFrom <> nil) and IsRideTransform(FRideFrom) then
+  begin
+    Delta := FRideFrom.LocalToWorld(FRideLocal) - FRideEye;
+    if RideCarries(FRideFrom, FRideEye, Delta) then
+      Feet := Feet + Delta;
+  end;
   { touches }
   if not PlayerDead then
   begin
@@ -8295,7 +8581,9 @@ begin
       Feet + Vector3(PlayerRadius, PlayerBodyHeight, PlayerRadius));
     for T in FTriggers do
       if (not T.Disabled) and (not T.NoTouch) and (not T.WaitingForActivation) and
-         (not T.Flashlight) and (FTime >= T.NextTime) and T.Box.Collision(PlayerBox) then
+         (not T.Flashlight) and ((T.EntityName = '') or (T.EntityName = 'player1')) and
+         (T.TouchClient or (T.Kind = tkHurt) or (T.EntityName <> '')) and
+         (FTime >= T.NextTime) and T.Touches(PlayerBox) then
       begin
         if T.Kind = tkHurt then
         begin
@@ -8306,6 +8594,41 @@ begin
           FireTrigger(T);
       end;
   end;
+  { which monsters moved since the last frame: only they touch triggers }
+  for Mon in FMonsters do
+  begin
+    Mon.Moved := (not Mon.TouchPosSet) or (PointsDistance(Mon.Position, Mon.TouchPos) > 0.01);
+    Mon.TouchPos := Mon.Position;
+    Mon.TouchPosSet := True;
+  end;
+  { trigger_entityname: the monster of its name touches it when it moves
+    (idAI::AnimMove's TouchTriggers; erebus2's fake vulgars run into the
+    one that removes them) }
+  for T in FTriggers do
+    if (T.EntityName <> '') and (T.EntityName <> 'player1') and (not T.Disabled) and (not T.NoTouch) and
+       (not T.WaitingForActivation) and (FTime >= T.NextTime) then
+      for Mon in FMonsters do
+        if (Mon.State <> msDead) and SameText(Mon.Model.Entity.Name, T.EntityName) and
+           Mon.Model.Holder.Exists and not Mon.Model.Dormant and Mon.Moved and
+           T.Touches(Box3D(Mon.Position - Vector3(Mon.Radius, 0, Mon.Radius),
+             Mon.Position + Vector3(Mon.Radius, Mon.Height, Mon.Radius))) then
+        begin
+          FireTrigger(T);
+          Break;
+        end;
+  { triggers that other entities touch ("noClient", "anyTouch"): the
+    monsters that moved }
+  for T in FTriggers do
+    if T.TouchOther and (T.Kind <> tkHurt) and (T.EntityName = '') and (not T.Disabled) and
+       (not T.NoTouch) and (not T.WaitingForActivation) and (not T.Flashlight) and (FTime >= T.NextTime) then
+      for Mon in FMonsters do
+        if (Mon.State <> msDead) and Mon.Moved and Mon.Model.Holder.Exists and not Mon.Model.Dormant and
+           T.Touches(Box3D(Mon.Position - Vector3(Mon.Radius, 0, Mon.Radius),
+             Mon.Position + Vector3(Mon.Radius, Mon.Height, Mon.Radius))) then
+        begin
+          FireTrigger(T);
+          Break;
+        end;
   { trigger_hurt hurts the monsters in it too (every entity that takes
     damage; one next time for all of them, like Doom 3) }
   for T in FTriggers do
@@ -8313,9 +8636,12 @@ begin
       for Mon in FMonsters do
         { dormant monsters, and ones the player never saw, don't think
           (idAI::Think, idEntity::DoDormantTests), so they touch nothing
-          (comm1's waiting cacodemons in a hurt volume) }
+          (comm1's waiting cacodemons in a hurt volume); one that stands
+          still touches nothing either (idAI::AnimMove: phobos2's
+          cinematic dummy in the hunter's arena) }
         if (Mon.State <> msDead) and Mon.Model.Holder.Exists and Mon.Model.Awakened and not Mon.Model.Dormant and
-           T.Box.Collision(Box3D(Mon.Position - Vector3(Mon.Radius, 0, Mon.Radius),
+           Mon.Moved and
+           T.Touches(Box3D(Mon.Position - Vector3(Mon.Radius, 0, Mon.Radius),
              Mon.Position + Vector3(Mon.Radius, Mon.Height, Mon.Radius))) then
         begin
           T.NextTime := FTime + T.Wait;
@@ -8404,10 +8730,10 @@ begin
   for T in FTriggers do
     if T.Flashlight and (not T.Disabled) and (not T.NoTouch) and
        (not T.WaitingForActivation) and (FTime >= T.NextTime) and
-       T.Box.TryRayEntrance(Hit, Eye, Dir) then
+       T.TryRayEntrance(Hit, Eye, Dir) then
     begin
       BoxDist := PointsDistance(Eye, Hit);
-      if T.Box.Contains(Eye) then
+      if T.ContainsPoint(Eye) then
         BoxDist := 0;
       if BoxDist > BeamRange then
         Continue;
@@ -8668,6 +8994,7 @@ begin
   UpdatePowerUps;
   UpdateStamina(SecondsPassed);
   UpdateCamera;
+  UpdateTeleportExit;
   UpdateLightFades;
   UpdateAnimated;
   Part(3);
@@ -10703,7 +11030,7 @@ begin
     { chasing the player: the goal follows it, done within melee range }
     if A.ChaseEnemy then
     begin
-      if not A.HasEnemy or NoTarget or PlayerDead then
+      if not A.HasEnemy or PlayerDead then
       begin
         A.ChaseEnemy := False;
         A.Moving := False;
@@ -10778,8 +11105,10 @@ begin
     { what it knows of its enemy }
     if A.HasEnemy then
     begin
-      A.SetFlag('AI_ENEMY_VISIBLE', Ord(ActorCanSeePlayer(A, False)));
-      A.SetFlag('AI_ENEMY_IN_FOV', Ord(ActorCanSeePlayer(A, True)));
+      { its enemy, seen also under notarget (deltax's bernie, woken by a
+        trigger, stays in combat) }
+      A.SetFlag('AI_ENEMY_VISIBLE', Ord(ActorCanSeePlayer(A, False, True)));
+      A.SetFlag('AI_ENEMY_IN_FOV', Ord(ActorCanSeePlayer(A, True, True)));
       A.SetFlag('AI_ENEMY_DEAD', Ord(PlayerDead));
     end else
     begin
@@ -10985,12 +11314,19 @@ end;
 function TD3Game.EntityOriginNow(const E: TD3MapEntity): TVector3;
 var
   T: TCastleTransform;
+  I: Integer;
 begin
   T := TransformOf(E.Name);
   if T <> nil then
-    Result := CgeToD3(T.WorldTranslation)
-  else
-    Result := E.Origin;
+    Exit(CgeToD3(T.WorldTranslation));
+  Result := E.Origin;
+  for I := 0 to High(FPointBindings) do
+    if FPointBindings[I].Entity = E then
+    begin
+      Result := CgeToD3((FPointBindings[I].Master.Transform * FPointBindings[I].MasterStartInv).
+        MultPoint(D3ToCge(E.Origin)));
+      Exit;
+    end;
 end;
 
 procedure TD3Game.SetFuncPortal(const E: TD3MapEntity; const Blocked: Boolean);
@@ -12024,10 +12360,10 @@ begin
             end;
       { the first touch trigger among them }
       for T in FTriggers do
-        if (Wanted.IndexOf(T.Entity.Name) >= 0) and not T.NoTouch and not T.Flashlight then
+        if (Wanted.IndexOf(T.Entity.Name) >= 0) and not T.NoTouch and not T.Flashlight and
+           ((T.EntityName = '') or (T.EntityName = 'player1')) then
         begin
-          Goal := CgeToD3(T.Box.Center);
-          Goal.Z := CgeToD3(T.Box.Data[0]).Z;
+          Goal := CgeToD3(T.TouchGoal);
           GoalName := T.Entity.Name;
           Exit;
         end;
@@ -12338,6 +12674,20 @@ begin
   WritelnLog('Doom3World', 'New objective: %s (%s)', [Title, Text]);
 end;
 
+procedure TD3Game.AddObjectiveRemoval(const E: TD3MapEntity);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FObjectiveRemovals) do
+    if FObjectiveRemovals[I].Entity = E then
+      Exit;
+  I := Length(FObjectiveRemovals);
+  SetLength(FObjectiveRemovals, I + 1);
+  FObjectiveRemovals[I].Entity := E;
+  FObjectiveRemovals[I].Time := FTime + 2;
+  FObjectiveRemovals[I].PosSet := False;
+end;
+
 procedure TD3Game.CompleteObjective(const Title, Text: String);
 var
   I: Integer;
@@ -12470,12 +12820,16 @@ begin
     WritelnLog('Doom3World', 'Mission objective: %s', [FMissionObjective]);
   end else
   if IsClass('item_objective', 'idObjective') then
+  begin
     GiveObjective(LangString(E.Value('objectivetitle')), LangString(E.Value('objectivetext')),
-      E.Value('screenshot'))
-  else
+      E.Value('screenshot'));
+    AddObjectiveRemoval(E);
+  end else
   if IsClass('item_objectivecomplete', 'idObjectiveComplete') then
-    CompleteObjective(LangString(E.Value('objectivetitle')), LangString(E.Value('objectivetext')))
-  else
+  begin
+    CompleteObjective(LangString(E.Value('objectivetitle')), LangString(E.Value('objectivetext')));
+    AddObjectiveRemoval(E);
+  end else
   if IsClass('func_radiochatter', 'idFuncRadioChatter') then
   begin
     { idFuncRadioChatter: the sound at the player, the HUD's radio for
@@ -13171,6 +13525,22 @@ begin
     FObjectiveNotice := '';
     WritelnLog('Doom3World', 'Objective notice hidden');
   end;
+  for I := High(FObjectiveRemovals) downto 0 do
+    if FTime >= FObjectiveRemovals[I].Time then
+    begin
+      if not FObjectiveRemovals[I].PosSet then
+      begin
+        FObjectiveRemovals[I].Pos := PlayerFeet;
+        FObjectiveRemovals[I].PosSet := True;
+      end else
+      if PointsDistance(PlayerFeet, FObjectiveRemovals[I].Pos) > 64 then
+      begin
+        E := FObjectiveRemovals[I].Entity;
+        Delete(FObjectiveRemovals, I, 1);
+        if not EntityRemoved(E.Name) then
+          RemoveEntity(E);
+      end;
+    end;
   { the radio chatter ends: the entity's targets }
   if (FRadioUntil > 0) and (FTime >= FRadioUntil) then
   begin
@@ -13994,13 +14364,14 @@ begin
   UpdateProjectileLights;
 end;
 
-function TD3Game.ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean): Boolean;
+function TD3Game.ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean;
+  const KnownEnemy: Boolean): Boolean;
 var
   Eye, ToPlayer: TVector3;
   Angle: Single;
 begin
   Result := False;
-  if NoTarget or PlayerDead or not A.Model.Holder.Exists then
+  if (NoTarget and not KnownEnemy) or PlayerDead or not A.Model.Holder.Exists then
     Exit;
   Eye := A.Model.Holder.Translation + Vector3(0, 64, 0);
   ToPlayer := FPlayerEye - Eye;
@@ -14431,6 +14802,27 @@ begin
     StartSkipping;
 end;
 
+procedure TD3Game.UpdateTeleportExit;
+var
+  E: TD3MapEntity;
+  Yaw: Single;
+begin
+  if (FTeleportExit = nil) or (FTime < FTeleportExitTime) then
+    Exit;
+  E := FTeleportExit;
+  FTeleportExit := nil;
+  if FCameraEntity = FTeleportView then
+    StopCamera;
+  FTeleportView := nil;
+  FTeleportPending := True;
+  FTeleportPos := D3ToCge(E.Origin);
+  FTeleportYaw := E.Angle;
+  Yaw := DegToRad(E.Angle);
+  FKnockVel := Vector3(Cos(Yaw), Sin(Yaw), 0) * E.FloatValue('push', 300);
+  FKnockAir := False;
+  WritelnLog('Doom3World', 'Teleport to %s (pushed %.0f units a second)', [E.Name, E.FloatValue('push', 300)]);
+end;
+
 procedure TD3Game.StopCamera;
 var
   E: TD3MapEntity;
@@ -14711,6 +15103,8 @@ begin
     Result := Result + Format('%s: %s, legs %s (%s), at %s%s', [A.Model.Entity.Name, A.StateName,
       A.Channels[2].StateName, A.Channels[2].AnimName, CgeToD3(A.Model.Holder.Translation).ToString,
       BoolToStr(A.Moving, ', moving', '')]);
+    if A.HasEnemy then
+      Result := Result + ', enemy player';
     if not A.LookAngles.IsZero then
       Result := Result + Format(', yaw %.0f, looks %.0f %.0f (focus %d for %.2f s)',
         [A.Yaw, A.LookAngles.X, A.LookAngles.Y, A.FocusTarget, A.FocusUntil - FTime]);
@@ -14910,6 +15304,13 @@ begin
     FPrevEye := FPrevEye + Delta;
 end;
 
+procedure TD3Game.SetPlayerRide(const T: TCastleTransform; const Local, Eye: TVector3);
+begin
+  FRideFrom := T;
+  FRideLocal := Local;
+  FRideEye := Eye;
+end;
+
 function TD3Game.IsRideTransform(const T: TCastleTransform): Boolean;
 var
   SM: TD3ScriptMover;
@@ -14924,6 +15325,27 @@ begin
     if (Mv.Brush <> nil) and (Mv.Brush.Scene = T) then
       Exit(True);
   Result := FindBinding(T) <> nil;
+end;
+
+function TD3Game.RideCarries(const T: TCastleTransform; const Eye, Delta: TVector3): Boolean;
+const
+  MaxStep = 200;
+  { below the feet that still counts as standing on it }
+  Reach = 24;
+var
+  Hit: TRayCollision;
+begin
+  if Delta.Length <= MaxStep then
+    Exit(True);
+  Result := False;
+  if (FMap = nil) or (FMap.World = nil) then
+    Exit;
+  Hit := FMap.World.WorldRay(Eye + Delta, Vector3(0, -1, 0));
+  try
+    Result := (Hit <> nil) and (Hit.Count > 0) and
+      (Hit.Distance <= EyeHeight + Reach) and
+      (RideTransform(Hit[0].Item) = T);
+  finally FreeAndNil(Hit) end;
 end;
 
 function TD3Game.RideTransform(const Item: TCastleTransform): TCastleTransform;
@@ -15040,6 +15462,7 @@ procedure TD3Game.SpawnBindings;
 var
   E: TD3MapEntity;
   N, BoundTriggers: Integer;
+  Inv: TMatrix4;
   T: TD3Trigger;
 begin
   if FMap.MapFile = nil then
@@ -15070,6 +15493,20 @@ begin
       FLightBindings[N].Matrix0 := FMap.Light(FLightBindings[N].Light).Matrix;
       FLightBindings[N].Location0 := FMap.Light(FLightBindings[N].Light).Location;
     end else
+    if (E.Value('bind') <> '') and (TransformOf(E.Name) = nil) then
+    begin
+      { an entity without a scene (phobos1's func_activator_1 rides the
+        monorail through its door triggers) }
+      if (TransformOf(E.Value('bind')) <> nil) and
+         TransformOf(E.Value('bind')).Transform.TryInverse(Inv) then
+      begin
+        N := Length(FPointBindings);
+        SetLength(FPointBindings, N + 1);
+        FPointBindings[N].Entity := E;
+        FPointBindings[N].Master := TransformOf(E.Value('bind'));
+        FPointBindings[N].MasterStartInv := Inv;
+      end;
+    end else
     if E.Value('bind') <> '' then
     begin
       { "bindToJoint" with "bind": at that joint of the master's model
@@ -15081,6 +15518,8 @@ begin
     end;
   if Length(FLightBindings) > 0 then
     WritelnLog('Doom3World', 'Lights bound to movers: %d', [Length(FLightBindings)]);
+  if Length(FPointBindings) > 0 then
+    WritelnLog('Doom3World', 'Entities without a scene bound to movers: %d', [Length(FPointBindings)]);
 end;
 
 function CompareBindingDepth(constref A, B: TD3Binding): Integer;
@@ -15127,6 +15566,8 @@ begin
       if Master <> nil then
       begin
         T.BoxBase := T.Box;
+        T.PartsBase := Copy(T.Parts);
+        T.Placed := False;
         T.MasterStart := TriggerMasterMatrix(T);
         T.LastMaster := T.MasterStart;
       end;
@@ -15164,7 +15605,12 @@ begin
         Continue;
       T.LastMaster := M;
       if T.MasterStart.TryInverse(Inv) then
+      begin
         T.Box := T.BoxBase.Transform(M * Inv);
+        T.TransformParts(M * Inv, True);
+        T.Placement := M * Inv;
+        T.Placed := T.Placement.TryInverse(T.PlacementInv);
+      end;
     end;
 end;
 

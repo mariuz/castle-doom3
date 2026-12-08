@@ -204,7 +204,7 @@ begin
     Feet - Vector3(PlayerRadius + Margin, Margin, PlayerRadius + Margin),
     Feet + Vector3(PlayerRadius + Margin, PlayerBodyHeight + Margin, PlayerRadius + Margin));
   for T in FTriggers do
-    if HurtTriggerCounts(T, MinDamage, Dormant) and T.Box.Collision(PlayerBox) then
+    if HurtTriggerCounts(T, MinDamage, Dormant) and T.Touches(PlayerBox) then
     begin
       What := T.Entity.Name;
       Exit(True);
@@ -226,7 +226,7 @@ begin
     Feet - Vector3(PlayerRadius + Margin, Margin, PlayerRadius + Margin),
     Feet + Vector3(PlayerRadius + Margin, PlayerBodyHeight + Margin, PlayerRadius + Margin));
   for T in FTriggers do
-    if HurtTriggerCounts(T, 1, Dormant) and T.Box.Collision(PlayerBox) then
+    if HurtTriggerCounts(T, 1, Dormant) and T.Touches(PlayerBox) then
     begin
       What := T.Entity.Name;
       Exit(True);
@@ -1057,6 +1057,9 @@ begin
           for T in FTriggers do
             if T.Entity.Name = Name then
             begin
+              { the parts moved as the box moved (a turn of the master
+                since the bind is lost for them) }
+              T.TransformParts(TranslationMatrix(LoadVec(Field(3)) - T.Box.Data[0]), False);
               T.Box := Box3D(LoadVec(Field(3)), LoadVec(Field(4)));
               if Field(2) = '' then
                 BindTrigger(T.Entity, nil)
