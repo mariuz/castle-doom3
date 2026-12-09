@@ -1627,8 +1627,9 @@ begin
         Result.AddChildren(CollisionShape(S));
       Continue;
     end;
-    { deform particle: its particles instead (TD3Game.SpawnParticleDeforms) }
-    if (M.Deform = 'particle') or (M.Deform = 'particle2') then
+    { deform particle: drawn like any surface, its particles added by
+      TD3Game.SpawnParticleDeforms (R_ParticleDeform keeps the surface) }
+    if ((M.Deform = 'particle') or (M.Deform = 'particle2')) and not D3DrawParticleDeformSurfaces then
       Continue;
     SetLength(Coords, Length(S.Positions));
     for I := 0 to High(S.Positions) do

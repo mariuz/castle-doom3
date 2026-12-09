@@ -98,6 +98,8 @@ type
     EntityDef: TStringList; { owned by Decls, may be nil }
     { "hide": built but not shown until triggered (idAI / idAnimated) }
     Hidden: Boolean;
+    { TD3Game looked for its "deform particle" meshes (the lost soul's fire) }
+    ParticleDeformsChecked: Boolean;
     { "def_head": the head, a separate md5 model following the body's
       "head_joint" (idActor::SetupHead) }
     HeadInstance: TD3Md5Instance;
@@ -208,7 +210,7 @@ type
   end;
 
   { A "deform particle" surface (R_ParticleDeform): its particles are
-    emitted from its triangles instead of drawing it. Doom 3 coordinates,
+    emitted from its triangles (the surface is drawn too). Doom 3 coordinates,
     the entity's model space (world for map areas). }
   TD3ParticleDeform = class
     Decl: String;
@@ -898,6 +900,8 @@ uses
   CastleComponentSerialize, CastleLog, CastleUtils, CastleStringUtils, CastleUriUtils,
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
   Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles, X3DFields;
+
+function BoxAreas(const Map: TDoom3Map; const Box: TBox3D): TD3IntArray; forward;
 
 var
   { the map being built has an info_portalsky: its portal sky surfaces are
@@ -1628,12 +1632,14 @@ begin
       else
         GuiUrl := GuiSurfaceUrl(M.GuiSurf, nil);
     end;
-    { deform particle / particle2: particles from its triangles instead of
-      the surface (R_ParticleDeform) }
+    { deform particle / particle2: particles from its triangles, and the
+      surface drawn too (R_ParticleDeform adds draw surfaces, it keeps the
+      surface's own) }
     if ((M.Deform = 'particle') or (M.Deform = 'particle2')) and (M.DeformTable <> '') then
     begin
       AddParticleDeform(Surf, M, Entity);
-      Continue;
+      if not D3DrawParticleDeformSurfaces then
+        Continue;
     end;
     { a remoteRenderMap stage renders its camera (the entity's
       cameraTarget) into its image, which GUIs show (security monitors);
@@ -3235,6 +3241,10 @@ begin
   for I := 0 to High(FAreaFogs) do
     FAreaFogs[I] := -1;
   SetLength(FFogAreas, Length(FFogBoxes));
+  { like any light, a fog light belongs to the areas its box reaches in
+    the BSP (R_CreateLightRefs); the surfaces' boxes below add more }
+  for I := 0 to High(FFogBoxes) do
+    FFogAreas[I] := BoxAreas(Self, FFogBoxes[I]);
   for I := 0 to FProc.ModelCount - 1 do
   begin
     M := FProc.Model(I);
@@ -3588,7 +3598,10 @@ begin
       FStaticGroupScenes[I].Visible := (FStaticGroupAreas[I] > High(FPortals.AreaVisible)) or
         FPortals.AreaVisible[FStaticGroupAreas[I]];
   for I := 0 to High(FFogScenes) do
-    FFogScenes[I].Visible := AnyAreaVisible(FPortals, FFogAreas[I]);
+    { a fog light in no area is never drawn (Doom 3 never adds it to a
+      view): hell1's red light_528, out in the void, showed as a red slab
+      through the map's gaps }
+    FFogScenes[I].Visible := (Length(FFogAreas[I]) > 0) and AnyAreaVisible(FPortals, FFogAreas[I]);
   for ME in FModels do
   begin
     Area := AreaAt(ME.Holder.Translation + Vector3(0, 32, 0));
@@ -5372,6 +5385,7 @@ var
   B: TD3BrushEntity;
   Overlays, Conditionals, Sprites, Glass, Haze, Reflections, MirrorsBefore, Tubes, Eyeballs: Integer;
   FogI, FogAreas: Integer;
+  FogOutside: String;
 begin
   ClearMap;
   if FMapName = '' then
@@ -5476,6 +5490,12 @@ begin
     WritelnLog('Doom3Level', 'Fog lights: %d (%s), %d areas fogged, %d surfaces (%d of %d entities; %d fog effects)',
       [Length(FFogBoxes), String.Join(' ', FFogNames), FogAreas, FFogShapeCount,
        FFogEntityCount, FMapFile.Entities.Count, Length(FFogNodes)]);
+    FogOutside := '';
+    for FogI := 0 to High(FFogAreas) do
+      if Length(FFogAreas[FogI]) = 0 then
+        FogOutside := FogOutside + ' ' + FFogNames[FogI];
+    if FogOutside <> '' then
+      WritelnLog('Doom3Level', 'Fog lights in no area (never drawn, like Doom 3):%s', [FogOutside]);
   end;
   if FMergedStaticCount > 0 then
     WritelnLog('Doom3Level', 'Static entities: %d merged into %d scenes (env CD3_MERGE_STATIC=0: a scene each)',
