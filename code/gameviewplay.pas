@@ -1470,6 +1470,7 @@ begin
   end;
   NormalMapsCompressed := 0;
   NormalMapsPlain := 0;
+  Layer2Shapes := 0;
   if not Map.LoadMap(AMapName) then
   begin
     Hud.ShowMessage('Cannot load map ' + AMapName, 6);
@@ -1477,6 +1478,8 @@ begin
     Exit;
   end;
   MapName := AMapName;
+  if Layer2Shapes > 0 then
+    WritelnLog('Doom3Level', 'Vertex blended materials: %d second interaction sets', [Layer2Shapes]);
   UpdateViewLightImages;
   FreeEnvProbes;
   FGame.Health := 100;

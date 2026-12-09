@@ -134,7 +134,21 @@ With fog on entities too (brush entities, static and md5 models whose box touche
 | hell | 19 | 7.6 | 12.4 | 19% | 7 | 2.6 | 17 | 2 |
 | hellhole | 6 | 12.4 | 17.6 | 8% | 4 | 1.6 | 5 | 5 |
 
-Left: hell's views 2 and 3 are about 40% darker here (7.6 against 13.5, 5.2 against 8.9); erebus5's view 3 (-7112 672.5 223.5, yaw 90) is brighter here (17.6 against 5.6).
+hell's views 2 and 3 were darker here: their rocks have vertex blended materials, whose second interaction set wasn't drawn. With it (`chocolate_fix6`, the same views):
+
+| Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| caverns2 | 8 | 14.1 | 14.7 | 20% | 3 | 1.8 | 8 | 2 |
+| erebus2 | 13 | 5.5 | 5.8 | 7% | 9 | 0.9 | 13 | 0 |
+| erebus5 | 17 | 24.9 | 23.6 | 13% | 10 | 2.6 | 13 | 2 |
+| erebus6 | 11 | 16.7 | 11.2 | 14% | 6 | 1.6 | 10 | 3 |
+| hell1 | 30 | 11.4 | 12.1 | 9% | 18 | 1.3 | 27 | 5 |
+| hell | 19 | 12.7 | 12.4 | 12% | 10 | 1.9 | 19 | 2 |
+| hellhole | 6 | 12.4 | 17.6 | 8% | 4 | 1.6 | 5 | 5 |
+| le_hell | 24 | 12.9 | 17.4 | 15% | 12 | 2.8 | 19 | 7 |
+| le_hell_post | 20 | 23.6 | 20.3 | 15% | 10 | 5.5 | 8 | 4 |
+
+erebus5's view 3 (-7112 672.5 223.5, yaw 90) is brighter here (17.6 against 5.6) because only the strongest light casts shadows here (`r_shadowLights 1`) and every light does there: with `O:r_shadowLights 8` the view matches. Measured 2026-12-09 (GTX 950, `perf` within one run): Mars City 1's start 19.0 ms a frame with 1 shadow light, 21.4 with 2, 22.5 with 4, 27.1 with 8; caverns1's start 16.8 to 19.8, 21.0, 22.2, 28.5.
 
 ## Fresh loads after item 31's fixes (2026-12-09)
 
