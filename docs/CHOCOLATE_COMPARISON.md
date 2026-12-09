@@ -207,6 +207,65 @@ erebus5's view 3 (-7112 672.5 223.5, yaw 90) is brighter here (17.6 against 5.6)
 
 Over 30% brighter here: alphalabs2 (20.1 against 11.6), cpu, erebus1, erebus2, erebus5, erebus6; over 30% darker: admin (19.8 against 26.5), delta3, deltax, hell, le_enpro2, le_exis2, le_hell. The worst median luma differences are hellhole (46%), erebus5 (45%, views inside walls), hell (39%), comm1 (36%), phobos4 (35%) and cpu (32%).
 
+## Fresh loads after the worst maps' fixes (2026-12-09)
+
+`tools/chocolate_refs.ps1 -Logs playthrough_bfg -Fresh -OutDir chocolate_fresh6` (about 40 minutes for the 47 maps), after the three worst maps' fixes (blend lights, no triggers in noclip, material names with an extension, masked beams), vertex blended materials and four shadow lights by default; the gun and the HUD are hidden in both engines' shots now (the 2026-12-09 table above still had ours). Against `chocolate_fresh5`: median luma difference 18% -> 13%, views within 15% of Chocolate DOOM-3-BFG's luma 318 -> 402, views under an image difference of 5 474 -> 559, median image difference 3.4 -> 2.7; the maps' median luma 17.7 against Chocolate DOOM-3-BFG's 17.0 (this port darker on 26 maps of 47). Biggest gains: erebus5 45% -> 6%, hellhole 46% -> 15%, hell 39% -> 16%, hell1 29% -> 6%, comm1 36% -> 15%, alphalabs2 30% -> 13%.
+
+Two maps got worse, from the references rather than this port: in enpro (14% -> 53%) Chocolate DOOM-3-BFG's views this run are somewhere else than its `setviewpos` put them in the last run (view 3: 27.8 -> 49.8 at the same place, view 4 29.4 -> 12.5), and this port's view 1 had a gray haze over it (luma 85; a run of that view alone: 30.9, against Chocolate DOOM-3-BFG's 31.8: a fade still running at that shot); deltax counts only 3 views and Chocolate DOOM-3-BFG's view 2 changed by itself (23.7 -> 6.0). phobos2's view 2 is brighter (20 -> 36, Chocolate DOOM-3-BFG 20.4) only because the gun no longer covers the middle of it.
+
+| Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| admin | 14 | 19.4 | 24.0 | 15% | 7 | 3.2 | 10 | 0 |
+| alphalabs1 | 15 | 9.1 | 13.9 | 5% | 11 | 2.3 | 13 | 3 |
+| alphalabs2 | 12 | 17.7 | 11.6 | 13% | 6 | 2.5 | 10 | 3 |
+| alphalabs3 | 8 | 18.9 | 19.0 | 4% | 7 | 2.2 | 7 | 3 |
+| alphalabs4 | 21 | 20.8 | 20.3 | 10% | 14 | 3.3 | 11 | 1 |
+| caverns1 | 19 | 24.0 | 20.6 | 12% | 11 | 1.6 | 17 | 4 |
+| caverns2 | 8 | 13.7 | 13.0 | 23% | 2 | 1.6 | 8 | 2 |
+| comm1 | 19 | 19.0 | 17.0 | 15% | 9 | 2.6 | 14 | 1 |
+| commoutside | 26 | 18.9 | 17.0 | 17% | 12 | 3.0 | 21 | 4 |
+| cpu | 13 | 10.8 | 8.9 | 21% | 5 | 2.3 | 10 | 2 |
+| cpuboss | 13 | 26.4 | 24.8 | 17% | 6 | 6.6 | 4 | 3 |
+| delta1 | 26 | 17.1 | 17.8 | 14% | 13 | 2.8 | 21 | 2 |
+| delta2a | 14 | 17.6 | 20.5 | 15% | 7 | 2.4 | 14 | 2 |
+| delta2b | 17 | 16.5 | 15.0 | 13% | 9 | 2.5 | 13 | 3 |
+| delta3 | 16 | 22.4 | 26.5 | 14% | 8 | 4.4 | 8 | 1 |
+| delta4 | 2 | 13.4 | 13.6 | 1% | 2 | 1.1 | 2 | 1 |
+| delta5 | 4 | 14.4 | 14.4 | 2% | 4 | 1.8 | 3 | 3 |
+| deltax | 3 | 14.8 | 15.1 | 43% | 0 | 4.1 | 2 | 4 |
+| enpro | 17 | 19.7 | 22.8 | 53% | 2 | 8.8 | 4 | 1 |
+| erebus1 | 6 | 4.7 | 4.7 | 3% | 6 | 0.6 | 6 | 4 |
+| erebus2 | 13 | 5.3 | 5.8 | 9% | 9 | 1.0 | 13 | 0 |
+| erebus3 | 12 | 22.1 | 25.8 | 11% | 9 | 2.5 | 11 | 4 |
+| erebus4 | 10 | 33.4 | 34.0 | 10% | 6 | 5.8 | 5 | 1 |
+| erebus5 | 17 | 23.9 | 23.8 | 6% | 13 | 2.4 | 14 | 2 |
+| erebus6 | 11 | 16.7 | 13.0 | 13% | 7 | 1.7 | 9 | 3 |
+| hell1 | 30 | 12.1 | 12.1 | 6% | 23 | 1.1 | 28 | 5 |
+| hell | 19 | 11.5 | 12.8 | 16% | 9 | 2.0 | 19 | 2 |
+| hellhole | 6 | 12.4 | 17.6 | 15% | 3 | 1.6 | 5 | 5 |
+| le_enpro1 | 22 | 21.5 | 27.6 | 18% | 9 | 4.2 | 13 | 0 |
+| le_enpro2 | 18 | 8.2 | 12.3 | 12% | 12 | 2.1 | 14 | 0 |
+| le_exis1 | 11 | 27.2 | 31.5 | 16% | 5 | 3.6 | 10 | 0 |
+| le_exis2 | 12 | 20.6 | 26.6 | 15% | 6 | 4.1 | 9 | 1 |
+| le_hell | 24 | 13.1 | 16.9 | 12% | 13 | 2.5 | 21 | 7 |
+| le_hell_post | 20 | 23.2 | 25.4 | 7% | 14 | 3.0 | 16 | 4 |
+| le_underground2 | 19 | 15.1 | 16.7 | 14% | 10 | 2.5 | 13 | 0 |
+| le_underground | 10 | 17.1 | 16.0 | 13% | 5 | 3.6 | 9 | 1 |
+| mars_city1 | 5 | 30.2 | 27.1 | 12% | 3 | 4.4 | 3 | 2 |
+| mars_city2 | 14 | 32.2 | 33.0 | 11% | 12 | 3.8 | 10 | 2 |
+| mc_underground | 22 | 21.5 | 19.2 | 12% | 13 | 3.4 | 15 | 1 |
+| monorail | 26 | 20.8 | 16.9 | 14% | 14 | 2.4 | 18 | 9 |
+| phobos1 | 22 | 13.2 | 15.2 | 16% | 11 | 2.0 | 20 | 1 |
+| phobos2 | 19 | 24.5 | 27.0 | 19% | 9 | 3.7 | 13 | 2 |
+| phobos3 | 21 | 17.6 | 15.4 | 14% | 11 | 2.8 | 18 | 2 |
+| phobos4 | 11 | 3.7 | 8.1 | 24% | 4 | 1.1 | 11 | 0 |
+| recycling1 | 20 | 19.8 | 19.2 | 11% | 13 | 1.6 | 18 | 3 |
+| recycling2 | 18 | 14.2 | 13.2 | 18% | 6 | 1.5 | 16 | 2 |
+| site3 | 15 | 21.9 | 22.2 | 8% | 12 | 2.2 | 10 | 1 |
+| **all** | 720 | | | 13% | 402 | 2.7 | 559 | 107 |
+
+Over 30% brighter here: alphalabs2 (17.7 against 11.6); over 30% darker: alphalabs1 (9.1 against 13.9), hellhole, le_enpro2, phobos4. The worst median luma differences after enpro and deltax: phobos4 (24%), caverns2 (23%), cpu (21%), phobos2 (19%), le_enpro1 (18%).
+
 ## What differs
 
 - **The view's state**: our route takes its screenshots mid-game (doors it opened, lights a trigger switched, a damage tint, monsters), Chocolate DOOM-3-BFG a fresh load seconds after the map starts. Most of the image differences over 5 are views where something else is open, on or alive. Comparing fresh loads (our port at Chocolate DOOM-3-BFG's views, `setviewpos`, eye height minus 68) removes most of it.
