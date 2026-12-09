@@ -954,6 +954,21 @@ type
     function ScriptObjectName: String;
   end;
 
+  { An emitter of an md5 model's "deform particle" mesh (R_ParticleDeform
+    on a dynamic model: the lost soul's lost_fire1): a triangle's center
+    and normal in the bind pose, relative to the joint that moves it most;
+    placed through that joint every frame. }
+  TD3Md5DeformEmitter = class
+    Model: TD3ModelEntity;
+    Emitter: TD3ParticleEmitter;
+    Joint: String;
+    { CGE coordinates: from the joint's bind position, and the normal }
+    Offset, Normal: TVector3;
+    { an idAI "smokeParticleSystem": at the joint, with the joint's axis }
+    AtJoint: Boolean;
+    JointIndex: Integer;
+  end;
+
   TD3Game = class
   strict private
     FMap: TDoom3Map;
@@ -1242,9 +1257,12 @@ type
     FUnsupported: TStringList;
     { the one-shot emitters' names seen this map (the first of each logged) }
     FOneShotSeen: TStringList;
+    { md5 models whose deform particles were logged }
+    FMd5DeformLogged: TStringList;
     { particle systems: all emitters (owned), the emitter entities, the
       FX playing }
     FEmitters: specialize TObjectList<TD3ParticleEmitter>;
+    FMd5Deforms: specialize TObjectList<TD3Md5DeformEmitter>;
     FEmitterEntities: specialize TObjectList<TD3EmitterEntity>;
     FFx: specialize TObjectList<TD3Fx>;
     { idEntityFx entities' posted events, and the ones that removed
@@ -1325,6 +1343,8 @@ type
     procedure Message(const S: String);
     procedure SpawnEmitters;
     procedure SpawnParticleDeforms;
+    procedure AddMd5ParticleDeforms(const ME: TD3ModelEntity);
+    procedure UpdateMd5ParticleDeforms;
     { func_portal (idFuncPortal): blocks the visibility portal in its
       bounds while on ("start_on"), activation toggles it }
     procedure FadeScriptSound(const E: TD3MapEntity; const Handle, Channel: Integer;
@@ -2929,8 +2949,10 @@ begin
   FUnsupported := TStringList.Create;
   FUnsupported.Sorted := True;
   FOneShotSeen := TStringList.Create;
+  FMd5DeformLogged := TStringList.Create;
   FOneShotSeen.Sorted := True;
   FEmitters := specialize TObjectList<TD3ParticleEmitter>.Create(True);
+  FMd5Deforms := specialize TObjectList<TD3Md5DeformEmitter>.Create(True);
   FScriptLights := specialize TObjectList<TD3ScriptLight>.Create(True);
   FEmitterEntities := specialize TObjectList<TD3EmitterEntity>.Create(True);
   FScriptSpawned := specialize TList<TD3MapEntity>.Create;
@@ -2988,11 +3010,13 @@ begin
   FBrokenLights.Free;
   FUnsupported.Free;
   FOneShotSeen.Free;
+  FMd5DeformLogged.Free;
   FFx.Free;
   FEmitterEntities.Free;
   FScriptSpawned.Free;
   FRemovedSpawned.Free;
   FRemovedNames.Free;
+  FMd5Deforms.Free;
   FEmitters.Free;
   FreeAndNil(FDecals);
   FreeAndNil(FPdas);
@@ -3161,6 +3185,7 @@ begin
   { the FX before their emitters and lights go }
   FFx.Clear;
   FEmitterEntities.Clear;
+  FMd5Deforms.Clear;
   FEmitters.Clear;
   FScriptLights.Clear;
   FDecals.Clear;
@@ -11582,6 +11607,220 @@ begin
     WritelnLog('Doom3World', 'Deform particles: %d surfaces, %d emitters', [FMap.ParticleDeforms.Count, Count]);
 end;
 
+{ A particle system's axis for a triangle's normal (R_ParticleDeform: the
+  normal is the system's up, z) }
+function ParticleDeformAxis(N: TVector3): TD3Axis;
+var
+  Fwd, Lft: TVector3;
+  K: Integer;
+begin
+  if N.Length > 0 then
+    N := N.Normalize
+  else
+    N := Vector3(0, 0, 1);
+  if Abs(N.Z) < 0.9 then
+    Fwd := TVector3.CrossProduct(N, Vector3(0, 0, 1)).Normalize
+  else
+    Fwd := TVector3.CrossProduct(N, Vector3(0, 1, 0)).Normalize;
+  Lft := TVector3.CrossProduct(N, Fwd);
+  for K := 0 to 2 do
+  begin
+    Result.Data[0, K] := Fwd.Data[K];
+    Result.Data[1, K] := Lft.Data[K];
+    Result.Data[2, K] := N.Data[K];
+  end;
+end;
+
+procedure TD3Game.AddMd5ParticleDeforms(const ME: TD3ModelEntity);
+const
+  { emitters per mesh (Doom 3 emits from every triangle of a particle2
+    mesh; these are spread over them) }
+  MaxPoints = 8;
+var
+  Md5: TD3Md5Model;
+  Mesh: TD3Md5Mesh;
+  SkinDecl: TD3Skin;
+  MaterialName, DeclName: String;
+  M: TD3Material;
+  Positions: array of TVector3;
+  I, T, Step, W, J, Count: Integer;
+  Bias: Single;
+  A, B, C, N, Center: TVector3;
+  D: TD3Md5DeformEmitter;
+  Em: TD3ParticleEmitter;
+  Keys: TStringList;
+  JointName: String;
+begin
+  Md5 := ME.Instance.Model;
+  SkinDecl := nil;
+  if ME.Instance.SkinName <> '' then
+    SkinDecl := Decls.Skin(ME.Instance.SkinName);
+  Count := 0;
+  for I := 0 to Md5.Meshes.Count - 1 do
+  begin
+    Mesh := Md5.Meshes[I];
+    MaterialName := Mesh.Shader;
+    if SkinDecl <> nil then
+      MaterialName := SkinDecl.Remap(MaterialName);
+    M := Decls.Material(MaterialName);
+    if not ((M.Deform = 'particle') or (M.Deform = 'particle2')) or (M.DeformTable = '') or
+       (Length(Mesh.Tris) < 3) then
+      Continue;
+    DeclName := Trim(M.DeformTable);
+    if Pos(' ', DeclName) > 0 then
+      DeclName := Copy(DeclName, 1, Pos(' ', DeclName) - 1);
+    SetLength(Positions, Length(Mesh.Verts));
+    Md5.SkinMesh(I, Md5.Joints, Positions);
+    Step := Max(1, (Length(Mesh.Tris) div 3 + MaxPoints - 1) div MaxPoints);
+    T := 0;
+    while T < Length(Mesh.Tris) div 3 do
+    begin
+      { CGE coordinates; Doom 3's clockwise front faces }
+      A := Positions[Mesh.Tris[T * 3]];
+      B := Positions[Mesh.Tris[T * 3 + 1]];
+      C := Positions[Mesh.Tris[T * 3 + 2]];
+      Center := (A + B + C) / 3;
+      N := TVector3.CrossProduct(C - A, B - A);
+      { the joint weighing most on the first vertex }
+      J := -1;
+      Bias := -1;
+      for W := Mesh.Verts[Mesh.Tris[T * 3]].StartWeight to
+        Mesh.Verts[Mesh.Tris[T * 3]].StartWeight + Mesh.Verts[Mesh.Tris[T * 3]].WeightCount - 1 do
+        if (W <= High(Mesh.Weights)) and (Mesh.Weights[W].Bias > Bias) and
+           (Mesh.Weights[W].Joint <= High(Md5.Joints)) then
+        begin
+          J := Mesh.Weights[W].Joint;
+          Bias := Mesh.Weights[W].Bias;
+        end;
+      if J >= 0 then
+      begin
+        Em := AddEmitter(DeclName, CgeToD3(Center), ParticleDeformAxis(CgeToD3(N)), False,
+          'deform particle ' + DeclName + ' of ' + ME.Entity.Name);
+        if Em = nil then
+          Exit;
+        Em.Persistent := True;
+        D := TD3Md5DeformEmitter.Create;
+        D.Model := ME;
+        D.Emitter := Em;
+        D.Joint := Md5.Joints[J].Name;
+        D.Offset := Center - D3ToCge(Md5.Joints[J].Position);
+        D.Normal := N;
+        FMd5Deforms.Add(D);
+        Inc(Count);
+      end;
+      Inc(T, Step);
+    end;
+  end;
+  { idAI::Spawn: "smokeParticleSystem*" keys, "<particle>-<joint>" (no
+    dash: a joint of the particle's name), emitted at the joint every
+    frame while shown (idAI::UpdateParticles): the lost soul's and the
+    cacodemon's fire, Bernie's flames, the Cyberdemon's barrel smoke }
+  Keys := TStringList.Create;
+  try
+    if ME.EntityDef <> nil then
+      for I := 0 to ME.EntityDef.Count - 1 do
+        if SameText(Copy(ME.EntityDef.Names[I], 1, 19), 'smokeparticlesystem') then
+          Keys.Values[LowerCase(ME.EntityDef.Names[I])] := ME.EntityDef.ValueFromIndex[I];
+    for I := 0 to ME.Entity.Pairs.Count - 1 do
+      if SameText(Copy(ME.Entity.Pairs.Names[I], 1, 19), 'smokeparticlesystem') then
+        Keys.Values[LowerCase(ME.Entity.Pairs.Names[I])] := ME.Entity.Pairs.ValueFromIndex[I];
+    for I := 0 to Keys.Count - 1 do
+    begin
+      DeclName := Trim(Keys.ValueFromIndex[I]);
+      if DeclName = '' then
+        Continue;
+      JointName := DeclName;
+      T := Pos('-', DeclName);
+      if T > 1 then
+      begin
+        JointName := Copy(DeclName, T + 1, MaxInt);
+        DeclName := Copy(DeclName, 1, T - 1);
+      end;
+      if SameText(ExtractFileExt(DeclName), '.prt') then
+        DeclName := ChangeFileExt(DeclName, '');
+      J := Md5.JointIndex(JointName);
+      if J < 0 then
+        Continue;
+      Em := AddEmitter(DeclName, CgeToD3(ME.Holder.WorldTranslation), ParticleDeformAxis(Vector3(0, 0, 1)), False,
+        'smokeParticleSystem ' + DeclName + ' of ' + ME.Entity.Name);
+      if Em = nil then
+        Continue;
+      Em.Persistent := True;
+      D := TD3Md5DeformEmitter.Create;
+      D.Model := ME;
+      D.Emitter := Em;
+      D.Joint := Md5.Joints[J].Name;
+      D.JointIndex := J;
+      D.AtJoint := True;
+      FMd5Deforms.Add(D);
+      Inc(Count);
+    end;
+  finally
+    Keys.Free;
+  end;
+  if (Count > 0) and (FMd5DeformLogged.IndexOf(Md5.Name) < 0) then
+  begin
+    FMd5DeformLogged.Add(Md5.Name);
+    WritelnLog('Doom3World', 'Particles on md5 models: %s, %d emitters (first: %s)',
+      [Md5.Name, Count, ME.Entity.Name]);
+  end;
+end;
+
+procedure TD3Game.UpdateMd5ParticleDeforms;
+var
+  ME: TD3ModelEntity;
+  D: TD3Md5DeformEmitter;
+  I, K, C: Integer;
+  On: Boolean;
+  Jm, W: TMatrix4;
+  Pose: TD3JointArray;
+  Dir: TVector3;
+begin
+  { models spawned since (scripts' lost souls) }
+  for ME in FMap.Models do
+    if not ME.ParticleDeformsChecked then
+    begin
+      ME.ParticleDeformsChecked := True;
+      if (ME.Instance <> nil) and D3DrawParticleDeformSurfaces then
+        AddMd5ParticleDeforms(ME);
+    end;
+  for I := FMd5Deforms.Count - 1 downto 0 do
+  begin
+    D := FMd5Deforms[I];
+    ME := D.Model;
+    On := ME.Holder.Exists and not ME.Hidden and ME.Instance.Scene.Exists and
+      ME.Instance.Scene.Visible and not ME.DiedIntoModel;
+    if D.Emitter.Enabled <> On then
+      D.Emitter.Enabled := On;
+    { out of the view's areas: no pose asked for (lazy poses) }
+    if not On or not ME.Holder.Visible then
+      Continue;
+    if D.AtJoint then
+    begin
+      Pose := ME.Instance.Pose;
+      if D.JointIndex > High(Pose) then
+        Continue;
+      { the joint's place and axis (idAnimator::GetJointTransform) }
+      W := ME.Holder.Transform * ME.Instance.Scene.Transform * JointMatrix(Pose[D.JointIndex]);
+      D.Emitter.Origin := CgeToD3(W.MultPoint(TVector3.Zero));
+      for K := 0 to 2 do
+      begin
+        Dir := TVector3.Zero;
+        Dir.Data[K] := 1;
+        Dir := CgeToD3(W.MultDirection(D3ToCge(Dir))).Normalize;
+        for C := 0 to 2 do
+          D.Emitter.Axis.Data[K, C] := Dir.Data[C];
+      end;
+      Continue;
+    end;
+    if not ME.Instance.JointTransform(D.Joint, Jm) then
+      Continue;
+    W := ME.Holder.Transform * ME.Instance.Scene.Transform * Jm;
+    D.Emitter.Origin := CgeToD3(W.MultPoint(D.Offset));
+    D.Emitter.Axis := ParticleDeformAxis(CgeToD3(W.MultDirection(D.Normal)));
+  end;
+end;
+
 procedure TD3Game.SpawnEmitters;
 var
   E: TD3MapEntity;
@@ -11831,6 +12070,7 @@ var
   Area: Integer;
 begin
   ViewAxis := PlayerViewAxis;
+  UpdateMd5ParticleDeforms;
   FDecals.Update(FTime);
 
   { FX actions }

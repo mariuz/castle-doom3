@@ -46,6 +46,9 @@ type
     VertexColor, InverseVertexColor: Boolean;
     { "zeroClamp": black outside its image (light stages) }
     ZeroClamp: Boolean;
+    { a gl_dst_alpha stage after a maskcolor stage: the mask image (its
+      alpha weighs this stage; '' none) }
+    MaskImage: String;
   end;
   PD3ExtraStage = ^TD3ExtraStage;
 
@@ -62,6 +65,8 @@ type
       (glows, decals, windows, skies...). }
     StageImage: String;
     StageBlend: TD3BlendMode;
+    { the first stage's mask (TD3ExtraStage.MaskImage) }
+    StageMaskImage: String;
     { a videomap stage's RoQ file ('' none) and whether it loops }
     VideoMap: String;
     VideoLoop: Boolean;
@@ -371,6 +376,10 @@ var
   { .ogg sounds are decoded by Doom3Vorbis (set from env CD3_NATIVE_VORBIS,
     on unless it is 0) }
   NativeVorbis: Boolean = True;
+  { env CD3_MASK_STAGES=old: a gl_dst_alpha stage after a maskcolor stage
+    is the mask's image at half strength (before 2026-12-10) instead of its
+    own image weighed by the mask }
+  OldMaskStages: Boolean;
 
 implementation
 
@@ -1192,7 +1201,7 @@ var
   Tok, L, Special, StageMap, Line: String;
   { the last maskcolor stage's image (its alpha is a mask) and this
     stage's blend source factor }
-  MaskImage, StageBlendSrc: String;
+  MaskImage, StageBlendSrc, StageMask: String;
   { the last bump map stage since the last diffuse stage, and whether
     this stage is the second set's diffuse stage }
   BumpSinceDiffuse: String;
@@ -1266,6 +1275,7 @@ begin
         StageBlendMode := bmOpaque;
         Special := '';
         StageBlendSrc := '';
+        StageMask := '';
         StageSpecial := False;
         StageCubeMap := '';
         StageCameraCubeMap := False;
@@ -1536,11 +1546,18 @@ begin
         if (StageBlendSrc = 'gl_dst_alpha') and (MaskImage <> '') and
            (StageMap <> '') then
         begin
-          StageMap := MaskImage;
-          FreeTexOps(StageOps);
-          StageOps := nil;
-          for I := 0 to 2 do
-            SetReg(I, '0.5');
+          if OldMaskStages then
+          begin
+            StageMap := MaskImage;
+            FreeTexOps(StageOps);
+            StageOps := nil;
+            for I := 0 to 2 do
+              SetReg(I, '0.5');
+          end else
+            { its own image (scrolled, colored) weighed by the mask's
+              alpha, like the destination alpha the maskcolor stage
+              wrote (the lost soul's lostfx flames) }
+            StageMask := MaskImage;
           StageBlendMode := bmAddAlpha;
         end;
         { a remote view: the first remoteRenderMap stage }
@@ -1618,6 +1635,7 @@ begin
           Result.ExtraStages[High(Result.ExtraStages)].VertexColor := StageVC;
           Result.ExtraStages[High(Result.ExtraStages)].InverseVertexColor := StageInvVC;
           Result.ExtraStages[High(Result.ExtraStages)].ZeroClamp := StageZeroClampFlag;
+          Result.ExtraStages[High(Result.ExtraStages)].MaskImage := StageMask;
           SetLength(Result.LightStageOrder, Length(Result.LightStageOrder) + 1);
           Result.LightStageOrder[High(Result.LightStageOrder)] := High(Result.ExtraStages);
         end else
@@ -1646,9 +1664,12 @@ begin
           SetLength(Result.LightStageOrder, Length(Result.LightStageOrder) + 1);
           Result.LightStageOrder[High(Result.LightStageOrder)] := -1 - High(Result.RepeatStages);
         end;
-        { keep the color registers of the first plain stage }
+        { keep the color registers of the first plain stage (not a
+          maskcolor stage's: it draws nothing, the stage it weighs is the
+          one drawn) }
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
-           (Special <> 'specularmap') and not StageSpecial and not HasStageColor then
+           (Special <> 'specularmap') and not StageSpecial and not HasStageColor and
+           not StageMaskColor then
         begin
           HasStageColor := True;
           for I := 0 to 3 do
@@ -1738,6 +1759,7 @@ begin
         begin
           Result.StageImage := StageMap;
           Result.StageBlend := StageBlendMode;
+          Result.StageMaskImage := StageMask;
           Result.StageCondition := StageCond;
           StageCond := nil;
           Result.StageVertexColor := StageVC;
@@ -2223,6 +2245,7 @@ end;
 
 initialization
   NativeVorbis := GetEnvironmentVariable('CD3_NATIVE_VORBIS') <> '0';
+  OldMaskStages := GetEnvironmentVariable('CD3_MASK_STAGES') = 'old';
   Decls := TD3DeclManager.Create;
 finalization
   FreeAndNil(Decls);

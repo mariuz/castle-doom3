@@ -2321,6 +2321,20 @@ begin
     M.Free;
   end;
 
+  { a gl_dst_alpha stage after a maskcolor stage: its own image (scrolled)
+    weighed by the mask's alpha (the lost soul's lostfx) }
+  M := Decls.ParseMaterial('test/inline_mask',
+    '{ maskcolor map makealpha(m.tga) }' + LineEnding +
+    '{ blend gl_dst_alpha, gl_one maskalpha map f.tga translate time * 0.2 , time * 1.1 }');
+  try
+    CheckEquals('f.tga', M.StageImage, 'masked stage: its own image');
+    CheckEquals('makealpha(m.tga)', M.StageMaskImage, 'masked stage: the mask');
+    Check(M.StageBlend = bmAddAlpha, 'masked stage: added by its alpha');
+    CheckEquals(1, Length(M.StageTexOps), 'masked stage keeps its scroll');
+  finally
+    M.Free;
+  end;
+
   M := Decls.Material('textures/test/glass');
   Check(M.DrawAsGlass, 'glass: only a reflection stage');
   CheckEquals('', M.SkyCubeMap, 'a reflected cube map is not a sky');
@@ -6499,6 +6513,48 @@ end;
 
 { damage groups (idActor: "damage_zone head" "*head", "damage_scale head" 2,
   pain_head) and the gibs' smoke_trail }
+{ idAI's "smokeParticleSystem" keys: blob_flyer_1 (monster_test_flyer)
+  emits test_steam at its head joint, following it }
+procedure TestSmokeParticleSystems;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Em: TD3ParticleEmitter;
+  I: Integer;
+  Head: TVector3;
+  ME: TD3ModelEntity;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for smoke particle systems');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    Game.Update(0.1, D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0));
+    Em := nil;
+    for I := 0 to Game.Emitters.Count - 1 do
+      if Game.Emitters[I].Name = 'smokeParticleSystem test_steam of blob_flyer_1' then
+        Em := Game.Emitters[I];
+    Check(Em <> nil, 'blob_flyer_1 emits its smokeParticleSystem');
+    ME := Map.FindModelEntity('blob_flyer_1');
+    Check(ME <> nil, 'blob_flyer_1 is a model');
+    if (Em = nil) or (ME = nil) then
+      Exit;
+    Check(Em.Enabled, 'the smoke is on while the monster shows');
+    Check(ME.Instance.JointPosition('head', Head), 'blob_flyer_1 has a head joint');
+    Head := CgeToD3(ME.Instance.Scene.LocalToWorld(Head));
+    Check(PointsDistance(Em.Origin, Head) < 1, Format('the smoke is at the head joint (%.1f away)',
+      [PointsDistance(Em.Origin, Head)]));
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 procedure TestHitLocations;
 var
   World: TCastleRootTransform;
@@ -10574,6 +10630,7 @@ begin
   TestMiscEntities;
   TestMoverCrush;
   TestTriggerShapes;
+  TestSmokeParticleSystems;
   TestHitLocations;
   TestSoundShakesAndPaths;
   TestBurnAway;

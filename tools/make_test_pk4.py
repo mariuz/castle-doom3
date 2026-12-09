@@ -3462,6 +3462,8 @@ entityDef monster_test_flyer {
 	"scriptobject"			"monster_test_flyer"
 	"fly_speed"				"150"
 	"fly_offset"			"10"
+	// steam from its head joint (idAI::Spawn's smokeParticleSystem keys)
+	"smokeParticleSystem"	"test_steam-head"
 	"melee_range"			"40"
 }
 

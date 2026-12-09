@@ -267,6 +267,11 @@ var
     image_anisotropy; Doom 3 BFG's default is 8): textures made from now
     on (the next map). 1 is plain mipmapping, like before 2026-12-08. }
   D3Anisotropy: Single = 8;
+  { "deform particle" surfaces are drawn as well as their particles, like
+    Doom 3 (R_ParticleDeform keeps the surface: caverns1's lava vents, the
+    torches' flames); env CD3_PARTICLE_DEFORM_SURFACES=0 only the
+    particles, like before 2026-12-10. }
+  D3DrawParticleDeformSurfaces: Boolean = True;
 
 implementation
 
@@ -833,9 +838,52 @@ procedure ApplyBlendMode(const App: TAppearanceNode; const BlendMode: TD3BlendMo
   const AlphaTest: Single); forward;
 
 { An unlit stage: emissive texture, blend mode, texture matrix and color. }
+const
+  { a stage weighed by a maskcolor stage's alpha (gl_dst_alpha, gl_one):
+    the mask read at the untransformed texture coordinates (the stage's
+    own image may scroll), its alpha the stage's weight }
+  MaskVertexCode =
+    'attribute vec4 castle_MultiTexCoord0;' + LineEnding +
+    'varying vec2 d3_mask_uv;' + LineEnding +
+    'void PLUG_vertex_object_space(const in vec4 vertex_object, const in vec3 normal_object)' + LineEnding +
+    '{' + LineEnding +
+    '  d3_mask_uv = castle_MultiTexCoord0.st;' + LineEnding +
+    '}';
+  MaskFragmentCode =
+    'uniform sampler2D d3_mask;' + LineEnding +
+    'varying vec2 d3_mask_uv;' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  fragment_color.a = texture2D(d3_mask, d3_mask_uv).a;' + LineEnding +
+    '}';
+
+procedure AddMaskEffect(const App: TAppearanceNode; const MaskImage: String);
+var
+  Effect: TEffectNode;
+  Vert, Frag: TEffectPartNode;
+  Url: String;
+begin
+  Url := ImageProgramUrl(MaskImage, ikColor);
+  if Url = '' then
+    Exit;
+  Effect := TEffectNode.Create;
+  Effect.Language := slGLSL;
+  { one program for every masked stage (CGE change AD) }
+  Effect.SharedUniforms := True;
+  Effect.AddCustomField(TSFNode.Create(Effect, True, 'd3_mask', [TAbstractTextureNode], MakeTexture(Url)));
+  Vert := TEffectPartNode.Create;
+  Vert.ShaderType := stVertex;
+  Vert.Contents := MaskVertexCode;
+  Frag := TEffectPartNode.Create;
+  Frag.ShaderType := stFragment;
+  Frag.Contents := MaskFragmentCode;
+  Effect.SetParts([Vert, Frag]);
+  App.FdEffects.Add(Effect);
+end;
+
 procedure StageInto(const App: TAppearanceNode; const Image: String; const BlendMode: TD3BlendMode;
   const ColorExpr: TColorExprs; const Ops: TD3TexOps; const AlphaTest: Single;
-  const Parms: TD3EntityParms = nil);
+  const Parms: TD3EntityParms = nil; const MaskImage: String = '');
 var
   Unlit: TUnlitMaterialNode;
   Url: String;
@@ -848,6 +896,8 @@ begin
   App.Material := Unlit;
   SetupStage(App, ColorExpr, BlendMode, Ops, Unlit, Parms);
   ApplyBlendMode(App, BlendMode, AlphaTest);
+  if MaskImage <> '' then
+    AddMaskEffect(App, MaskImage);
 end;
 
 procedure ApplyBlendMode(const App: TAppearanceNode; const BlendMode: TD3BlendMode;
@@ -1458,7 +1508,8 @@ begin
   begin
     if I = 0 then
     begin
-      StageInto(Result, M.StageImage, M.StageBlend, M.StageColorExpr, M.StageTexOps, M.AlphaTest, Parms);
+      StageInto(Result, M.StageImage, M.StageBlend, M.StageColorExpr, M.StageTexOps, M.AlphaTest, Parms,
+        M.StageMaskImage);
       StageDepthMode(Result, Index, M);
       ApplyDeformEffects(Result, M, Parms);
       Exit;
@@ -1467,7 +1518,7 @@ begin
   end;
   if (I >= 0) and (I <= High(M.ExtraStages)) then
     StageInto(Result, M.ExtraStages[I].Image, M.ExtraStages[I].Blend, M.ExtraStages[I].ColorExpr,
-      M.ExtraStages[I].TexOps, M.ExtraStages[I].AlphaTest, Parms);
+      M.ExtraStages[I].TexOps, M.ExtraStages[I].AlphaTest, Parms, M.ExtraStages[I].MaskImage);
   StageDepthMode(Result, Index, M);
   ApplyDeformEffects(Result, M, Parms);
 end;
@@ -2258,7 +2309,8 @@ begin
   end else
   if M.StageImage <> '' then
   begin
-    StageInto(Result, M.StageImage, M.StageBlend, M.StageColorExpr, M.StageTexOps, M.AlphaTest, Parms);
+    StageInto(Result, M.StageImage, M.StageBlend, M.StageColorExpr, M.StageTexOps, M.AlphaTest, Parms,
+      M.StageMaskImage);
     ApplyPolygonOffset(Result, M);
     ApplyDeformEffects(Result, M, Parms);
   end else
@@ -2275,6 +2327,7 @@ initialization
   OldShadowRule := GetEnvironmentVariable('CD3_SHADOW_RULE') = 'old';
   OldTranslucentBlend := GetEnvironmentVariable('CD3_TRANSLUCENT_ADD') = '0';
   SpecularMapScale := StrToFloatDef(GetEnvironmentVariable('CD3_SPECULAR_SCALE'), 2);
+  D3DrawParticleDeformSurfaces := GetEnvironmentVariable('CD3_PARTICLE_DEFORM_SURFACES') <> '0';
   AnimatedSurfaces := specialize TList<TAnimatedSurface>.Create;
   HazeScrolls := specialize TList<THazeScroll>.Create;
   XraySurfaces := specialize TList<TXraySurface>.Create;
