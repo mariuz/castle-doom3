@@ -37,6 +37,7 @@ These show the bundled test level (Doom 3's data can't be redistributed, not eve
 | ![LWO barrels](docs/screenshot-barrels.png) | ![ASE terminal](docs/screenshot-terminal.png) |
 | ![Stencil shadows](docs/screenshot-shadows.png) | ![Skylight](docs/screenshot-skylight.png) |
 | ![GUI panel](docs/screenshot-gui.png) | ![GUI status screen](docs/screenshot-gui-status.png) |
+| ![Debug view: the shadow lights' volumes through the walls (r_showLights 1, r_debugLinesFront 1)](docs/screenshot-debug-lights.jpg) | ![Debug view: trigger volumes, monsters, a moveable and movers (g_showTriggers 1, g_showCollisionModels 1)](docs/screenshot-debug-physics.jpg) |
 
 ---
 
@@ -81,6 +82,7 @@ These show the bundled test level (Doom 3's data can't be redistributed, not eve
 | HUD, console, menu, PDA | Doom 3's `guis/hud.gui` (recorded as textured quads and drawn on the GPU, `Doom3GuiGL`), `guis/mainmenu.gui` and the PDA GUI when the data has them; else `TDoom3Hud`, `TDoom3Console` (registered components) and a map list from the PK4s |
 | Resurrection of Evil (`-game d3xp`): the grabber, the double barrel, the artifact, portal skies, x-ray windows, the envirosuit, Maya ASCII models (`.ma`) | `code/doom3world_d3xp.inc`; portal skies are a viewport under the main one (`TD3PortalSkyViewport`), the x-ray view renders into the texture its window stages share |
 | Saved games (every entity's place, scripts' threads, monsters, movers, the inventory) | `code/doom3world_save.inc`: tab separated text lines; a load loads the map again and restores the state |
+| Debug views of lights and physics (Doom 3's `r_showLights`, `g_showTriggers`, `g_showCollisionWorld`, `g_showCollisionModels`) | `Doom3DebugDraw`: one `TCastleScene` of two unlit `LineSet` shapes (thin and thick lines, `LineProperties`) refilled every frame; `RenderLayer := rlFront` draws them through walls |
 
 The bundled test level has two rooms joined by a portal and an auto-opening door, stairs to a balcony, a crate stack, LWO barrels, ASE computer terminals with scrolling screens, pulsing ceiling panels, a skylight onto a starry sky, a GUI door panel and a status screen, an invisible playerclip wall and a monster clip strip in its `.cm`, a spinning fan, ten lights (point, projected, ambient, a projected window pattern; flickering, pulsing and strobing light shaders), a looping hum, two animated md5 creatures that chase you, pain cries, blood blobs and a tunnel vision when hurt, berserk and invisibility powerups, stamina, crouching (C) under a crawl bar, a third person view of the player's body (`pm_thirdPerson 1`) wearing powerup skins, crouching, holding its gun and falling as a ragdoll, guns ejecting brass, and items to pick up (health, armor, ammo, a shotgun, a key); the player starts with fists and a pistol, scripted weapons with view models.
 
@@ -149,6 +151,22 @@ These are the default keys. With Doom 3 data, the menu's Options pages change th
 | **F5** / **F12** | FPS counter / screenshot |
 | **F6** / **F9** | Quick save / quick load |
 | **Escape** | The menu over the paused game (`close` / Escape in it comes back); in the title menu **Tab** switches between the menu GUI and the map list |
+
+### Debug views of lights and physics
+
+Like Doom 3's developer cvars (and Unreal's light volume and collision views), console commands draw colored lines over the view, to see why a place is dark, why a trigger doesn't fire or where the player gets stuck:
+
+| Command | What it draws |
+|---|---|
+| `r_showLights 1` | the volumes of the lights that are on, in the light's color; the shadow casting lights thick and white, with a line to their origin (`2`: also the lights that are off, gray) |
+| `g_showTriggers 1` | trigger volumes, brush by brush: green the player can fire it, blue waiting for an activation, red off, orange hurts |
+| `g_showCollisionWorld 1` | the collision model's polygons near the eye, by their material: gray solid, cyan player clip, orange monster clip, yellow both |
+| `g_showCollisionModels 1` | the player's box, monsters (red awake, gray dormant), dead monsters' ragdolls, moveables (yellow while moving) and doors and movers (blue) |
+| `r_debugLinesFront 1` | all of them through the walls; `r_debugLinesRange <units>` how far the collision views reach (768) |
+
+| | |
+|---|---|
+| ![The collision model in room A: the cyan playerclip wall and the orange monster clip strip](docs/screenshot-debug-collision.jpg) | ![Lights through the walls](docs/screenshot-debug-lights.jpg) |
 
 ---
 
