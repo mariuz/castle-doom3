@@ -1047,10 +1047,13 @@ begin
   FShadows := True;
   FPrelightShadows := True;
   FShadowLight := -1;
-  { measured on the demo maps (tools/measure_shadowlights.ps1, 2026-11-02):
-    a second shadow light costs 16..75% of the frame rate (Mars City 1:
-    34 FPS with one, 8 with two), so one light casts by default }
-  FShadowLightsMax := 1;
+  { 1 until 2026-12-09 (then a second light cost Mars City 1 34 -> 8 FPS);
+    since CGE change AC (lights only reach the shapes their box touches, a
+    shadow light's lit pass adds only its light) 4 cost about 3.5 ms more
+    a frame at Mars City 1's and caverns1's starts (19 -> 22.5 ms), and
+    Doom 3 shadows every light: erebus5's views matched Chocolate
+    DOOM-3-BFG only with several }
+  FShadowLightsMax := 4;
   FShadowMapSize := 512;
   FLightScale := 1;
   FFogLightsOn := True;
