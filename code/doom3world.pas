@@ -1677,6 +1677,12 @@ type
       player's PVS, then it stays awake. Env CD3_DORMANT_CONNECTED=0: the
       PVS alone (dormant 3 s after it left the PVS), the old rule }
     DormantConnected: Boolean;
+    { idPlayer::EnterCinematic hides the player, and idAI::ReactionTo
+      ignores hidden actors: during a cinematic no monster finds the
+      player (one already after it keeps it); idGameLocal::SetCamera also
+      removes the active monsters after the player that aren't in the
+      cinematic. Env CD3_CINEMATIC_HIDES_PLAYER=0: neither. }
+    CinematicHidesPlayer: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
   public
@@ -1975,6 +1981,9 @@ type
     procedure RemoveEntity(const E: TD3MapEntity);
     { A cinematic camera (idCameraAnim, idCameraView) sets the view. }
     function CinematicActive: Boolean;
+    { the player can't be found by monsters now (notarget, a cinematic) }
+    function PlayerHiddenFromAI: Boolean;
+    procedure RemoveCinematicEnemies(const Camera: TD3MapEntity);
     { The cinematic camera's view in CGE coordinates, its horizontal field
       of view in degrees. }
     procedure CinematicView(out Position, Direction, Up: TVector3; out FovDeg: Single);
@@ -2856,6 +2865,7 @@ begin
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
   DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') <> '0';
+  CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
   FBroadTime := -1;
@@ -8507,8 +8517,11 @@ begin
     { idAI::Activate: the player (the activator, or the local player) is
       its enemy when it would attack on activation (idAI::ReactionTo:
       another team, also under notarget; deltax's bernie, woken by the
-      trigger the player is teleported onto, goes for the player) }
-    if D3IsMonster(E) and not PlayerDead then
+      trigger the player is teleported onto, goes for the player); not
+      while a cinematic hides the player (ReactionTo ignores hidden
+      actors: enpro's opening imps, activated behind its cameras, walk
+      their path to remimps instead of clawing the player) }
+    if D3IsMonster(E) and not PlayerDead and not (CinematicHidesPlayer and CinematicActive) then
       FindActor(EntityHandle(E)).HasEnemy := True;
     if E.BoolValue('cinematic') then
       FScript.UpdateThread(FindActor(EntityHandle(E)).Main, FTime);
@@ -8893,7 +8906,7 @@ begin
 
   case M.State of
     msIdle:
-      if (not M.Dormant) and (not NoTarget) and not PlayerDead and (Dist < MonsterSightRange) and
+      if (not M.Dormant) and (not PlayerHiddenFromAI) and not PlayerDead and (Dist < MonsterSightRange) and
          CanSee(Eye, PlayerPos + Vector3(0, PlayerEyeHeight, 0)) then
       begin
         M.State := msChase;
@@ -10454,7 +10467,7 @@ begin
     'findEnemyInCombatNodes':
       begin
         EventResult := D3EntityValue(0);
-        if not NoTarget and not PlayerDead then
+        if not PlayerHiddenFromAI and not PlayerDead then
           for I := 0 to A.Model.Entity.Pairs.Count - 1 do
             if IsTargetPair(A.Model.Entity.Pairs[I]) then
             begin
@@ -10752,7 +10765,7 @@ begin
     'getEnemyEyePos': EventResult := D3VectorValue(CgeToD3(FPlayerEye));
     'enemyPositionValid': EventResult := D3FloatValue(Ord(A.HasEnemy));
     'findEnemyAI', 'closestReachableEnemyOfEntity':
-      if not NoTarget and not PlayerDead and ActorCanSeePlayer(A, False) then
+      if not PlayerHiddenFromAI and not PlayerDead and ActorCanSeePlayer(A, False) then
         EventResult := D3EntityValue(PlayerHandle)
       else
         EventResult := D3EntityValue(0);
@@ -14593,7 +14606,7 @@ var
   Angle: Single;
 begin
   Result := False;
-  if (NoTarget and not KnownEnemy) or PlayerDead or not A.Model.Holder.Exists then
+  if (PlayerHiddenFromAI and not KnownEnemy) or PlayerDead or not A.Model.Holder.Exists then
     Exit;
   Eye := A.Model.Holder.Translation + Vector3(0, 64, 0);
   ToPlayer := FPlayerEye - Eye;
@@ -15017,6 +15030,7 @@ begin
   end;
   FCameraEntity := E;
   FCameraStart := FTime;
+  RemoveCinematicEnemies(E);
   if FCameraAnim <> nil then
     WritelnLog('Doom3World', 'Cinematic camera %s at %.2f s (%.2f s long, %d cycles)',
       [E.Name, FTime, FCameraAnim.Duration, FCameraCycles])
@@ -15111,6 +15125,46 @@ end;
 function TD3Game.CinematicActive: Boolean;
 begin
   Result := FCameraEntity <> nil;
+end;
+
+function TD3Game.PlayerHiddenFromAI: Boolean;
+begin
+  Result := NoTarget or (CinematicHidesPlayer and CinematicActive);
+end;
+
+procedure TD3Game.RemoveCinematicEnemies(const Camera: TD3MapEntity);
+var
+  Mon: TD3Monster;
+  Gone: array of TD3MapEntity;
+  E: TD3MapEntity;
+  After: Boolean;
+begin
+  { idGameLocal::SetCamera: unless the camera has "ignore_enemies", the
+    monsters that aren't needed for the cinematic ("cinematic"), aren't
+    dormant and are after the player go }
+  if (not CinematicHidesPlayer) or Camera.BoolValue('ignore_enemies') then
+    Exit;
+  Gone := nil;
+  for Mon in FMonsters do
+  begin
+    if Mon.Removed or (Mon.State = msDead) or (Mon.Model = nil) or Mon.Model.Dormant or
+       Mon.Model.Entity.BoolValue('cinematic') then
+      Continue;
+    if Mon.Actor <> nil then
+      After := Mon.Actor.HasEnemy and Mon.Actor.Thinking
+    else
+      After := Mon.State in [msChase, msAttack];
+    if After then
+    begin
+      SetLength(Gone, Length(Gone) + 1);
+      Gone[High(Gone)] := Mon.Model.Entity;
+    end;
+  end;
+  for E in Gone do
+  begin
+    WritelnLog('Doom3World', '%s removed for the cinematic %s (after the player)', [E.Name, Camera.Name]);
+    RemoveEntity(E);
+  end;
 end;
 
 function TD3Game.CinematicName: String;
