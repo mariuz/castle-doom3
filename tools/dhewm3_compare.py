@@ -1,6 +1,6 @@
 """Compare castle-doom3 screenshots with dhewm3's of the same views.
 
-  python tools/dhewm3_compare.py cfg <our map log> <out.cfg> [--wait N] [--every K] [--unpause]
+  python tools/dhewm3_compare.py cfg <our map log> <out.cfg> [--wait N] [--every K] [--unpause] [--view-wait N]
       writes a dhewm3 console script that puts the eye where each of our
       screenshots was taken ("Screenshot ... eye x y z, yaw a" log lines),
       waits and takes a screenshot there, then quits. Copy it to
@@ -68,18 +68,23 @@ def option(args, name, default):
 def write_cfg(args):
     wait = option(args, '--wait', 600)
     every = option(args, '--every', 1)
+    view_wait = option(args, '--view-wait', 90)
     unpause = '--unpause' in args
     if unpause:
         args.remove('--unpause')
     log, out = args
     lines = ['// reference views for castle-doom3 (tools/dhewm3_compare.py)',
              'wait %d' % wait, 'god', 'notarget', 'noclip', 'g_showHud 0', 'ui_showGun 0', 'r_screenshotFormat 2']
+    if unpause:
+        # also before the first wait: a window opened meanwhile (this port's
+        # run beside it) can take the focus and pause the game
+        lines.insert(1, 'com_pause 0')
     views = 0
     for path, fps, x, y, z, yaw, area in shots(log, every):
         lines.append('setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw))
         if unpause:
             lines.append('com_pause 0')
-        lines += ['wait 90', 'screenshot']
+        lines += ['wait %d' % view_wait, 'screenshot']
         views += 1
     lines += ['quit', '']
     with open(out, 'w', newline='\n') as f:

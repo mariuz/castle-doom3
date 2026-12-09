@@ -20,6 +20,10 @@
 # r_lightScale 2 and g_fov 106.26, which across 16:9 is the 2004 game's 90
 # across 4:3). The route playthroughs before 2026-11-20 were taken with the
 # 2004 field of view: compare them with -Classic, or use -Fresh.
+# With -Fresh this port's run plays while Chocolate DOOM-3-BFG's does (the
+# views are known before either starts; ours is minimized, its waits are
+# seconds of game time): a map takes about a third less. -Serial runs them
+# one after the other.
 param(
   [string[]] $Maps = @(),
   [string] $Logs = "playthrough_bfg",
@@ -34,6 +38,13 @@ param(
   [string[]] $CinematicMaps = @("monorail", "recycling1"),
   [switch] $Fresh,
   [switch] $Classic,
+  [switch] $Serial,
+  # frames Chocolate DOOM-3-BFG waits at each view before its screenshot
+  [int] $ViewWait = 60,
+  # where Chocolate DOOM-3-BFG's window goes: -1 is past the screen's right
+  # edge, out of the way (minimized it draws nothing, every screenshot is
+  # the same picture); 40 shows it
+  [int] $WindowX = -1,
   [string] $OursExe = "castle-doom3.exe"
 )
 $ErrorActionPreference = "Stop"
@@ -53,21 +64,35 @@ $Screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 if ($Screen.Width -lt 1640 -or $Screen.Height -lt 940) {
   throw "The screen is $($Screen.Width) x $($Screen.Height): Chocolate DOOM-3-BFG's 1600 x 900 window doesn't fit (is the monitor on?)"
 }
+if ($WindowX -lt 0) { $WindowX = [System.Windows.Forms.SystemInformation]::VirtualScreen.Right + 20 }
 if ($Maps.Count -eq 0) {
   $Maps = Get-ChildItem $Logs -Filter "game_*.log" | ForEach-Object { $_.BaseName.Substring(5) }
 }
 foreach ($Map in $Maps) {
   $Log = Join-Path $Logs "game_$Map.log"
-  python tools/dhewm3_compare.py cfg $Log (Join-Path $SavePath "base\ref_$Map.cfg") --every $Every --wait $(if ($CinematicMaps -contains $Map) { $CinematicWait } else { $Wait }) --unpause
+  python tools/dhewm3_compare.py cfg $Log (Join-Path $SavePath "base\ref_$Map.cfg") --every $Every --wait $(if ($CinematicMaps -contains $Map) { $CinematicWait } else { $Wait }) --unpause --view-wait $ViewWait
   $Dest = Join-Path $OutDir $Map
   New-Item -ItemType Directory -Force $Dest | Out-Null
   # Doom 3 BFG pauses the game while its window isn't the active one
   # (com_pause 1), and every later view is the same picture: the cfg sets
   # com_pause 0 at every view, and a map whose views froze all the same is
   # shot once more (compare then leaves it out of the table)
+  $OursProcess = $null
+  if ($Fresh) {
+    # this port at the same views on a fresh load
+    $Demo = python tools/dhewm3_compare.py ours (Join-Path $SavePath "base\ref_$Map.cfg")
+    $OursDir = Join-Path $OutDir "${Map}_ours"
+    New-Item -ItemType Directory -Force $OursDir | Out-Null
+    Remove-Item (Join-Path $OursDir "*") -Force -ErrorAction SilentlyContinue
+    $OursArgs = @("-basepath", "`"$BasePath`"", "--mute", "--minimized")
+    if ($Classic) { $OursArgs += "--classic" }
+    $OursArgs += @("--autotest", "game/$Map", (Join-Path (Resolve-Path $OursDir) "s"), "--demo", "`"$Demo`"")
+    $OursProcess = Start-Process (Resolve-Path $OursExe) -ArgumentList $OursArgs -WorkingDirectory (Get-Location) -PassThru
+    if ($Serial) { $OursProcess.WaitForExit() }
+  }
   for ($Try = 1; $Try -le 2; $Try++) {
     if (Test-Path $Shots) { Remove-Item (Join-Path $Shots "*") -Force }
-    $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath `"$SavePath`" $Look +set r_fullscreen 0 +set r_windowWidth 1600 +set r_windowHeight 900 +set r_windowX 40 +set r_windowY 40 +set s_volume_dB -40 +map game/$Map +exec ref_$Map.cfg"
+    $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath `"$SavePath`" $Look +set r_fullscreen 0 +set r_windowWidth 1600 +set r_windowHeight 900 +set r_windowX $WindowX +set r_windowY 40 +set s_volume_dB -100 +map game/$Map +exec ref_$Map.cfg"
     $P = Start-Process $Exe -ArgumentList $Arguments -WorkingDirectory $SavePath -PassThru
     if (-not $P.WaitForExit(600 * 1000)) { Stop-Process $P -Force; Write-Host "$Map : Chocolate DOOM-3-BFG timeout" }
     Remove-Item (Join-Path $Dest "*") -Force -ErrorAction SilentlyContinue
@@ -79,15 +104,7 @@ foreach ($Map in $Maps) {
     if ($Try -eq 2) { Write-Host "$Map : left out of the table" }
   }
   if ($Fresh) {
-    # this port at the same views on a fresh load
-    $Demo = python tools/dhewm3_compare.py ours (Join-Path $SavePath "base\ref_$Map.cfg")
-    $OursDir = Join-Path $OutDir "${Map}_ours"
-    New-Item -ItemType Directory -Force $OursDir | Out-Null
-    Remove-Item (Join-Path $OursDir "*") -Force -ErrorAction SilentlyContinue
-    $OursArgs = @("-basepath", "`"$BasePath`"", "--mute", "--minimized")
-    if ($Classic) { $OursArgs += "--classic" }
-    $OursArgs += @("--autotest", "game/$Map", (Join-Path (Resolve-Path $OursDir) "s"), "--demo", "`"$Demo`"")
-    Start-Process (Resolve-Path $OursExe) -ArgumentList $OursArgs -WorkingDirectory (Get-Location) -Wait
+    if (-not $OursProcess.WaitForExit(600 * 1000)) { Stop-Process $OursProcess -Force; Write-Host "$Map : castle-doom3 timeout" }
     $Log = Join-Path $OutDir "${Map}_ours.log"
     Copy-Item $OursLog $Log -Force
   }

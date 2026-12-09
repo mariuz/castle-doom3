@@ -124,6 +124,63 @@ After the fog lights became Doom 3's fog pass (the depth curve exactly, the fade
 
 With fog on entities too (brush entities, static and md5 models whose box touches a fog light; `chocolate_fog3`): caverns1 17 of 19 views under 5, median difference 1.9, median luma 22.6 against 21.0; caverns2 6 of 8, 2.4, luma 14.8 against 14.5. delta1, erebus5, hell1 and recycling1 are about the same.
 
+## Fresh loads after item 31's fixes (2026-12-09)
+
+`tools/chocolate_refs.ps1 -Logs playthrough_bfg -Fresh -OutDir chocolate_fresh5` (40 minutes for the 47 maps, this port's runs beside Chocolate DOOM-3-BFG's; no map's views froze), after roadmap item 31's fixes (Doom 3's shadow rule, translucent lit surfaces added, Doom 3's light strength, the lights-per-shape cap, `trigger_fade`'s targets). Against the 2026-11-20 fresh table: median luma difference 32% -> 18%, views within 15% of Chocolate DOOM-3-BFG's luma 167 -> 318, views under an image difference of 5 414 -> 474, median image difference 4.3 -> 3.4; the maps' median luma 19.8 against Chocolate DOOM-3-BFG's 17.9 (this port darker on 18 maps of 47).
+
+| Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| admin | 14 | 19.8 | 26.5 | 15% | 7 | 3.4 | 9 | 0 |
+| alphalabs1 | 15 | 12.5 | 13.9 | 8% | 11 | 3.0 | 13 | 3 |
+| alphalabs2 | 12 | 20.1 | 11.6 | 30% | 5 | 3.2 | 8 | 3 |
+| alphalabs3 | 8 | 20.4 | 18.0 | 16% | 4 | 3.5 | 6 | 3 |
+| alphalabs4 | 21 | 20.7 | 22.6 | 13% | 11 | 2.7 | 15 | 1 |
+| caverns1 | 19 | 24.0 | 20.6 | 11% | 13 | 1.6 | 17 | 4 |
+| caverns2 | 8 | 13.9 | 14.7 | 26% | 2 | 1.9 | 7 | 2 |
+| comm1 | 19 | 20.6 | 18.8 | 36% | 7 | 3.3 | 12 | 1 |
+| commoutside | 26 | 18.0 | 16.6 | 17% | 12 | 4.7 | 14 | 4 |
+| cpu | 13 | 12.1 | 8.7 | 32% | 3 | 3.4 | 9 | 2 |
+| cpuboss | 13 | 29.1 | 28.0 | 21% | 4 | 10.2 | 1 | 3 |
+| delta1 | 26 | 17.7 | 17.7 | 26% | 10 | 3.4 | 17 | 2 |
+| delta2a | 14 | 19.8 | 24.1 | 23% | 6 | 7.3 | 6 | 2 |
+| delta2b | 17 | 15.7 | 15.2 | 18% | 7 | 2.5 | 13 | 3 |
+| delta3 | 16 | 18.9 | 25.1 | 13% | 8 | 3.2 | 13 | 1 |
+| delta4 | 2 | 13.9 | 13.6 | 3% | 2 | 1.1 | 2 | 1 |
+| delta5 | 4 | 15.6 | 14.4 | 12% | 3 | 2.2 | 3 | 3 |
+| deltax | 3 | 11.7 | 21.4 | 22% | 1 | 4.8 | 2 | 4 |
+| enpro | 17 | 20.7 | 21.1 | 14% | 10 | 3.9 | 9 | 1 |
+| erebus1 | 6 | 8.7 | 4.7 | 4% | 5 | 1.5 | 6 | 4 |
+| erebus2 | 13 | 10.3 | 5.8 | 21% | 5 | 1.7 | 12 | 0 |
+| erebus3 | 12 | 22.5 | 25.4 | 9% | 9 | 2.8 | 11 | 4 |
+| erebus4 | 10 | 35.5 | 34.2 | 13% | 6 | 5.7 | 4 | 1 |
+| erebus5 | 18 | 32.2 | 23.4 | 45% | 5 | 6.3 | 6 | 1 |
+| erebus6 | 11 | 17.2 | 11.2 | 26% | 5 | 2.4 | 10 | 3 |
+| hell1 | 21 | 15.0 | 13.8 | 29% | 7 | 3.2 | 14 | 14 |
+| hell | 15 | 8.3 | 12.4 | 39% | 3 | 3.1 | 12 | 6 |
+| hellhole | 10 | 15.8 | 17.4 | 46% | 1 | 5.1 | 5 | 1 |
+| le_enpro1 | 22 | 22.2 | 17.9 | 23% | 8 | 3.8 | 13 | 0 |
+| le_enpro2 | 18 | 9.2 | 12.8 | 12% | 10 | 2.3 | 14 | 0 |
+| le_exis1 | 11 | 33.2 | 32.6 | 22% | 3 | 5.4 | 5 | 0 |
+| le_exis2 | 12 | 20.1 | 27.0 | 16% | 5 | 5.1 | 5 | 1 |
+| le_hell | 24 | 13.1 | 17.4 | 13% | 13 | 2.5 | 19 | 7 |
+| le_hell_post | 20 | 22.4 | 20.3 | 15% | 10 | 5.5 | 7 | 4 |
+| le_underground2 | 19 | 15.8 | 17.2 | 15% | 10 | 2.6 | 14 | 0 |
+| le_underground | 10 | 18.2 | 15.8 | 7% | 9 | 3.5 | 7 | 1 |
+| mars_city1 | 5 | 29.1 | 28.1 | 7% | 3 | 5.1 | 2 | 2 |
+| mars_city2 | 14 | 29.7 | 33.0 | 10% | 10 | 5.3 | 6 | 2 |
+| mc_underground | 22 | 21.5 | 18.9 | 25% | 9 | 3.9 | 14 | 1 |
+| monorail | 26 | 20.6 | 18.0 | 23% | 10 | 2.5 | 16 | 9 |
+| phobos1 | 22 | 13.8 | 15.3 | 16% | 9 | 3.2 | 15 | 1 |
+| phobos2 | 19 | 24.0 | 26.8 | 14% | 10 | 3.9 | 14 | 2 |
+| phobos3 | 21 | 20.9 | 16.3 | 20% | 8 | 3.6 | 15 | 2 |
+| phobos4 | 11 | 5.8 | 4.9 | 35% | 3 | 1.3 | 11 | 0 |
+| recycling1 | 20 | 21.0 | 19.0 | 25% | 7 | 2.6 | 16 | 3 |
+| recycling2 | 18 | 15.4 | 14.0 | 21% | 4 | 2.3 | 16 | 2 |
+| site3 | 15 | 23.6 | 22.4 | 20% | 5 | 4.1 | 9 | 1 |
+| **all** | 712 | | | 18% | 318 | 3.4 | 474 | 115 |
+
+Over 30% brighter here: alphalabs2 (20.1 against 11.6), cpu, erebus1, erebus2, erebus5, erebus6; over 30% darker: admin (19.8 against 26.5), delta3, deltax, hell, le_enpro2, le_exis2, le_hell. The worst median luma differences are hellhole (46%), erebus5 (45%, views inside walls), hell (39%), comm1 (36%), phobos4 (35%) and cpu (32%).
+
 ## What differs
 
 - **The view's state**: our route takes its screenshots mid-game (doors it opened, lights a trigger switched, a damage tint, monsters), Chocolate DOOM-3-BFG a fresh load seconds after the map starts. Most of the image differences over 5 are views where something else is open, on or alive. Comparing fresh loads (our port at Chocolate DOOM-3-BFG's views, `setviewpos`, eye height minus 68) removes most of it.
@@ -137,3 +194,4 @@ With fog on entities too (brush entities, static and md5 models whose box touche
 - Doom 3 BFG's `g_fov` is 80; Doom 3's and this port's 90: the references are taken with `g_fov 90` (with 80 they were zoomed in: alphalabs4's views under an image difference of 5 went from 5 to 9 of 22 with 90).
 - Maps that start with a cinematic (monorail 18.7 s, recycling1 11.9 s) wait 3000 frames instead of 900: Chocolate DOOM-3-BFG has no console command to skip one, and `setviewpos` doesn't move a cinematic's camera. (delta2a was on that list, but its scientist cinematic comes later in the level, from a trigger; its frozen views were the pause below.)
 - Doom 3 BFG pauses the game while its window isn't the active one (`win_wndproc.cpp`: `com_pause` follows `WA_INACTIVE`): `setviewpos` still moves the player (`getviewpos` says so), but every later screenshot shows the same frame. That was the view that "froze now and then" (all 22 of delta2a's references in `chocolate_full` were one picture, 21 the same as the one before, after both tries). The script now sets `com_pause 0` at every view (`dhewm3_compare.py cfg --unpause`); a map whose views still froze is shot once more, and `dhewm3_compare.py compare` writes `Reference views frozen: N of M ...` when over half of them are the same as the one before, which `table` leaves out of the table and lists under it (`dhewm3_compare.py same <dir>` counts them).
+- The runs keep out of the way and take half the time (2026-12-09): Chocolate DOOM-3-BFG's window goes past the screen's right edge, where Windows still draws it (minimized, Doom 3 BFG draws nothing and every screenshot is the same picture; `s_noSound 1` stops its screenshots, so the volume is `s_volume_dB -100`), its cfg sets `com_pause 0` before the first wait too, it waits 60 frames at a view (`-ViewWait`, 90 before), and with `-Fresh` this port's run (minimized, muted) plays at the same time (`-Serial` one after the other). admin and alphalabs1 took 98 s together instead of about 200, with the same numbers within the runs' spread (admin's Chocolate luma 23.8 against 26.2, the monsters' places differ from load to load).
