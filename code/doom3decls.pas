@@ -193,6 +193,14 @@ type
       colors (or by 1 - them) }
     StageVertexColor, StageInverseVertexColor: Boolean;
     DiffuseVertexColor, DiffuseInverseVertexColor: Boolean;
+    { a second set of interaction stages blended with the first by the
+      vertex colors (the first diffuse stage "vertexColor", this one
+      "inverseVertexColor": hell's rocks, textures/david/*): its diffuse,
+      bump and specular images, the diffuse stage's texture operations
+      (owned) and vertex colors; Diffuse2Image '' without }
+    Diffuse2Image, Bump2Image, Specular2Image: String;
+    Diffuse2TexOps: TD3TexOps;
+    Diffuse2VertexColor, Diffuse2InverseVertexColor: Boolean;
     { Has a mirrorRenderMap stage (MirrorWidth and MirrorHeight set)? }
     function HasMirror: Boolean;
     { Has an xrayRenderMap stage? }
@@ -499,6 +507,7 @@ begin
   FreeAndNil(StageCondition);
   FreeAndNil(DiffuseCondition);
   FreeTexOps(DiffuseTexOps);
+  FreeTexOps(Diffuse2TexOps);
   FreeTexOps(StageTexOps);
   inherited Destroy;
 end;
@@ -1184,6 +1193,10 @@ var
   { the last maskcolor stage's image (its alpha is a mask) and this
     stage's blend source factor }
   MaskImage, StageBlendSrc: String;
+  { the last bump map stage since the last diffuse stage, and whether
+    this stage is the second set's diffuse stage }
+  BumpSinceDiffuse: String;
+  IsLayer2: Boolean;
   StageBlendMode: TD3BlendMode;
   StageSpecial, HasBlend, HasStageColor, StageSkyTexGen, StageVC, StageInvVC, StageMaskColor: Boolean;
   StageCubeMap: String;
@@ -1231,6 +1244,7 @@ var
 begin
   HasStageColor := False;
   MaskImage := '';
+  BumpSinceDiffuse := '';
   StageCond := nil;
   for I := 0 to 3 do
     Regs[I] := nil;
@@ -1505,8 +1519,13 @@ begin
           material's image it made Mars City's windows white) }
         if StageMaskColor then
         begin
-          if StageMap <> '' then
-            MaskImage := StageMap;
+          { only an alpha made from an image's brightness is a shape (the
+            beams' makealpha); a plain image's alpha (hell's lava rocks'
+            lavascroll) lets the next stages show as they are }
+          if SameText(Copy(StageMap, 1, 10), 'makealpha(') then
+            MaskImage := StageMap
+          else
+            MaskImage := '';
           StageMap := '';
         end else
         { a stage weighed by the alpha a maskcolor stage wrote
@@ -1641,7 +1660,31 @@ begin
           Result.StageZeroClamp := StageZeroClampFlag;
           StageOps := nil;
         end;
-        if (Special = 'diffusemap') and (Result.DiffuseTexOps = nil) then
+        IsLayer2 := (Special = 'diffusemap') and not StageSpecial and
+          (Result.DiffuseImage <> '') and (Result.Diffuse2Image = '') and
+          (StageMap <> '') and (StageVC or StageInvVC) and
+          (Result.DiffuseVertexColor or Result.DiffuseInverseVertexColor);
+        if IsLayer2 then
+        begin
+          Result.Diffuse2Image := StageMap;
+          if BumpSinceDiffuse <> '' then
+            Result.Bump2Image := BumpSinceDiffuse
+          else
+            Result.Bump2Image := Result.BumpImage;
+          Result.Diffuse2TexOps := StageOps;
+          StageOps := nil;
+          Result.Diffuse2VertexColor := StageVC;
+          Result.Diffuse2InverseVertexColor := StageInvVC;
+        end else
+        if (Special = 'specularmap') and (Result.Diffuse2Image <> '') and
+           (Result.Specular2Image = '') then
+          Result.Specular2Image := StageMap;
+        if Special = 'bumpmap' then
+          BumpSinceDiffuse := StageMap
+        else
+        if Special = 'diffusemap' then
+          BumpSinceDiffuse := '';
+        if (Special = 'diffusemap') and not IsLayer2 and (Result.DiffuseTexOps = nil) then
         begin
           Result.DiffuseTexOps := StageOps;
           StageOps := nil;

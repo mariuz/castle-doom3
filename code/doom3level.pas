@@ -1598,7 +1598,8 @@ var
     Inverse: Boolean;
   begin
     Result := ProcShape(Coords, Normals, UVs, Indexes, not M.TwoSided and not Tube, App);
-    if (Overlay >= -1) and (Length(Surf.Colors) = Length(Surf.Vertexes)) and
+    if ((Overlay >= -1) or (Overlay = LayerTwoOverlay)) and
+       (Length(Surf.Colors) = Length(Surf.Vertexes)) and
        StageUsesVertexColors(M, Overlay, Inverse) then
       (Result.Geometry as TIndexedTriangleSetNode).Color := VertexColorNode(Surf.Colors, Inverse);
     if Tube then
@@ -1706,6 +1707,13 @@ begin
       Group.AddChildren(ConditionalShapeNode(Shape, BaseStageCondition(M), Parms))
     else
       Group.AddChildren(Shape);
+    { the second interaction set, blended by the vertex colors }
+    if (GuiUrl = '') and not M.DrawAsGlass and (M.Diffuse2Image <> '') and
+       (Length(Surf.Colors) = Length(Surf.Vertexes)) then
+    begin
+      Shape := SurfaceShape(Layer2Appearance(Surf.Material, Parms), LayerTwoOverlay);
+      Group.AddChildren(ConditionalShapeNode(Shape, BaseStageCondition(M), Parms));
+    end;
 
     { more stages: the same triangles, with a "lequal" depth test
       (OverlayAppearance) }

@@ -1682,6 +1682,13 @@ begin
       Result.AddChildren(ConditionalShapeNode(Shape, BaseStageCondition(M), Parms))
     else
       Result.AddChildren(Shape);
+    { the second interaction set, blended by the vertex colors (without
+      them Doom 3's vertex colors are white: only the first shows) }
+    if (GuiUrl = '') and not M.DrawAsGlass and (M.Diffuse2Image <> '') and S.HasColors then
+    begin
+      Shape := SurfaceShape(Layer2Appearance(MaterialName, Parms), LayerTwoOverlay);
+      Result.AddChildren(ConditionalShapeNode(Shape, BaseStageCondition(M), Parms));
+    end;
 
     { more stages: the same triangles (sharing coordinates, normals and
       texture coordinates), with a "lequal" depth test (OverlayAppearance) }

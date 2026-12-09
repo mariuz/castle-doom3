@@ -37,6 +37,17 @@ type
   textures are still shared through CGE's URL cache). Parms: the entity's
   shader parameters (nil: Doom 3's world defaults, 1 1 1 1). }
 function MaterialAppearance(const MaterialName: String; const Parms: TD3EntityParms = nil): TAppearanceNode;
+{ The material's second interaction set (TD3Material.Diffuse2Image <> ''),
+  drawn over the base shape and added to it. }
+function Layer2Appearance(const MaterialName: String; const Parms: TD3EntityParms = nil): TAppearanceNode;
+
+const
+  { StageUsesVertexColors' Overlay for the second interaction set }
+  LayerTwoOverlay = -3;
+
+var
+  { second interaction sets drawn since the map's load started (its log) }
+  Layer2Shapes: Integer;
 
 { The node to add to the scene for a shape whose stage has an "if"
   condition: a Switch holding it, shown while the condition holds
@@ -1467,6 +1478,11 @@ var
   I: Integer;
 begin
   Inverse := False;
+  if Overlay = LayerTwoOverlay then
+  begin
+    Inverse := M.Diffuse2InverseVertexColor;
+    Exit(M.Diffuse2VertexColor or M.Diffuse2InverseVertexColor);
+  end;
   if Overlay < 0 then
   begin
     if M.DiffuseImage <> '' then
@@ -2123,6 +2139,81 @@ begin
   Result.ShadowCaster := False;
 end;
 
+{ The lit material of an interaction: its diffuse, bump and specular
+  images (image programs; the compressed normal map's effect is added to
+  App). }
+function LitMaterialNode(const App: TAppearanceNode;
+  const DiffuseImage, BumpImage, SpecularImage: String): TMaterialNode;
+var
+  Url: String;
+  Mat: TMaterialNode;
+begin
+  Mat := TMaterialNode.Create;
+  Mat.DiffuseColor := Vector3(1, 1, 1);
+  Mat.Shininess := 16 / 128; { Doom 3's specular exponent is 16 }
+  Url := ImageProgramUrl(DiffuseImage, ikColor);
+  if Url = '' then
+    { a missing texture: Doom 3 shows _default, a grey surface is calmer }
+    Mat.DiffuseColor := Vector3(0.5, 0.5, 0.5)
+  else
+    Mat.DiffuseTexture := MakeTexture(Url);
+  { Doom 3's compressed copy of the normal map (x in the alpha channel,
+    no z: an effect decodes it), else the image itself }
+  if D3SkipBump then
+    Url := ''
+  else
+    Url := CompressedNormalUrl(BumpImage);
+  if Url <> '' then
+  begin
+    Mat.NormalTexture := MakeTexture(Url);
+    App.FdEffects.Add(CompressedNormalEffect);
+    Inc(NormalMapsCompressed);
+  end else
+  begin
+    if D3SkipBump then
+      Url := ''
+    else
+      Url := ImageProgramUrl(BumpImage, ikNormal);
+    if Url <> '' then
+    begin
+      Mat.NormalTexture := MakeTexture(Url);
+      Inc(NormalMapsPlain);
+    end;
+  end;
+  Url := ImageProgramUrl(SpecularImage, ikColor);
+  if Url <> '' then
+  begin
+    { Doom 3's interaction program doubles the specular map }
+    Mat.SpecularColor := Vector3(SpecularMapScale, SpecularMapScale, SpecularMapScale);
+    Mat.SpecularTexture := MakeTexture(Url);
+  end else
+    Mat.SpecularColor := Vector3(DefaultSpecular, DefaultSpecular, DefaultSpecular);
+  Result := Mat;
+end;
+
+{ The second interaction set of a material (TD3Material.Diffuse2Image):
+  lit like the first and added to it (Doom 3 sums the interactions), with
+  its own vertex colors on the shape (StageUsesVertexColors, Overlay
+  LayerTwoOverlay). }
+function Layer2Appearance(const MaterialName: String; const Parms: TD3EntityParms): TAppearanceNode;
+var
+  M: TD3Material;
+  Mat: TMaterialNode;
+begin
+  M := Decls.Material(MaterialName);
+  Result := TAppearanceNode.Create;
+  Inc(Layer2Shapes);
+  Result.ShadowCaster := False;
+  Mat := LitMaterialNode(Result, M.Diffuse2Image, M.Bump2Image, M.Specular2Image);
+  { the global ambient once, with the first set }
+  Mat.AmbientIntensity := 0;
+  Result.Material := Mat;
+  SetupStage(Result, M.StageColorExpr, bmAdd, M.Diffuse2TexOps, nil, Parms);
+  ApplyBlendMode(Result, bmAdd, -1);
+  StageDepthMode(Result, 0, M);
+  ApplyDeformEffects(Result, M, Parms);
+end;
+
 function MaterialAppearance(const MaterialName: String; const Parms: TD3EntityParms): TAppearanceNode;
 var
   M: TD3Material;
@@ -2145,47 +2236,7 @@ begin
 
   if M.DiffuseImage <> '' then
   begin
-    Mat := TMaterialNode.Create;
-    Mat.DiffuseColor := Vector3(1, 1, 1);
-    Mat.Shininess := 16 / 128; { Doom 3's specular exponent is 16 }
-    Url := ImageProgramUrl(M.DiffuseImage, ikColor);
-    if Url = '' then
-      { a missing texture: Doom 3 shows _default, a grey surface is calmer }
-      Mat.DiffuseColor := Vector3(0.5, 0.5, 0.5)
-    else
-      Mat.DiffuseTexture := MakeTexture(Url);
-    { Doom 3's compressed copy of the normal map (x in the alpha channel,
-      no z: an effect decodes it), else the image itself }
-    if D3SkipBump then
-      Url := ''
-    else
-      Url := CompressedNormalUrl(M.BumpImage);
-    if Url <> '' then
-    begin
-      Mat.NormalTexture := MakeTexture(Url);
-      Result.FdEffects.Add(CompressedNormalEffect);
-      Inc(NormalMapsCompressed);
-    end else
-    begin
-      if D3SkipBump then
-        Url := ''
-      else
-        Url := ImageProgramUrl(M.BumpImage, ikNormal);
-      if Url <> '' then
-      begin
-        Mat.NormalTexture := MakeTexture(Url);
-        Inc(NormalMapsPlain);
-      end;
-    end;
-    Url := ImageProgramUrl(M.SpecularImage, ikColor);
-    if Url <> '' then
-    begin
-      { Doom 3's interaction program doubles the specular map }
-      Mat.SpecularColor := Vector3(SpecularMapScale, SpecularMapScale, SpecularMapScale);
-      Mat.SpecularTexture := MakeTexture(Url);
-    end else
-      Mat.SpecularColor := Vector3(DefaultSpecular, DefaultSpecular, DefaultSpecular);
-    Result.Material := Mat;
+    Result.Material := LitMaterialNode(Result, M.DiffuseImage, M.BumpImage, M.SpecularImage);
     SetupStage(Result, M.StageColorExpr, M.StageBlend, M.DiffuseTexOps, nil, Parms);
     if M.AlphaTest >= 0 then
     begin
