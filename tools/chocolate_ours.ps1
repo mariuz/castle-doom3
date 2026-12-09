@@ -23,6 +23,14 @@ if (-not $Cfgs) { $Cfgs = Join-Path (Split-Path (Resolve-LocalPath "CHOCOLATE_EX
 if ($BasePath) { $BasePath = Resolve-BasePath $BasePath } else { $BasePath = Resolve-LocalPath "BFG_BASE" "" "BasePath" }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OursLog = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"
+# this port's window (1600 x 900) must fit on the screen too: on a smaller
+# desktop (1024 x 768 when the monitor is off) its screenshots are smaller,
+# framed unlike the references
+Add-Type -AssemblyName System.Windows.Forms
+$Screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+if ($Screen.Width -lt 1640 -or $Screen.Height -lt 940) {
+  throw "The screen is $($Screen.Width) x $($Screen.Height): the 1600 x 900 window doesn't fit (is the monitor on?)"
+}
 foreach ($Map in $Maps) {
   $Demo = python tools/dhewm3_compare.py ours (Join-Path $Cfgs "ref_$Map.cfg")
   if ($Extra -ne "") { $Demo = $Demo -replace "^W:3,", "W:3,$Extra," }

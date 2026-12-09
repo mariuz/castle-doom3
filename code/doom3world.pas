@@ -8202,6 +8202,7 @@ end;
 procedure TD3Game.Activate(const E: TD3MapEntity);
 var
   Cls: String;
+  FadeTime: Single;
   I, Count: Integer;
   Trig: TD3Trigger;
   Mover: TD3Mover;
@@ -8329,7 +8330,11 @@ begin
   end;
   if SpawnClass = 'idTrigger_Fade' then
   begin
-    StartFade(E.Vector4Value('fadeColor', Vector4(0, 0, 0, 1)), E.FloatValue('fadeTime', 1));
+    { idTrigger_Fade::Event_Trigger: the fade, then its targets when it is
+      done (enpro's fade to white fires the relay that fades back) }
+    FadeTime := E.FloatValue('fadeTime', 0.5);
+    StartFade(E.Vector4Value('fadeColor', Vector4(0, 0, 0, 1)), FadeTime);
+    ActivateTargets(E, FadeTime);
     Exit;
   end;
   if SpawnClass = 'idPlayerStart' then
@@ -17134,6 +17139,10 @@ var
 begin
   Info := DamageInfo(DamageDefName, Amount);
   if (God and not Info.NoGod) or PlayerDead then
+    Exit;
+  { idPlayer::Damage: nothing hurts the player during a cinematic (enpro's
+    opening: an imp clawed the player to death behind the cameras) }
+  if CinematicActive then
     Exit;
   if God and FRouteInvulnerable then
   begin

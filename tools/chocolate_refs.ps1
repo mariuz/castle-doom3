@@ -31,7 +31,7 @@ param(
   # (Chocolate DOOM-3-BFG has no console skip) get $CinematicWait
   [int] $Wait = 900,
   [int] $CinematicWait = 3000,
-  [string[]] $CinematicMaps = @("delta2a", "monorail", "recycling1"),
+  [string[]] $CinematicMaps = @("monorail", "recycling1"),
   [switch] $Fresh,
   [switch] $Classic,
   [string] $OursExe = "castle-doom3.exe"
@@ -45,16 +45,26 @@ $SavePath = Split-Path $Exe
 $Shots = Join-Path $SavePath "base\screenshots"
 $Look = if ($Classic) { "+set g_fov 106.26 +set r_lightScale 2" } else { "+set g_fov 80 +set r_lightScale 3" }
 $OursLog = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"
+# the window (1600 x 900 at 40, 40) must fit on the screen: a smaller
+# desktop (1024 x 768 when the monitor is off) crops Chocolate DOOM-3-BFG's
+# frames, and its screenshots get black bars
+Add-Type -AssemblyName System.Windows.Forms
+$Screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+if ($Screen.Width -lt 1640 -or $Screen.Height -lt 940) {
+  throw "The screen is $($Screen.Width) x $($Screen.Height): Chocolate DOOM-3-BFG's 1600 x 900 window doesn't fit (is the monitor on?)"
+}
 if ($Maps.Count -eq 0) {
   $Maps = Get-ChildItem $Logs -Filter "game_*.log" | ForEach-Object { $_.BaseName.Substring(5) }
 }
 foreach ($Map in $Maps) {
   $Log = Join-Path $Logs "game_$Map.log"
-  python tools/dhewm3_compare.py cfg $Log (Join-Path $SavePath "base\ref_$Map.cfg") --every $Every --wait $(if ($CinematicMaps -contains $Map) { $CinematicWait } else { $Wait })
+  python tools/dhewm3_compare.py cfg $Log (Join-Path $SavePath "base\ref_$Map.cfg") --every $Every --wait $(if ($CinematicMaps -contains $Map) { $CinematicWait } else { $Wait }) --unpause
   $Dest = Join-Path $OutDir $Map
   New-Item -ItemType Directory -Force $Dest | Out-Null
-  # now and then (about one map in twenty) every view after the first shows
-  # the same picture: the view froze; then the map is shot once more
+  # Doom 3 BFG pauses the game while its window isn't the active one
+  # (com_pause 1), and every later view is the same picture: the cfg sets
+  # com_pause 0 at every view, and a map whose views froze all the same is
+  # shot once more (compare then leaves it out of the table)
   for ($Try = 1; $Try -le 2; $Try++) {
     if (Test-Path $Shots) { Remove-Item (Join-Path $Shots "*") -Force }
     $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath `"$SavePath`" $Look +set r_fullscreen 0 +set r_windowWidth 1600 +set r_windowHeight 900 +set r_windowX 40 +set r_windowY 40 +set s_volume_dB -40 +map game/$Map +exec ref_$Map.cfg"
@@ -66,6 +76,7 @@ foreach ($Map in $Maps) {
     $Count = (Get-ChildItem $Dest).Count
     if ($Same * 2 -le $Count) { break }
     Write-Host "$Map : $Same of $Count views the same as the one before (frozen), try $Try"
+    if ($Try -eq 2) { Write-Host "$Map : left out of the table" }
   }
   if ($Fresh) {
     # this port at the same views on a fresh load
