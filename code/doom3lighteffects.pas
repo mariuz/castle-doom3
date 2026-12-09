@@ -718,6 +718,14 @@ begin
   LightAtlasWidth := FAtlasImage.Width;
   LightAtlasHeight := FAtlasImage.Height;
   LightAtlasTileSize := T;
+  { env CD3_LIGHT_ATLAS_DUMP=<file.png>: the atlas, and its tiles in the log }
+  if GetEnvironmentVariable('CD3_LIGHT_ATLAS_DUMP') <> '' then
+  begin
+    SaveImage(FAtlasImage, GetEnvironmentVariable('CD3_LIGHT_ATLAS_DUMP'));
+    for I := 0 to FAtlasNames.Count - 1 do
+      WritelnLog('Doom3LightEffects', 'Light atlas tile %d (column %d, row %d): "%s"',
+        [I, I mod Cols, I div Cols, FAtlasNames[I]]);
+  end;
   for I := 0 to FAtlasPending.Count - 1 do
   begin
     F := FAtlasPending[I].Field('d3_light_atlas');

@@ -45,6 +45,14 @@ $SavePath = Split-Path $Exe
 $Shots = Join-Path $SavePath "base\screenshots"
 $Look = if ($Classic) { "+set g_fov 106.26 +set r_lightScale 2" } else { "+set g_fov 80 +set r_lightScale 3" }
 $OursLog = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"
+# the window (1600 x 900 at 40, 40) must fit on the screen: a smaller
+# desktop (1024 x 768 when the monitor is off) crops Chocolate DOOM-3-BFG's
+# frames, and its screenshots get black bars
+Add-Type -AssemblyName System.Windows.Forms
+$Screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+if ($Screen.Width -lt 1640 -or $Screen.Height -lt 940) {
+  throw "The screen is $($Screen.Width) x $($Screen.Height): Chocolate DOOM-3-BFG's 1600 x 900 window doesn't fit (is the monitor on?)"
+}
 if ($Maps.Count -eq 0) {
   $Maps = Get-ChildItem $Logs -Filter "game_*.log" | ForEach-Object { $_.BaseName.Substring(5) }
 }

@@ -3010,7 +3010,6 @@ begin
     FAreaScenes[Area].Name := 'Area' + IntToStr(Area);
     FAreaScenes[Area].Load(Root, True);
     FAreaScenes[Area].PreciseCollisions := True;
-    FAreaScenes[Area].RenderOptions.MaxLightsPerShape := 32;
     { area geometry isn't closed (and is big): it receives shadows only }
     FAreaScenes[Area].CastShadows := False;
     Add(FAreaScenes[Area]);
@@ -3021,7 +3020,6 @@ begin
     FAreaNonSolid[Area].Load(RootNonSolid, True);
     FAreaNonSolid[Area].Collides := False;
     FAreaNonSolid[Area].Pickable := False;
-    FAreaNonSolid[Area].RenderOptions.MaxLightsPerShape := 32;
     FAreaNonSolid[Area].CastShadows := False;
     { billboards turn to the camera only when the scene processes events }
     FAreaNonSolid[Area].ProcessEvents := SpriteCount <> Sprites;
