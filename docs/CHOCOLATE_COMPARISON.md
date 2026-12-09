@@ -124,6 +124,18 @@ After the fog lights became Doom 3's fog pass (the depth curve exactly, the fade
 
 With fog on entities too (brush entities, static and md5 models whose box touches a fog light; `chocolate_fog3`): caverns1 17 of 19 views under 5, median difference 1.9, median luma 22.6 against 21.0; caverns2 6 of 8, 2.4, luma 14.8 against 14.5. delta1, erebus5, hell1 and recycling1 are about the same.
 
+## The three worst maps fixed (2026-12-09)
+
+`tools/chocolate_ours.ps1 -Maps hellhole,hell,erebus5 -RefDir chocolate_fresh5 -OutDir chocolate_fix5`: this port shot again at the views of the table below, after roadmap 31 (g)'s fixes (blend lights, no triggers in noclip, material decls named with an extension, beams under a `maskcolor` stage, no gun and HUD in our shots). The table below had hellhole at 46%, hell at 39%, erebus5 at 45%.
+
+| Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| erebus5 | 17 | 24.4 | 23.6 | 12% | 10 | 2.8 | 13 | 2 |
+| hell | 19 | 7.6 | 12.4 | 19% | 7 | 2.6 | 17 | 2 |
+| hellhole | 6 | 12.4 | 17.6 | 8% | 4 | 1.6 | 5 | 5 |
+
+Left: hell's views 2 and 3 are about 40% darker here (7.6 against 13.5, 5.2 against 8.9); erebus5's view 3 (-7112 672.5 223.5, yaw 90) is brighter here (17.6 against 5.6).
+
 ## Fresh loads after item 31's fixes (2026-12-09)
 
 `tools/chocolate_refs.ps1 -Logs playthrough_bfg -Fresh -OutDir chocolate_fresh5` (40 minutes for the 47 maps, this port's runs beside Chocolate DOOM-3-BFG's; no map's views froze), after roadmap item 31's fixes (Doom 3's shadow rule, translucent lit surfaces added, Doom 3's light strength, the lights-per-shape cap, `trigger_fade`'s targets). Against the 2026-11-20 fresh table: median luma difference 32% -> 18%, views within 15% of Chocolate DOOM-3-BFG's luma 167 -> 318, views under an image difference of 5 414 -> 474, median image difference 4.3 -> 3.4; the maps' median luma 19.8 against Chocolate DOOM-3-BFG's 17.9 (this port darker on 18 maps of 47).

@@ -878,6 +878,14 @@ begin
         Blend.DestFactor := bdOneMinusSrcColor;
         App.BlendMode := Blend;
       end;
+    bmAddAlpha:
+      begin
+        App.AlphaMode := amBlend;
+        Blend := TBlendModeNode.Create;
+        Blend.SrcFactor := bsSrcAlpha;
+        Blend.DestFactor := bdOne;
+        App.BlendMode := Blend;
+      end;
   end;
 end;
 

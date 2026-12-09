@@ -20,7 +20,9 @@ type
   TD3DeclType = (dtMaterial, dtEntityDef, dtModel, dtSkin, dtSound, dtTable, dtAF, dtParticle, dtFx,
     dtPda, dtEmail, dtAudio, dtVideo, dtOther);
 
-  TD3BlendMode = (bmOpaque, bmBlend, bmAdd, bmFilter, bmInverseFilter);
+  { bmAddAlpha: added weighed by its alpha (gl_src_alpha, gl_one; only
+    for stages a maskcolor stage's alpha weighs) }
+  TD3BlendMode = (bmOpaque, bmBlend, bmAdd, bmFilter, bmInverseFilter, bmAddAlpha);
 
   { A texture matrix keyword of a stage (idMaterial's MultiplyTextureMatrix). }
   TD3TexOpKind = (toScroll, toScale, toCenterScale, toShear, toRotate);
@@ -945,7 +947,7 @@ var
   Lexer: TDoom3Lexer;
   Tok, Name, Body: String;
   T, DeclType: TD3DeclType;
-  Start: Integer;
+  Start, Dot: Integer;
 begin
   Lexer := TDoom3Lexer.Create(D3Fs.ReadText(Path));
   try
@@ -979,6 +981,16 @@ begin
       Body := Copy(Lexer.Text, Start, Lexer.Position - 1 - Start);
       Name := LowerCase(StringReplace(Name, '\', '/', [rfReplaceAll]));
       FBodies[DeclType].TryAdd(Name, Body);
+      { Doom 3's decl names lose what follows their last dot
+        (idDeclManager::MakeNameCanonical): Resurrection of Evil's
+        "textures/base_trim/a_reactorpipe_05_fin.tga" is the maps'
+        "textures/base_trim/a_reactorpipe_05_fin" (erebus5's pipes) }
+      if DeclType = dtMaterial then
+      begin
+        Dot := LastDelimiter('./', Name);
+        if (Dot > 0) and (Name[Dot] = '.') then
+          FBodies[DeclType].TryAdd(Copy(Name, 1, Dot - 1), Body);
+      end;
     end;
   finally
     Lexer.Free;
@@ -1048,9 +1060,9 @@ begin
   Result.Sort;
 end;
 
-function ParseBlend(const Lexer: TDoom3Lexer; out Special: String): TD3BlendMode;
+function ParseBlend(const Lexer: TDoom3Lexer; out Special, Src: String): TD3BlendMode;
 var
-  Src, Dst: String;
+  Dst: String;
 begin
   Special := '';
   Src := LowerCase(Lexer.NextStr);
@@ -1169,6 +1181,9 @@ function TD3DeclManager.ParseMaterial(const Name, Body: String): TD3Material;
 var
   Lexer: TDoom3Lexer;
   Tok, L, Special, StageMap, Line: String;
+  { the last maskcolor stage's image (its alpha is a mask) and this
+    stage's blend source factor }
+  MaskImage, StageBlendSrc: String;
   StageBlendMode: TD3BlendMode;
   StageSpecial, HasBlend, HasStageColor, StageSkyTexGen, StageVC, StageInvVC, StageMaskColor: Boolean;
   StageCubeMap: String;
@@ -1215,6 +1230,7 @@ var
 
 begin
   HasStageColor := False;
+  MaskImage := '';
   StageCond := nil;
   for I := 0 to 3 do
     Regs[I] := nil;
@@ -1235,6 +1251,7 @@ begin
         StageMap := '';
         StageBlendMode := bmOpaque;
         Special := '';
+        StageBlendSrc := '';
         StageSpecial := False;
         StageCubeMap := '';
         StageCameraCubeMap := False;
@@ -1351,7 +1368,7 @@ begin
           end else
           if L = 'blend' then
           begin
-            StageBlendMode := ParseBlend(Lexer, Special);
+            StageBlendMode := ParseBlend(Lexer, Special, StageBlendSrc);
             HasBlend := True;
           end else
           if L = 'maskcolor' then
@@ -1487,7 +1504,26 @@ begin
         { a stage that writes no color draws nothing here (drawn as the
           material's image it made Mars City's windows white) }
         if StageMaskColor then
+        begin
+          if StageMap <> '' then
+            MaskImage := StageMap;
           StageMap := '';
+        end else
+        { a stage weighed by the alpha a maskcolor stage wrote
+          (gl_dst_alpha, gl_one: the flashlight and helmet beams'
+          dust): drawn as the mask's image, added at half strength for
+          the dust it would show through it (not the dust over the whole
+          quad: erebus5's hazmat zombies' white beams) }
+        if (StageBlendSrc = 'gl_dst_alpha') and (MaskImage <> '') and
+           (StageMap <> '') then
+        begin
+          StageMap := MaskImage;
+          FreeTexOps(StageOps);
+          StageOps := nil;
+          for I := 0 to 2 do
+            SetReg(I, '0.5');
+          StageBlendMode := bmAddAlpha;
+        end;
         { a remote view: the first remoteRenderMap stage }
         if (StageRemoteW > 0) and (StageRemoteH > 0) and (Result.RemoteWidth = 0) then
         begin
@@ -1834,11 +1870,21 @@ end;
 function TD3DeclManager.Material(const Name: String): TD3Material;
 var
   Key, Body: String;
+  Dot: Integer;
+  Found: Boolean;
 begin
   Key := LowerCase(StringReplace(Name, '\', '/', [rfReplaceAll]));
   if FMaterials.TryGetValue(Key, Result) then
     Exit;
-  if FBodies[dtMaterial].TryGetValue(Key, Body) then
+  Found := FBodies[dtMaterial].TryGetValue(Key, Body);
+  { a name with an extension: the decl without it (MakeNameCanonical) }
+  if not Found then
+  begin
+    Dot := LastDelimiter('./', Key);
+    if (Dot > 0) and (Key[Dot] = '.') then
+      Found := FBodies[dtMaterial].TryGetValue(Copy(Key, 1, Dot - 1), Body);
+  end;
+  if Found then
     Result := ParseMaterial(Key, Body)
   else
   begin

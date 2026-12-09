@@ -321,6 +321,21 @@ type
     FFogShapeTest: Boolean;
     FFogShapeCount, FFogEntityCount: Integer;
     FFogScenes: array of TCastleScene;
+    { blend lights (CollectBlendLights): Doom 3 draws a blendLight's stage
+      on the surfaces in its box, its image times its falloff times its
+      color, blended like the stage (RB_BlendLight); the planes give the
+      image's s, t and the falloff's coordinate from a world (CGE) point }
+    FBlendBoxes: array of TBox3D;
+    FBlendS, FBlendT, FBlendF: array of TVector4;
+    FBlendColors: array of TVector3;
+    FBlendImages, FBlendFalloffs, FBlendNames: array of String;
+    FBlendModes: array of TD3BlendMode;
+    { BlendShapes' state: each light's effect in each slot for the root
+      (made for the first shape that needs it), the entity's box (empty:
+      each shape's own box) and the counts }
+    FBlendShapeEffects: array of TEffectNode;
+    FBlendEntityBox: TBox3D;
+    FBlendShapeCount, FBlendEffectCount: Integer;
     { the areas each fog light's box touches: its box shows while one of
       them is visible (Doom 3 draws the lights of the visible areas) }
     FFogAreas: array of TD3IntArray;
@@ -439,6 +454,15 @@ type
       fog's box (Doom 3 fogs the surfaces a fog light touches) }
     procedure FogShapes(const Root: TX3DNode; const F: Integer; const TestBoxes: Boolean = True);
     procedure FogShapeNode(Node: TX3DNode);
+    procedure CollectBlendLights;
+    { blend light L's effect, in a shape's slot (0..BlendSlots - 1: each
+      slot's uniforms have their own names) }
+    function BlendEffect(const L, Slot: Integer): TEffectNode;
+    { the blend lights on the shapes under Root: those whose box touches
+      the shape's (or EntityBox, when not empty: an entity's shapes are in
+      its own space) }
+    procedure BlendShapes(const Root: TX3DNode; const EntityBox: TBox3D);
+    procedure BlendShapeNode(Node: TX3DNode);
     { the fog of every fog light (FogEffect -1) on a loaded md5 scene, a
       group effect: it moves (monsters, characters), its skins change }
     procedure FogMovingModel(const Scene: TCastleScene);
@@ -873,7 +897,7 @@ uses
   Math, TypInfo,
   CastleComponentSerialize, CastleLog, CastleUtils, CastleStringUtils, CastleUriUtils,
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
-  Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles;
+  Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles, X3DFields;
 
 var
   { the map being built has an info_portalsky: its portal sky surfaces are
@@ -1185,6 +1209,17 @@ begin
   FFogAreas := nil;
   FFogShapeCount := 0;
   FFogEntityCount := 0;
+  FBlendBoxes := nil;
+  FBlendS := nil;
+  FBlendT := nil;
+  FBlendF := nil;
+  FBlendColors := nil;
+  FBlendImages := nil;
+  FBlendFalloffs := nil;
+  FBlendNames := nil;
+  FBlendModes := nil;
+  FBlendShapeCount := 0;
+  FBlendEffectCount := 0;
   for I := 0 to High(FFogScenes) do
     FreeAndNil(FFogScenes[I]);
   FFogScenes := nil;
@@ -2213,23 +2248,27 @@ begin
         Exit(I);
 end;
 
+function EntityBox(const Origin: TVector3; const Rot: TMatrix3;
+  const LocalMin, LocalMax: TVector3): TBox3D;
+var
+  X, Y, Z: Integer;
+begin
+  Result := TBox3D.Empty;
+  for X := 0 to 1 do
+    for Y := 0 to 1 do
+      for Z := 0 to 1 do
+        Result.Include(D3ToCge(Origin + RotateD3(Rot, Vector3(
+          Iff(X = 0, LocalMin.X, LocalMax.X), Iff(Y = 0, LocalMin.Y, LocalMax.Y),
+          Iff(Z = 0, LocalMin.Z, LocalMax.Z)))));
+end;
+
 function TDoom3Map.EntityFog(const Origin: TVector3; const Rot: TMatrix3;
   const LocalMin, LocalMax: TVector3): Integer;
-var
-  Box: TBox3D;
-  X, Y, Z: Integer;
 begin
   Result := -1;
   if (Length(FFogBoxes) = 0) or (LocalMin.X > LocalMax.X) then
     Exit;
-  Box := TBox3D.Empty;
-  for X := 0 to 1 do
-    for Y := 0 to 1 do
-      for Z := 0 to 1 do
-        Box.Include(D3ToCge(Origin + RotateD3(Rot, Vector3(
-          Iff(X = 0, LocalMin.X, LocalMax.X), Iff(Y = 0, LocalMin.Y, LocalMax.Y),
-          Iff(Z = 0, LocalMin.Z, LocalMax.Z)))));
-  Result := BoxFog(Box, 0);
+  Result := BoxFog(EntityBox(Origin, Rot, LocalMin, LocalMax), 0);
 end;
 
 procedure TDoom3Map.FogEntity(const Root: TX3DNode; const E: TD3MapEntity;
@@ -2237,6 +2276,8 @@ procedure TDoom3Map.FogEntity(const Root: TX3DNode; const E: TD3MapEntity;
 var
   F, Before: Integer;
 begin
+  if (Length(FBlendBoxes) > 0) and (LocalMin.X <= LocalMax.X) then
+    BlendShapes(Root, EntityBox(E.Origin, E.Rotation, LocalMin, LocalMax));
   F := EntityFog(E.Origin, E.Rotation, LocalMin, LocalMax);
   if F < 0 then
     Exit;
@@ -2410,6 +2451,224 @@ begin
   FFogShapeEffect := nil;
   FFogShapeTest := TestBoxes;
   Root.EnumerateNodes(TShapeNode, @FogShapeNode, False);
+end;
+
+const
+  { the blend lights a shape gets at most (the first ones whose box
+    touches it) }
+  BlendSlots = 3;
+
+procedure TDoom3Map.CollectBlendLights;
+var
+  E: TD3MapEntity;
+  Shader, Default: TD3Material;
+  Rot: TMatrix3;
+  R, O, Corner, Axis, Color: TVector3;
+  Box: TBox3D;
+  X, Y, Z, N, K: Integer;
+  Ctx: TD3ExprContext;
+  C: TVector4;
+  Falloff: String;
+
+  { a Doom 3 plane (n . p + d) as a plane on CGE points }
+  function CgePlane(const Normal: TVector3; const D: Single): TVector4;
+  begin
+    Result := Vector4(D3ToCge(Normal), D);
+  end;
+
+begin
+  if GetEnvironmentVariable('CD3_BLEND_LIGHTS') = '0' then
+    Exit;
+  for E in FMapFile.Entities do
+  begin
+    if not SameText(E.ClassName_, 'light') or (E.Value('texture') = '') then
+      Continue;
+    Shader := Decls.Material(E.Value('texture'));
+    if (Shader = nil) or not Shader.IsBlendLight or (Shader.StageImage = '') then
+      Continue;
+    { projected blend lights: not yet }
+    if E.HasKey('light_target') then
+      Continue;
+    R := E.VectorValue('light_radius', Vector3(300, 300, 300));
+    if (R.X <= 0) or (R.Y <= 0) or (R.Z <= 0) then
+      Continue;
+    O := E.LightOrigin;
+    Rot := E.LightRotation;
+    Box := TBox3D.Empty;
+    for X := -1 to 1 do
+      for Y := -1 to 1 do
+        for Z := -1 to 1 do
+          if (X <> 0) and (Y <> 0) and (Z <> 0) then
+          begin
+            Corner := RotateD3(Rot, Vector3(X * R.X, Y * R.Y, Z * R.Z));
+            Box.Include(D3ToCge(O + Corner));
+          end;
+    Falloff := Shader.LightFalloffImage;
+    if Falloff = '' then
+    begin
+      Default := nil;
+      if Decls.HasDecl(dtMaterial, 'lights/defaultpointlight') then
+        Default := Decls.Material('lights/defaultpointlight');
+      if Default <> nil then
+        Falloff := Default.LightFalloffImage;
+    end;
+    { the stage's color with the light's shader parameters (_color for
+      "colored") }
+    Ctx := DefaultExprContext;
+    Color := E.VectorValue('_color', Vector3(1, 1, 1));
+    Ctx.Parms[0] := Color.X;
+    Ctx.Parms[1] := Color.Y;
+    Ctx.Parms[2] := Color.Z;
+    for K := 0 to 11 do
+      if E.HasKey('shaderParm' + IntToStr(K)) then
+        Ctx.Parms[K] := E.FloatValue('shaderParm' + IntToStr(K));
+    C := Shader.EvalLightStageColor(0, Ctx);
+    N := Length(FBlendBoxes);
+    SetLength(FBlendBoxes, N + 1);
+    SetLength(FBlendS, N + 1);
+    SetLength(FBlendT, N + 1);
+    SetLength(FBlendF, N + 1);
+    SetLength(FBlendColors, N + 1);
+    SetLength(FBlendImages, N + 1);
+    SetLength(FBlendFalloffs, N + 1);
+    SetLength(FBlendNames, N + 1);
+    SetLength(FBlendModes, N + 1);
+    FBlendBoxes[N] := Box;
+    { R_DeriveLightData's point light projection: s = 0.5 + x / 2rx,
+      t = 0.5 + y / 2ry, the falloff 0.5 + z / 2rz, in the light's axes }
+    Axis := RotateD3(Rot, Vector3(1, 0, 0));
+    FBlendS[N] := CgePlane(Axis / (2 * R.X), 0.5 - TVector3.DotProduct(Axis, O) / (2 * R.X));
+    Axis := RotateD3(Rot, Vector3(0, 1, 0));
+    FBlendT[N] := CgePlane(Axis / (2 * R.Y), 0.5 - TVector3.DotProduct(Axis, O) / (2 * R.Y));
+    Axis := RotateD3(Rot, Vector3(0, 0, 1));
+    FBlendF[N] := CgePlane(Axis / (2 * R.Z), 0.5 - TVector3.DotProduct(Axis, O) / (2 * R.Z));
+    FBlendColors[N] := Vector3(Max(0, C.X), Max(0, C.Y), Max(0, C.Z));
+    FBlendImages[N] := ImageProgramUrl(Shader.StageImage, ikColor);
+    if Falloff <> '' then
+      FBlendFalloffs[N] := ImageProgramUrl(Falloff, ikColor)
+    else
+      FBlendFalloffs[N] := '';
+    FBlendNames[N] := E.Name;
+    FBlendModes[N] := Shader.StageBlend;
+  end;
+end;
+
+function TDoom3Map.BlendEffect(const L, Slot: Integer): TEffectNode;
+
+  function Texture(const Url: String): TImageTextureNode;
+  begin
+    Result := TImageTextureNode.Create;
+    Result.SetUrl([Url]);
+    Result.RepeatS := False;
+    Result.RepeatT := False;
+  end;
+
+var
+  P, Code, Apply: String;
+  Part: TEffectPartNode;
+begin
+  P := 'd3_blend' + IntToStr(Slot) + '_';
+  { zeroclamp: nothing outside the image; "blend add" adds, "blend filter"
+    multiplies, "blend blend" mixes by the image's alpha. A light's own
+    pass (shadow volumes' additive passes) has it in its base pass. }
+  case FBlendModes[L] of
+    bmFilter: Apply := '  fragment_color.rgb *= c.rgb;' + LineEnding;
+    bmBlend: Apply := '  fragment_color.rgb = mix(fragment_color.rgb, c.rgb, c.a);' + LineEnding;
+    else Apply := '  fragment_color.rgb += c.rgb;' + LineEnding;
+  end;
+  Code :=
+    '#ifndef D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +
+    '#define D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +
+    '#ifndef GL_ES' + LineEnding +
+    'varying vec4 castle_vertex_eye;' + LineEnding +
+    '#endif' + LineEnding +
+    'vec4 position_eye_to_world_space(vec4 position_eye);' + LineEnding +
+    '#endif' + LineEnding +
+    'uniform sampler2D ' + P + 'image;' + LineEnding +
+    'uniform sampler2D ' + P + 'falloff;' + LineEnding +
+    'uniform vec4 ' + P + 's;' + LineEnding +
+    'uniform vec4 ' + P + 't;' + LineEnding +
+    'uniform vec4 ' + P + 'f;' + LineEnding +
+    'uniform vec3 ' + P + 'color;' + LineEnding +
+    'void PLUG_fog_apply(inout vec4 fragment_color, const vec3 normal_eye_fragment)' + LineEnding +
+    '{' + LineEnding +
+    '#ifndef CASTLE_LIGHT_CONTRIBUTION_ONLY' + LineEnding +
+    '  vec4 p = vec4(position_eye_to_world_space(castle_vertex_eye).xyz, 1.0);' + LineEnding +
+    '  vec3 st = vec3(dot(p, ' + P + 's), dot(p, ' + P + 't), dot(p, ' + P + 'f));' + LineEnding +
+    '  if (any(lessThan(st, vec3(0.0))) || any(greaterThan(st, vec3(1.0)))) return;' + LineEnding +
+    { Doom 3's t runs down the image, CGE's up }
+    '  vec4 c = texture2D(' + P + 'image, vec2(st.x, 1.0 - st.y));' + LineEnding +
+    '  c.rgb *= texture2D(' + P + 'falloff, vec2(st.z, 0.5)).rgb * ' + P + 'color;' + LineEnding +
+    Apply +
+    '#endif' + LineEnding +
+    '}' + LineEnding;
+  Result := TEffectNode.Create;
+  Result.Language := slGLSL;
+  Result.SharedUniforms := True;
+  if not LightVolumes then
+    Result.FdShaderLibraries.Items.Add('castle-shader:/EyeWorldSpace.glsl');
+  Result.AddCustomField(TSFNode.Create(Result, True, P + 'image', [TAbstractTextureNode], Texture(FBlendImages[L])));
+  if FBlendFalloffs[L] <> '' then
+    Result.AddCustomField(TSFNode.Create(Result, True, P + 'falloff', [TAbstractTextureNode], Texture(FBlendFalloffs[L])))
+  else
+    Result.AddCustomField(TSFNode.Create(Result, True, P + 'falloff', [TAbstractTextureNode], Texture(FBlendImages[L])));
+  Result.AddCustomField(TSFVec4f.Create(Result, True, P + 's', FBlendS[L]));
+  Result.AddCustomField(TSFVec4f.Create(Result, True, P + 't', FBlendT[L]));
+  Result.AddCustomField(TSFVec4f.Create(Result, True, P + 'f', FBlendF[L]));
+  Result.AddCustomField(TSFVec3f.Create(Result, True, P + 'color', FBlendColors[L]));
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := Code;
+  Result.SetParts([Part]);
+  Inc(FBlendEffectCount);
+end;
+
+procedure TDoom3Map.BlendShapes(const Root: TX3DNode; const EntityBox: TBox3D);
+begin
+  SetLength(FBlendShapeEffects, 0);
+  SetLength(FBlendShapeEffects, Length(FBlendBoxes) * BlendSlots);
+  FBlendEntityBox := EntityBox;
+  Root.EnumerateNodes(TShapeNode, @BlendShapeNode, False);
+end;
+
+procedure TDoom3Map.BlendShapeNode(Node: TX3DNode);
+var
+  Shape: TShapeNode;
+  CoordField: TSFNode;
+  Points: TVector3List;
+  Box: TBox3D;
+  I, L, Slot: Integer;
+begin
+  Shape := Node as TShapeNode;
+  if (Shape.Geometry = nil) or (Shape.Appearance = nil) then
+    Exit;
+  { like the fog: translucent surfaces get none }
+  if Shape.Appearance.AlphaMode = amBlend then
+    Exit;
+  if FBlendEntityBox.IsEmpty then
+  begin
+    CoordField := Shape.Geometry.CoordField;
+    if (CoordField = nil) or not (CoordField.Value is TCoordinateNode) then
+      Exit;
+    Points := TCoordinateNode(CoordField.Value).FdPoint.Items;
+    Box := TBox3D.Empty;
+    for I := 0 to Points.Count - 1 do
+      Box.Include(Points.L[I]);
+  end else
+    Box := FBlendEntityBox;
+  if Box.IsEmpty then
+    Exit;
+  Slot := 0;
+  for L := 0 to High(FBlendBoxes) do
+    if (Slot < BlendSlots) and Box.Collides(FBlendBoxes[L]) then
+    begin
+      if FBlendShapeEffects[L * BlendSlots + Slot] = nil then
+        FBlendShapeEffects[L * BlendSlots + Slot] := BlendEffect(L, Slot);
+      Shape.Appearance.FdEffects.Add(FBlendShapeEffects[L * BlendSlots + Slot]);
+      Inc(Slot);
+    end;
+  if Slot > 0 then
+    Inc(FBlendShapeCount);
 end;
 
 procedure TDoom3Map.BuildFogScenes;
@@ -2960,6 +3219,7 @@ begin
   SetLength(FAreaScenes, FProc.NumAreas);
   SetLength(FAreaNonSolid, FProc.NumAreas);
   CollectFogLights;
+  CollectBlendLights;
   SetLength(FAreaFogs, FProc.NumAreas);
   for I := 0 to High(FAreaFogs) do
     FAreaFogs[I] := -1;
@@ -3003,6 +3263,11 @@ begin
         FogShapes(Root, FAreaFogs[Area]);
         FogShapes(RootNonSolid, FAreaFogs[Area]);
       end;
+    end;
+    if Length(FBlendBoxes) > 0 then
+    begin
+      BlendShapes(Root, TBox3D.Empty);
+      BlendShapes(RootNonSolid, TBox3D.Empty);
     end;
 
     FAreaScenes[Area] := TD3Scene.Create(nil);
@@ -5188,6 +5453,9 @@ begin
   WritelnLog('Doom3Level', 'Map "%s": %d areas, %d triangles, %d lights, %d brush entities, %d static models, %d md5 models (%d with heads)',
     [Base, FProc.NumAreas, TriangleCount, Length(FLights), FBrushes.Count - FStaticModelCount,
      FStaticModelCount, FModels.Count, FHeadCount]);
+  if Length(FBlendBoxes) > 0 then
+    WritelnLog('Doom3Level', 'Blend lights: %d (%s), on %d surfaces (%d effects)',
+      [Length(FBlendBoxes), String.Join(' ', FBlendNames), FBlendShapeCount, FBlendEffectCount]);
   if Length(FFogBoxes) > 0 then
   begin
     FogAreas := 0;

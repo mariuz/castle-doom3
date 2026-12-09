@@ -3780,6 +3780,8 @@ begin
   if Cmd = 'fight' then
   begin
     FFight := StrToIntDef(Trim(Args), Ord(not FFight)) <> 0;
+    if FFight then
+      FGame.NoclipTouchesTriggers := True;
     FHunt := StrToIntDef(Trim(Args), 0) = 2;
     FHuntTarget := '';
     FHuntDone := '';
@@ -3899,7 +3901,9 @@ begin
     { route [all | x y z]: the AAS route from the player's feet to the
       level's end (target_endlevel's trigger) or to a point, for the demo's
       R: walk; "all" goes through every touch trigger and item on the way
-      (the nearest next) }
+      (the nearest next); it flies through the triggers on the way, so a
+      noclip player touches them from now on }
+    FGame.NoclipTouchesTriggers := True;
     FRouteMarks := nil;
     FRouteMarkNames := nil;
     FRouteMarkItems := nil;
@@ -4748,6 +4752,35 @@ begin
       end;
     WritelnLog('GameViewPlay', 'Moveables: %d of %d moving', [J, FGame.Moveables.Count]);
     Console.Print(Format('Moveables: %d of %d moving', [J, FGame.Moveables.Count]));
+  end else
+  if Cmd = 'ui_showgun' then
+  begin
+    { the gun model (Doom 3's ui_showGun; the settings' value until the
+      next settings change) }
+    if Args <> '' then
+      FGame.ShowGun := StrToIntDef(Args, 1) <> 0
+    else
+      FGame.ShowGun := not FGame.ShowGun;
+    Console.Print('ui_showGun ' + BoolToStr(FGame.ShowGun, '1', '0'));
+  end else
+  if Cmd = 'g_showhud' then
+  begin
+    { the HUD (Doom 3's g_showHud) }
+    if Args <> '' then
+      FShowHud := StrToIntDef(Args, 1) <> 0
+    else
+      FShowHud := not FShowHud;
+    Console.Print('g_showHud ' + BoolToStr(FShowHud, '1', '0'));
+  end else
+  if Cmd = 'g_nocliptriggers' then
+  begin
+    { a noclip player touches trigger volumes (off like Doom 3; route and
+      fight turn it on) }
+    if Args <> '' then
+      FGame.NoclipTouchesTriggers := StrToIntDef(Args, 1) <> 0
+    else
+      FGame.NoclipTouchesTriggers := not FGame.NoclipTouchesTriggers;
+    Console.Print('g_noclipTriggers ' + BoolToStr(FGame.NoclipTouchesTriggers, '1', '0'));
   end else
   if Cmd = 'g_dormant' then
   begin
