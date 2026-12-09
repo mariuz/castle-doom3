@@ -313,6 +313,10 @@ The BFG edition ships no source assets. `base/*.resources` and `base/maps/*.reso
 - Textures are referenced by URL (`d3fs:/...`, `d3img:/...`), so CGE's texture cache shares them between shapes and scenes. X3D nodes are never shared between scenes.
 - Temporal anti-aliasing (console `r_taa`, CGE change Q): `MainViewport.TemporalAntiAliasing`, set by name (`IsPublishedProp`). CGE jitters the projection and reprojects the history by the depth and the camera; the view model is `rlFront`, which CGE's TAA treats as moving with the camera. The HUD and console are not part of the viewport's world, so they stay sharp.
 
+## Debug views
+
+`Doom3DebugDraw` draws lines over the view while a debug switch is on (console `r_showLights`, `g_showTriggers`, `g_showCollisionWorld`, `g_showCollisionModels`, `r_debugLinesFront`, `r_debugLinesRange`): one `TCastleScene` with two unlit `LineSet` shapes (thin and thick, `LineProperties`), refilled every frame by `TViewPlay.UpdateDebugDraw` after the portal visibility; `rlFront` draws it through walls. The builders (`DebugLightVolumes`, `DebugTriggers`, `DebugCollisionWorld`, `DebugBodies`) only fill a `TD3DebugLines`, so unit tests count what they draw. A light volume's corners are solved from its texture matrix (`LightVolumeCorners`: s, t divided by q for a projected light, the falloff 0..1); the `.cm` polygons are colored by their material's contents and pushed half a unit out of their surface, and rebuilt only after the eye moved 64 units.
+
 ## Performance
 
 Loads during play: a texture is read again when the scene that held it was freed (weapon view models, particle quads, debris) and a new one needs it; `Doom3Images` keeps the results of image programs over 5 ms evaluated during play (`ImageCacheGet` / `ImageCachePut`, 64 MB), so a normal map built from a height map is built once. The long frame log line's `loaded:` part and the `Image during play` lines say what a frame read.

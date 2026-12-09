@@ -11,7 +11,7 @@ uses
   CastleVectors, CastleUIControls, CastleControls, CastleKeysMouse, CastleViewport,
   CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages,
   Doom3Level, Doom3World, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
-  Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL, Doom3SwfPda;
+  Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL, Doom3SwfPda, Doom3DebugDraw;
 
 type
   { d3xp's portal sky (idPlayerView::SingleView renders it before the
@@ -331,6 +331,9 @@ type
     { the settings (ApplySettings): g_showHud, in_alwaysRun, the mouse
       look's speed of the design (sensitivity 5) }
     FShowHud, FAlwaysRun: Boolean;
+    { the debug views of lights and physics (r_showLights...), made by
+      the first such command; freed with FreeAtStop }
+    FDebugDraw: TD3DebugDraw;
     { Resurrection of Evil's envirosuit: the light on the head }
     FEnviroLight: TCastlePointLight;
     { the envirosuit's muffled sound is on (SoundEngine.LowPass) }
@@ -510,6 +513,8 @@ type
     procedure UpdateEnviroLight;
     { the envirosuit muffles every sound while it is on, not in the menus }
     procedure UpdateEnviroSound(const Muffled: Boolean);
+    function EnsureDebugDraw: TD3DebugDraw;
+    procedure UpdateDebugDraw;
     procedure UpdatePortalSky;
     { the HUD's tunnel vision and blood blobs from the game's damage }
     procedure UpdateDamageView;
@@ -1259,9 +1264,33 @@ begin
   WalkNavigation.MouseLook := FPausedMouseLook;
 end;
 
+function TViewPlay.EnsureDebugDraw: TD3DebugDraw;
+begin
+  if FDebugDraw = nil then
+  begin
+    FDebugDraw := TD3DebugDraw.Create(FreeAtStop);
+    FDebugDraw.Scene.Name := 'DebugDraw';
+    MainViewport.Items.Add(FDebugDraw.Scene);
+  end;
+  Result := FDebugDraw;
+end;
+
+procedure TViewPlay.UpdateDebugDraw;
+var
+  Eye: TVector3;
+begin
+  if (FDebugDraw = nil) or (Map = nil) then
+    Exit;
+  Eye := MainViewport.Camera.Translation;
+  FDebugDraw.Update(Map, FGame, Eye, Eye - Vector3(0, FGame.EyeHeight, 0),
+    FGame.EyeHeight + 6);
+end;
+
 procedure TViewPlay.Stop;
 begin
   WaitScreenshotSaved;
+  { freed with FreeAtStop }
+  FDebugDraw := nil;
   FreeAndNil(FMenuShot);
   FreeAndNil(FXrayTarget);
   { freed with FreeAtStop }
@@ -1471,6 +1500,8 @@ begin
   NormalMapsCompressed := 0;
   NormalMapsPlain := 0;
   Layer2Shapes := 0;
+  if FDebugDraw <> nil then
+    FDebugDraw.MapChanged;
   if not Map.LoadMap(AMapName) then
   begin
     Hud.ShowMessage('Cannot load map ' + AMapName, 6);
@@ -3551,6 +3582,7 @@ begin
     Console.Print('map <name>, maps, noclip, god, notarget, flashlight, kill, health <n>,');
     Console.Print('give [all|weapons|<weapon>|<stat> <amount>], inventory, weapon <slot>, weapnext, weapprev, reload, pm_bob [0|1], hurt <damage def> [amount] [up], pos, setviewpos x y z [yaw], fps, lightscale <f>, decls,');
     Console.Print('r_useportals [0|1], r_lightvolumes [0|1], r_shadows [0|1], r_md5ShadowTris <n>, r_md5ShadowClosed [0|1], r_prelightShadows [0|1], r_shadowLights <n>, r_useScissor [0|1], r_useDepthBounds [0|1],');
+    Console.Print('r_showLights [0|1|2], g_showTriggers [0|1], g_showCollisionWorld [0|1], g_showCollisionModels [0|1], r_debugLinesFront [0|1], r_debugLinesRange <units>,');
     Console.Print('portals, lights, lightsat, ent <name>, pick, guidump <gui file>, guis, objectives, pda [name], scripts, g_stopTime [0|1],');
     Console.Print('stamina [n], pm_stamina <s>, pm_staminarate <r>, pm_staminathreshold <s>, pm_thirdPerson [0|1], pm_thirdPersonRange / Height / Angle <n>, pm_thirdPersonClip [0|1], pm_thirdPersonDeath [0|1], crouch [0|1], ragdoll [0|1], g_showBrass [0|1],');
     Console.Print('skipcinematic, actors, near <entity> [distance], activate <entity>, soundinfo, reverb, s_useEAXReverb [0|1], route [x y z], tour <i> <n>, quit');
@@ -4765,6 +4797,55 @@ begin
     else
       FGame.ShowGun := not FGame.ShowGun;
     Console.Print('ui_showGun ' + BoolToStr(FGame.ShowGun, '1', '0'));
+  end else
+  if (Cmd = 'r_showlights') or (Cmd = 'g_showtriggers') or (Cmd = 'g_showcollisionworld') or
+     (Cmd = 'g_showcollisionmodels') or (Cmd = 'r_debuglinesfront') or (Cmd = 'r_debuglinesrange') then
+  begin
+    { debug views of lights and physics (Doom3DebugDraw): colored lines }
+    EnsureDebugDraw;
+    if Cmd = 'r_showlights' then
+    begin
+      if Args <> '' then
+        FDebugDraw.ShowLights := StrToIntDef(Args, 1)
+      else
+        FDebugDraw.ShowLights := Ord(FDebugDraw.ShowLights = 0);
+    end else
+    if Cmd = 'g_showtriggers' then
+    begin
+      if Args <> '' then
+        FDebugDraw.ShowTriggers := StrToIntDef(Args, 1) <> 0
+      else
+        FDebugDraw.ShowTriggers := not FDebugDraw.ShowTriggers;
+    end else
+    if Cmd = 'g_showcollisionworld' then
+    begin
+      if Args <> '' then
+        FDebugDraw.ShowCollisionWorld := StrToIntDef(Args, 1) <> 0
+      else
+        FDebugDraw.ShowCollisionWorld := not FDebugDraw.ShowCollisionWorld;
+    end else
+    if Cmd = 'g_showcollisionmodels' then
+    begin
+      if Args <> '' then
+        FDebugDraw.ShowBodies := StrToIntDef(Args, 1) <> 0
+      else
+        FDebugDraw.ShowBodies := not FDebugDraw.ShowBodies;
+    end else
+    if Cmd = 'r_debuglinesfront' then
+    begin
+      if Args <> '' then
+        FDebugDraw.Front := StrToIntDef(Args, 1) <> 0
+      else
+        FDebugDraw.Front := not FDebugDraw.Front;
+    end else
+    if Args <> '' then
+      FDebugDraw.Range := Max(16, StrToFloatDef(Args, FDebugDraw.Range));
+    UpdateDebugDraw;
+    Console.Print(Format('Debug view: r_showLights %d, g_showTriggers %d, g_showCollisionWorld %d, g_showCollisionModels %d, r_debugLinesFront %d, range %.0f',
+      [FDebugDraw.ShowLights, Ord(FDebugDraw.ShowTriggers), Ord(FDebugDraw.ShowCollisionWorld),
+       Ord(FDebugDraw.ShowBodies), Ord(FDebugDraw.Front), FDebugDraw.Range]));
+    if FDebugDraw.Active then
+      WritelnLog('GameViewPlay', 'Debug view: %s', [FDebugDraw.Summary]);
   end else
   if Cmd = 'g_showhud' then
   begin
@@ -8003,6 +8084,7 @@ begin
   PartTimer := Timer;
   Map.UpdateVisibility(Camera);
   UpdatePortalSky;
+  UpdateDebugDraw;
   FPartVisibility := TimerSeconds(Timer, PartTimer);
   UpdateReverb;
   UpdateMuzzleFlash;

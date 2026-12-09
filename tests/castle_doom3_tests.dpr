@@ -13,7 +13,7 @@ uses
   CastleVectors, CastleLog, CastleImages, CastleQuaternions,
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
-  Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes,
+  Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes, Doom3DebugDraw,
   Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Swf, Doom3SwfMenu, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload,
   CastleProjection;
@@ -2512,6 +2512,97 @@ end;
 
 { Several lights casting shadow volumes (r_shadowLights, CGE change A):
   the strongest lights at the player, flags on exactly them. }
+{ The debug views' lines (Doom3DebugDraw: r_showLights, g_showTriggers,
+  g_showCollisionWorld, g_showCollisionModels). }
+procedure TestDebugDraw;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Lines: TD3DebugLines;
+  Draw: TD3DebugDraw;
+  C: array [0..7] of TVector3;
+  I, N, Lights, Cyan: Integer;
+  L: TD3LightInfo;
+  P: TVector3;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  Lines := TD3DebugLines.Create;
+  Draw := nil;
+  try
+    Map.SpawnModels := False;
+    Check(Map.LoadMap('testmap'), 'load testmap for the debug views');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    P := D3ToCge(Vector3(-160, -160, 40));
+    Map.UpdateShadowLight(P);
+
+    { a point light's volume is centered on it, as wide as its radius }
+    I := Map.FindLight('light_1');
+    Check(I >= 0, 'light_1 for the debug views');
+    if I >= 0 then
+    begin
+      L := Map.Light(I);
+      Check(not L.Projected, 'light_1 is a point light');
+      Check(LightVolumeCorners(L, C), 'light_1 volume corners');
+      Check(PointsDistance((C[0] + C[7]) * 0.5, L.Location) < 1, 'light_1 volume centered on the light');
+      Check(Abs(PointsDistance(C[0], C[7]) - PointsDistance(L.VolumeMin, L.VolumeMax)) < 2,
+        Format('light_1 volume diagonal (%.1f, its box %.1f)',
+          [PointsDistance(C[0], C[7]), PointsDistance(L.VolumeMin, L.VolumeMax)]));
+    end;
+
+    Lights := DebugLightVolumes(Lines, Map, True);
+    CheckEquals(Map.LightCount, Lights, 'every light''s volume drawn with r_showLights 2');
+    { 12 edges each, and a line to each shadow light's origin }
+    CheckEquals(12 * Lights + Length(Map.ShadowLights), Lines.SegmentCount, 'light volume segments');
+    CheckEquals(12 * Length(Map.ShadowLights) + Length(Map.ShadowLights), Lines.Points[True].Count div 2,
+      'the shadow lights thick');
+
+    Lines.Clear;
+    N := DebugTriggers(Lines, Game);
+    CheckEquals(Game.Triggers.Count, N, 'every trigger volume drawn');
+    Check(Lines.SegmentCount >= 12 * N, 'trigger volume segments');
+
+    if Map.Collision <> nil then
+    begin
+      Lines.Clear;
+      { near the playerclip wall (y = 0 for x < -120) }
+      N := DebugCollisionWorld(Lines, Map, D3ToCge(Vector3(-200, -60, 40)), 200);
+      Check(N > 0, 'collision polygons near the start');
+      Cyan := 0;
+      for I := 0 to Lines.Colors[False].Count - 1 do
+        if TVector3.Equals(Lines.Colors[False][I], Vector3(0.2, 1, 1)) then
+          Inc(Cyan);
+      Check(Cyan > 0, 'the playerclip wall (the test textures/common/clip: playerclip only) drawn in cyan');
+      Lines.Clear;
+      CheckEquals(0, DebugCollisionWorld(Lines, Map, Vector3(100000, 100000, 100000), 200),
+        'no collision polygons far away');
+    end;
+
+    Lines.Clear;
+    N := DebugBodies(Lines, Map, Game, P, P - Vector3(0, 68, 0), 74, 768);
+    Check(N >= 1, 'the player''s box at least');
+
+    Draw := TD3DebugDraw.Create(nil);
+    Check(not Draw.Active, 'debug views off by default');
+    Draw.Update(Map, Game, P, P - Vector3(0, 68, 0), 74);
+    Check(not Draw.Scene.Exists, 'no lines while off');
+    Draw.ShowLights := 1;
+    Draw.ShowTriggers := True;
+    Draw.Update(Map, Game, P, P - Vector3(0, 68, 0), 74);
+    Check(Draw.Scene.Exists, 'lines shown');
+    Check(Pos('triggers ' + IntToStr(Game.Triggers.Count), Draw.Summary) > 0, 'summary: ' + Draw.Summary);
+  finally
+    FreeAndNil(Draw);
+    FreeAndNil(Lines);
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 procedure TestShadowLights;
 var
   World: TCastleRootTransform;
@@ -10462,6 +10553,7 @@ begin
   TestGuis;
   TestShadowCasters;
   TestShadowLights;
+  TestDebugDraw;
   TestTriggers;
   TestEfx;
   TestMovers;

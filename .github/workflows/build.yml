@@ -331,6 +331,9 @@ jobs:
           # the precomputed shadow volumes cast with several lights, each for its light (CGE change S); the depth bounds test per light is switchable
           grep -qE "Shadow lights: light_1 [a-z_0-9]+ [a-z_0-9]+ \(1 precomputed volumes, each for its light\)" test_output/shadowlights.log || { echo "::error::light_1's precomputed shadow volume should cast with three shadow lights"; exit 1; }
           grep -q "Depth bounds per shadow light off" test_output/shadowlights.log || { echo "::error::r_useDepthBounds 0 should be logged"; exit 1; }
+          # the debug views of lights and physics (Doom3DebugDraw: r_showLights, g_showTriggers, g_showCollisionWorld, g_showCollisionModels)
+          run_test debugdraw testmap "W:1,O:notarget,G:-160 -160 0,A:45,O:r_showLights 2,O:g_showTriggers 1,O:g_showCollisionWorld 1,O:g_showCollisionModels 1,W:0.3,S,O:r_debugLinesFront 1,W:0.2,S,Q"
+          grep -qE "Debug view: lights [0-9]+, triggers 7, collision polygons [1-9][0-9]*, bodies [1-9][0-9]*, segments [1-9]" test_output/debugdraw.log || { echo "::error::the debug views should draw lights, the 7 trigger volumes, collision polygons and bodies"; exit 1; }
           run_test stages testmap "W:1,O:notarget,G:640 -150 0,A:90,P:45,W:0.4,S,G:740 -200 96,A:-45,W:0.3,S,W:1,S,Q"
           grep -q 'Sky "textures/test/sky"' test_output/stages.log || { echo "::error::the skybox should be set up"; exit 1; }
           cmp -s test_output/stages_2.png test_output/stages_3.png && { echo "::error::the terminal screen should scroll"; exit 1; } || true
