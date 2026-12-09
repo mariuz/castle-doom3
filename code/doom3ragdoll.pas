@@ -92,6 +92,9 @@ type
     property Figure: TD3ArticulatedFigure read FAF;
     function ParticleCount: Integer;
     function LinkCount: Integer;
+    { a particle's place (CGE, world) and a link's particles }
+    function Particle(const I: Integer): TVector3;
+    procedure LinkEnds(const I: Integer; out A, B: Integer);
   end;
 
 { the shortest arc turning unit A to unit B }
@@ -427,6 +430,17 @@ end;
 function TD3Ragdoll.LinkCount: Integer;
 begin
   Result := Length(FLinks);
+end;
+
+function TD3Ragdoll.Particle(const I: Integer): TVector3;
+begin
+  Result := FPos[I];
+end;
+
+procedure TD3Ragdoll.LinkEnds(const I: Integer; out A, B: Integer);
+begin
+  A := FLinks[I].A;
+  B := FLinks[I].B;
 end;
 
 function TD3Ragdoll.Description: String;
