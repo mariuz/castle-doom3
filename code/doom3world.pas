@@ -1140,6 +1140,8 @@ type
       down again, FKnockRise above where it took off }
     FDvFinish: Single;
     FKnockVel: TVector3;
+    { idPhysics_Player's PMF_TIME_KNOCKBACK: seconds left without friction }
+    FKnockTime: Single;
     FKnockAir: Boolean;
     FKnockRise, FKnockPeak: Single;
     { stamina (idPlayer::AdjustSpeed): seconds of running left, and how far
@@ -1547,6 +1549,7 @@ type
     { idAI::DirectDamage: hurt the player by the damage def; ends a
       multiframe attack }
     procedure ActorDirectDamage(const A: TD3Actor; const ADamageDefName: String);
+    procedure PlayerKnockback(const Def: TStringList; const Direction: TVector3);
     { idAI::AttackMelee: hit the player in reach, True when hit }
     function ActorAttackMelee(const A: TD3Actor; const DamageDefName: String): Boolean;
     procedure UpdateProjectiles(const SecondsPassed: Single);
@@ -1682,6 +1685,7 @@ type
       player (one already after it keeps it); idGameLocal::SetCamera also
       removes the active monsters after the player that aren't in the
       cinematic. Env CD3_CINEMATIC_HIDES_PLAYER=0: neither. }
+    MeleeKickDir: Boolean;
     CinematicHidesPlayer: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
@@ -2865,6 +2869,7 @@ begin
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
   DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') <> '0';
+  MeleeKickDir := GetEnvironmentVariable('CD3_MELEE_KICKDIR') <> '0';
   CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
@@ -4642,6 +4647,7 @@ begin
   ClearPowerUps;
   FDvFinish := -1000;
   FKnockVel := TVector3.Zero;
+  FKnockTime := 0;
   FKnockAir := False;
   FKnockRise := 0;
   { idPlayer::Spawn: full stamina; worldspawn's no_stamina turns it off }
@@ -14144,6 +14150,8 @@ procedure TD3Game.ActorDirectDamage(const A: TD3Actor; const ADamageDefName: Str
 var
   Def: TStringList;
   Damage: Integer;
+  Kick, KickDir: TVector3;
+  Yaw: Single;
   DamageDefName: String;
 begin
   { a copy: the caller may pass A.Attack itself, a const parameter doesn't
@@ -14158,7 +14166,22 @@ begin
   Damage := StrToIntDef(Def.Values['damage'], 10);
   if Def.Values['snd_hit'] <> '' then
     PlaySoundAt(Def.Values['snd_hit'], FPlayerEye);
-  DamagePlayerByMonster(Damage, DamageDefName, FPlayerEye - A.Model.Holder.Translation);
+  { idAI::DirectDamage / AttackMelee: the force is the def's "kickDir"
+    turned by the monster's view (x forward, y left): Bernie's right hand
+    pushes the player to his left; a def without one pushes away from the
+    monster (env CD3_MELEE_KICKDIR=0: always away) }
+  Kick := Vector3(0, 0, 0);
+  if (Def.Values['kickDir'] <> '') and MeleeKickDir then
+  begin
+    KickDir := ParseVector3(Def.Values['kickDir'], TVector3.Zero);
+    Yaw := DegToRad(A.Yaw);
+    Kick := D3ToCge(Vector3(
+      KickDir.X * Cos(Yaw) - KickDir.Y * Sin(Yaw),
+      KickDir.X * Sin(Yaw) + KickDir.Y * Cos(Yaw),
+      KickDir.Z));
+  end else
+    Kick := FPlayerEye - A.Model.Holder.Translation;
+  DamagePlayerByMonster(Damage, DamageDefName, Kick);
   WritelnLog('Doom3World', '%s hits the player (%s, %d)', [A.Model.Entity.Name, DamageDefName, Damage]);
 end;
 
@@ -17197,8 +17220,17 @@ var
   Gibs: Integer;
 begin
   Info := DamageInfo(DamageDefName, Amount);
-  if (God and not Info.NoGod) or PlayerDead then
+  if PlayerDead then
     Exit;
+  if God and not Info.NoGod then
+  begin
+    { idPlayer::Damage: god mode saves the health (CalcDamagePoints), the
+      knockback still pushes (deltax's objective goes once Bernie's hits
+      push the player 64 units off the pad) }
+    if not CinematicActive and (DamageDefName <> '') then
+      PlayerKnockback(Decls.EntityDef(DamageDefName), Direction);
+    Exit;
+  end;
   { idPlayer::Damage: nothing hurts the player during a cinematic (enpro's
     opening: an imp clawed the player to death behind the cameras) }
   if CinematicActive then
@@ -17286,29 +17318,7 @@ begin
   if not Direction.IsZero then
     FLastDamageDir := Direction.Normalize;
 
-  { knockback (idPlayer::Damage): the def's "knockback" (20 by default)
-    pushes along the force, g_knockback 1000 * knockback / 200 units a
-    second. Up more than 10 units a second throws the player off the
-    ground (idPhysics_Player::CheckGround); down, the ground takes it. }
-  if not Direction.IsZero then
-  begin
-    Knockback := 20;
-    if Def <> nil then
-      Knockback := StrToFloatDef(Def.Values['knockback'], 20, DefaultFormatSettings);
-    D := CgeToD3(Direction);
-    if Knockback <> 0 then
-    begin
-      FKnockVel := FKnockVel + D.Normalize * (1000 * Knockback / 200);
-      if not FKnockAir and not PlayerJumping and (FKnockVel.Z < 0) then
-        FKnockVel.Z := 0;
-      if not FKnockAir and (FKnockVel.Z > 10) and not PlayerFlying then
-      begin
-        FKnockAir := True;
-        FKnockRise := 0;
-        FKnockPeak := 0;
-      end;
-    end;
-  end;
+  PlayerKnockback(Def, Direction);
 
   Dec(Health, Amount - Absorbed);
   if Health <= 0 then
@@ -17373,6 +17383,40 @@ end;
 function TD3Game.SinceDamage: Single;
 begin
   Result := FTime - FLastDamageTime;
+end;
+
+procedure TD3Game.PlayerKnockback(const Def: TStringList; const Direction: TVector3);
+var
+  D: TVector3;
+  Knockback: Single;
+begin
+  { knockback (idPlayer::Damage): the def's "knockback" (20 by default)
+    pushes along the force, g_knockback 1000 * knockback / 200 units a
+    second. Up more than 10 units a second throws the player off the
+    ground (idPhysics_Player::CheckGround); down, the ground takes it. }
+  if not Direction.IsZero then
+  begin
+    Knockback := 20;
+    if Def <> nil then
+      Knockback := StrToFloatDef(Def.Values['knockback'], 20, DefaultFormatSettings);
+    D := CgeToD3(Direction);
+    if Knockback <> 0 then
+    begin
+      FKnockVel := FKnockVel + D.Normalize * (1000 * Knockback / 200);
+      { idPhysics_Player::SetKnockBack: no friction for knockback * 2 ms
+        (50 to 200), unless a knockback time already runs }
+      if FKnockTime <= 0 then
+        FKnockTime := EnsureRange(Knockback * 2, 50, 200) / 1000;
+      if not FKnockAir and not PlayerJumping and (FKnockVel.Z < 0) then
+        FKnockVel.Z := 0;
+      if not FKnockAir and (FKnockVel.Z > 10) and not PlayerFlying then
+      begin
+        FKnockAir := True;
+        FKnockRise := 0;
+        FKnockPeak := 0;
+      end;
+    end;
+  end;
 end;
 
 procedure TD3Game.DamagePlayerByMonster(const Amount: Integer; const DamageDefName: String;
@@ -17561,6 +17605,7 @@ begin
   begin
     if not FKnockAir then
       FKnockVel := TVector3.Zero;
+  FKnockTime := 0;
     Exit;
   end;
   { idPhysics_Player::Friction, in Doom 3's 60 Hz steps (a long frame
@@ -17593,6 +17638,12 @@ begin
       Continue;
     end;
     Result := Result + D3ToCge(FKnockVel * Dt);
+    if FKnockTime > 0 then
+    begin
+      { idPhysics_Player::Friction: none while knocked back }
+      FKnockTime := FKnockTime - Dt;
+      Continue;
+    end;
     Speed := FKnockVel.Length;
     NewSpeed := Max(0, Speed - Max(Speed, StopSpeed) * Friction * Dt);
     if NewSpeed < 0.5 then
