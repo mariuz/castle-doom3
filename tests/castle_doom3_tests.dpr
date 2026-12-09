@@ -2592,7 +2592,8 @@ begin
     Map.SpawnModels := False;
     Check(Map.LoadMap('testmap'), 'load testmap for shadow lights');
     P := D3ToCge(Vector3(-160, -160, 40));
-    CheckEquals(1, Map.ShadowLightsMax, 'one shadow light by default');
+    CheckEquals(4, Map.ShadowLightsMax, 'four shadow lights by default');
+    Map.ShadowLightsMax := 1;
     Map.UpdateShadowLight(P);
     CheckEquals(1, Length(Map.ShadowLights), 'one shadow light');
     Check(Map.ShadowLight >= 0, 'a shadow light at the start');
