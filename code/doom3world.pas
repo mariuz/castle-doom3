@@ -1707,6 +1707,11 @@ type
     { set by the view each frame: the player is jumping (going up), or
       flying (noclip: no steps, no falls) }
     PlayerJumping, PlayerFlying: Boolean;
+    { a flying (noclip) player touches trigger volumes: off like Doom 3's
+      (idPlayer::Think calls TouchTriggers only without noclip), on for the
+      route playthroughs, which fly through the triggers on the way
+      (console route, fight; g_noclipTriggers) }
+    NoclipTouchesTriggers: Boolean;
     { set by the view each frame: the run key is held, the player moves
       (forward / sideways keys) }
     PlayerRunning, PlayerMoving: Boolean;
@@ -8615,7 +8620,7 @@ begin
       Feet := Feet + Delta;
   end;
   { touches }
-  if not PlayerDead then
+  if not PlayerDead and (NoclipTouchesTriggers or not PlayerFlying) then
   begin
     { the feet a unit up: the walk can sink them a little into the floor
       (0.2 at hell's start, whose lava hurt volume ends at the floor: in

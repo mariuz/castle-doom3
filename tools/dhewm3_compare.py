@@ -207,15 +207,24 @@ def ours_demo(args):
     # a demo script for this port with the reference views of a cfg: our
     # setviewpos takes the feet (the eye is 68 higher)
     cfg, = args
+    # no gun and no HUD, like the cfg's ui_showGun 0 and g_showHud 0;
+    # the views at the reference's game times: its waits count frames, 60 a
+    # second (Doom 3 BFG runs a game tic a frame), the first one from the
+    # map's start (hellhole's start lift goes down in the first 10 s)
     views = []
+    waits = []
     with open(cfg, encoding='utf-8', errors='replace') as f:
         for line in f:
             w = line.split()
             if len(w) == 5 and w[0] == 'setviewpos':
                 views.append((float(w[1]), float(w[2]), float(w[3]) - 68, float(w[4])))
-    steps = ['W:3', 'O:skipcinematic', 'W:2', 'O:god', 'O:notarget', 'O:noclip']
+            elif len(w) == 2 and w[0] == 'wait':
+                waits.append(int(w[1]))
+    start = waits[0] / 60.0 if waits else 5.0
+    view_wait = max(1.0, waits[1] / 60.0) if len(waits) > 1 else 1.5
+    steps = ['W:3', 'O:skipcinematic', 'W:2', 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0', 'WT:%.1f' % start]
     for x, y, z, yaw in views:
-        steps += ['O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw), 'W:1.5', 'S']
+        steps += ['O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw), 'W:%g' % view_wait, 'S']
     steps.append('Q')
     print(','.join(steps))
 
