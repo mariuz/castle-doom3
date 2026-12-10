@@ -280,6 +280,12 @@ type
     FBloomEffect: TScreenEffectNode;
     FBloomUniform: TSFFloat;
     FBloomCurrent: Single;
+    { console record: frames saved to FRecordDir every 1 / FRecordFps of
+      game time (frame_00001.png...; the frame time is capped at that
+      meanwhile, so a slow frame is one video frame, not a jump) }
+    FRecordDir: String;
+    FRecordFps, FRecordTime, FRecordNext: Single;
+    FRecordFrames: Integer;
     FBobSavedPos, FBobSavedDir, FBobSavedUp: TVector3;
     FPlayerEye, FPlayerDir: TVector3;
     FPlayerFov: Single;
@@ -533,6 +539,7 @@ type
     procedure CreateDoubleVision;
     procedure CreateBloom;
     procedure UpdateBloom(const SecondsPassed: Single);
+    procedure UpdateRecording(const SecondsPassed: Single);
     procedure SetFlashlight(const Value: Boolean);
     { the F key: Doom 3 BFG's mounted flashlight (TD3Game), or the view's }
     procedure ToggleFlashlight;
@@ -2801,6 +2808,27 @@ begin
   MainViewport.AddScreenEffect(FDvEffect);
 end;
 
+procedure TViewPlay.UpdateRecording(const SecondsPassed: Single);
+var
+  Img: TCastleImage;
+begin
+  if FRecordDir = '' then
+    Exit;
+  FRecordTime := FRecordTime + SecondsPassed;
+  if FRecordTime + 0.0001 < FRecordNext then
+    Exit;
+  FRecordNext := FRecordNext + 1 / FRecordFps;
+  if FRecordNext < FRecordTime then
+    FRecordNext := FRecordTime + 1 / FRecordFps;
+  Inc(FRecordFrames);
+  Img := SaveGameScreen(Container);
+  WaitScreenshotSaved;
+  ScreenshotSaver := TScreenshotSaver.Create(True);
+  ScreenshotSaver.Img := Img;
+  ScreenshotSaver.Path := FRecordDir + PathDelim + Format('frame_%.5d.jpg', [FRecordFrames]);
+  ScreenshotSaver.Start;
+end;
+
 procedure TViewPlay.CreateBloom;
 var
   Part: TShaderPartNode;
@@ -3999,6 +4027,32 @@ begin
   if Cmd = 'call' then
     FGame.RunScriptFunction(Trim(Args))
   else
+  if Cmd = 'record' then
+  begin
+    { record <dir> [fps]: frames for a video (ffmpeg -framerate <fps> -i
+      <dir>/frame_%05d.png); record stop }
+    Words := Trim(Args).Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if (Length(Words) = 0) or SameText(Words[0], 'stop') then
+    begin
+      if FRecordDir <> '' then
+        WritelnLog('GameViewPlay', 'Recording stopped: %d frames at %s FPS in "%s"',
+          [FRecordFrames, FormatFloat('0.##', FRecordFps), FRecordDir]);
+      FRecordDir := '';
+      Container.Fps.MaxSensibleSecondsPassed := TFramesPerSecond.DefaultMaxSensibleSecondsPassed;
+    end else
+    begin
+      FRecordDir := ExclPathDelim(Words[0]);
+      ForceDirectories(FRecordDir);
+      FRecordFps := 30;
+      if Length(Words) >= 2 then
+        FRecordFps := Max(1, SysUtils.StrToFloatDef(Words[1], 30, DefaultFormatSettings));
+      FRecordTime := 0;
+      FRecordNext := 0;
+      FRecordFrames := 0;
+      Container.Fps.MaxSensibleSecondsPassed := 1 / FRecordFps;
+      WritelnLog('GameViewPlay', 'Recording to "%s" at %s FPS', [FRecordDir, FormatFloat('0.##', FRecordFps)]);
+    end;
+  end else
   if Cmd = 'bloom' then
   begin
     { bloom <0|1> [intensity]: Resurrection of Evil's bloom, like the
@@ -8238,6 +8292,7 @@ begin
   Hud.Dead := FGame.PlayerDead;
   UpdateDamageView;
   UpdateBloom(SecondsPassed);
+  UpdateRecording(SecondsPassed);
   UpdateRemoteViews(SecondsPassed);
   if (XraySurfaceCount > 0) and (GetEnvironmentVariable('CD3_XRAY') <> '0') then
     FXrayShown := Map.UpdateXrayCopies

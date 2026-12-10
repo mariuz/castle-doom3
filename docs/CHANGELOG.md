@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.20.0
+
+alphalabs3's crane game can be finished, Resurrection of Evil's bloom and death orbs, CI in three parallel jobs.
+
+- Console `record <dir> [fps]` / `record stop` saves numbered frames for a video (`TViewPlay.UpdateRecording`: one JPG every 1 / fps of game time, the frame time capped at that meanwhile, so slow frames don't skip; `ffmpeg -framerate 30 -i <dir>/frame_%05d.jpg`). The crane video (https://youtu.be/gcjH306rg48) was made with it.
+
 - **alphalabs3's crane game can be finished**: the claw's fingers open and close (idAFEntity_ClawFourFingers' `setFingerAngle` / `stopFingers`: the articulated figure's hinges `claw1`..`claw4` turn their joints at 30 degrees a second; `TD3Game.ClawIndex`, `UpdateClaws`, saved as `claw` lines), `sys.trace` names what it hits and passes through its pass entity and what is bound to it (`TD3Game.ScriptTrace`, `getTraceEntity`; before it hit only the world and named nothing, so the claw never stopped over a barrel nor picked one up), and `trigger_touch` works (idTrigger_Touch: on by `start_on` or activation, every entity in it fires its targets and runs its `call` with itself; the chute's `kill_lastobject` counts the bad objects: the second opens `disposal_door` and calls the sergeant). Map lights bound to a joint ride it (`bindToJoint`, the `bindToJoint` key; `crane_light` on the claw; saved as `lbind` lines). Test level: `trigger_touch_1` around `moveable_barrel_1`, `O:call test_trace`; CI autotest `trace`.
 
 - **Resurrection of Evil's bloom** (FullscreenFX_Bloom): the scripts' `toggleBloom` / `setBloomParms` (erebus1's hell visions) switch a screen effect that adds 30 copies of the frame, each scaled about the center by `1 + n * intensity` and weighed `1 - n / 29`, at `textures/smf/bloom2/draw`'s 0.08 / 0.08 / 0.1; the intensity eases towards the script's by 0.06 a second like Doom 3's 0.001 a frame (`TViewPlay.CreateBloom` / `UpdateBloom`; saved as a `bloom` line). Console `bloom <0|1> [intensity]` (log `Bloom on (intensity -0.015, now ...)`); CI autotest `bloom`.
