@@ -299,10 +299,29 @@ function D3ValueToFloat(const V: TD3Value): Single;
 { Like idStr's float conversion: no trailing zeros. }
 function D3FloatToStr(const F: Single): String;
 
+{ vec * idAngles(Angles).ToMat3 (sys.rotateVector) }
+function D3RotateVector(const V, Angles: TVector3): TVector3;
+
 implementation
 
 uses
   Math, TypInfo, CastleLog, Doom3Files;
+
+{ vec * idAngles(Angles).ToMat3 (pitch yaw roll, degrees): vec.x times the
+  forward row plus vec.y times the left row plus vec.z times the up row }
+function D3RotateVector(const V, Angles: TVector3): TVector3;
+var
+  SP, CP, SY, CY, SR, CR: Single;
+  Row0, Row1, Row2: TVector3;
+begin
+  SinCos(DegToRad(Angles.X), SP, CP);
+  SinCos(DegToRad(Angles.Y), SY, CY);
+  SinCos(DegToRad(Angles.Z), SR, CR);
+  Row0 := Vector3(CP * CY, CP * SY, -SP);
+  Row1 := Vector3(SR * SP * CY - CR * SY, SR * SP * SY + CR * CY, SR * CP);
+  Row2 := Vector3(CR * SP * CY + SR * SY, CR * SP * SY - SR * CY, CR * CP);
+  Result := Row0 * V.X + Row1 * V.Y + Row2 * V.Z;
+end;
 
 const
   MaxInstructionsPerUpdate = 1000000;
@@ -3234,6 +3253,11 @@ begin
     if N = 'angToRight' then R := D3VectorValue(Right) else
       R := D3VectorValue(Up);
   end else
+  if N = 'rotateVector' then
+    { Resurrection of Evil's idThread::Event_RotateVector: vec * the
+      angles' idMat3, the rows' sum (forward, left, up) }
+    R := D3VectorValue(D3RotateVector(Args[0].V, Args[1].V))
+  else
   if N = 'strLength' then
     R := D3FloatValue(Length(Args[0].S))
   else

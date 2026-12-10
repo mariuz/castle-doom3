@@ -226,6 +226,11 @@ type
       with its spawner; turrets; Resurrection of Evil's hunter between
       its phases) }
     NoDamage: Boolean;
+    { Resurrection of Evil's setDamageCap (idActor::damageCap): hits don't
+      take its health under DamageCap (the hunters' and the Maledict's
+      phases) }
+    HasDamageCap: Boolean;
+    DamageCap: Integer;
     { set when its AI script runs it (the simple AI is off) }
     Actor: TD3Actor;
     State: TD3MonsterState;
@@ -773,6 +778,10 @@ type
     { shaking: what turns (the brush entity's scene, or an md5 model's
       holder) }
     Shaken: TCastleTransform;
+    { shaking a bound entity: its place in its master at the start, the
+      matrix last set (a script's bind since then takes a new start) }
+    ShakeBase, ShakeLast: TMatrix4;
+    ShakeBaseSet: Boolean;
     Kind: TD3MiscKind;
     Health, Count: Integer;
     { idPhantomObjects: the moveables it throws and the game time of each
@@ -1544,6 +1553,7 @@ type
     procedure UpdateMoveablesStep(const SecondsPassed: Single);
     function CombatNodeOf(const E: TD3MapEntity): TD3CombatNode;
     procedure UpdateBindings;
+    procedure SpawnBindAnchors;
     procedure UpdateLightBindings;
     { A trigger volume's "bind" (the map's key, a script's bind event):
       it rides with Master from where the two are now; nil unbinds it
@@ -6395,6 +6405,9 @@ begin
     end;
   end;
   Dec(Mon.Health, Damage);
+  { idActor::Damage: the health is checked against a damage cap }
+  if Mon.HasDamageCap and (Mon.Health < Mon.DamageCap) then
+    Mon.Health := Mon.DamageCap;
   Mon.PainTime := Max(Mon.PainTime, 0.2);
   Mon.Dormant := False;
   if (Mon.State = msIdle) and (Mon.Actor = nil) then
@@ -7815,6 +7828,7 @@ begin
     if not FAas.LoadFromVfs(TDoom3Map.MapBasePath(FMap.MapName) + '.aas48') then
       FreeAndNil(FAas);
   end;
+  SpawnBindAnchors;
   for B in FMap.Brushes do
   begin
     SpawnMover(B);
@@ -10706,6 +10720,14 @@ begin
       { idActor::Event_AllowDamage / Event_IgnoreDamage }
       if A.Monster <> nil then
         A.Monster.NoDamage := N = 'ignoreDamage';
+    'setDamageCap':
+      { Resurrection of Evil's idActor::Event_SetDamageCap: the health a
+        hit leaves at least (below 0: none) }
+      if A.Monster <> nil then
+      begin
+        A.Monster.DamageCap := Round(D3ValueToFloat(Args[0]));
+        A.Monster.HasDamageCap := A.Monster.DamageCap >= 0;
+      end;
     'setBoneMod', 'allowMovement',
     'disablePain', 'enablePain',
     'animTurn', 'becomeSolid', 'becomeNonSolid',
@@ -16350,6 +16372,54 @@ begin
     end;
 end;
 
+{ Entities others are bound to that have no model (erebus3's and
+  erebus4's death orbs: blade -> func_shaking -> its spinning origin -> the
+  orb) get an empty scene to carry their place, so the chain follows its
+  master and the shaker shakes what is bound to it; before, the blades
+  were bound to nothing and stayed where the map put them. }
+procedure TD3Game.SpawnBindAnchors;
+var
+  E, Master: TD3MapEntity;
+  Masters: TStringList;
+  Count: Integer;
+  First: String;
+begin
+  if FMap.MapFile = nil then
+    Exit;
+  Masters := TStringList.Create;
+  try
+    Masters.Sorted := True;
+    Masters.Duplicates := dupIgnore;
+    Masters.CaseSensitive := False;
+    for E in FMap.MapFile.Entities do
+      if E.Value('bind') <> '' then
+        Masters.Add(E.Value('bind'));
+    Count := 0;
+    First := '';
+    for E in FMap.MapFile.Entities do
+    begin
+      if (E.Name = '') or (Masters.IndexOf(E.Name) < 0) or (TransformOf(E.Name) <> nil) then
+        Continue;
+      Master := E;
+      { lights, trigger volumes and the world carry nothing; an entity
+        with a model that wasn't built (a model entity's) stays as it is }
+      if SameText(Master.ClassName_, 'worldspawn') or SameText(Master.ClassName_, 'light') or
+         (FMap.FindLight(Master.Name) >= 0) or (Master.Value('model') <> '') or
+         (Copy(LowerCase(Master.ClassName_), 1, 8) = 'trigger_') then
+        Continue;
+      FMap.SpawnBrushEntity(Master);
+      Inc(Count);
+      if First = '' then
+        First := Master.Name + ' (' + Master.ClassName_ + ')';
+    end;
+    if Count > 0 then
+      WritelnLog('Doom3World', 'Bind anchors: %d entities without a model carry what is bound to them (first: %s)',
+        [Count, First]);
+  finally
+    Masters.Free;
+  end;
+end;
+
 procedure TD3Game.UpdateBindings;
 var
   Bnd, P: TD3Binding;
@@ -17212,6 +17282,14 @@ begin
   { lights }
   if (Light >= 0) and ((N = 'On') or (N = 'Off')) then
     FMap.SetLightOn(Light, N = 'On')
+  else
+  { a light of a spectrum (deltax's vision lights): it lights only
+    surfaces of its spectrum, which the map's own surfaces aren't (the
+    x-ray view's lights are on all the time); switching it changes nothing
+    here }
+  if (Light < 0) and SameText(E.ClassName_, 'light') and
+     ((N = 'On') or (N = 'Off') or (N = 'fadeOutLight') or (N = 'fadeInLight')) and
+     (Decls.Material(E.Value('texture')) <> nil) and (Decls.Material(E.Value('texture')).Spectrum <> 0) then
   else
   if (Light >= 0) and (N = 'fadeOutLight') then
     FadeLight(Light, 0, ArgF(0))
