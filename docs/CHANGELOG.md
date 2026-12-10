@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: the autotests moved to `tools/ci_autotests.sh` and run in 3 jobs at once, with Mesa's shader cache kept between runs (the one job took 18 minutes, the first test 3 of them compiling shaders). Checks that sat after another test's run moved next to their own test; a test fails on a shader that doesn't link, and on a screenshot step that left no PNG.
+
 - Test runs with `--minimized` open the window hidden and show it minimized without the focus (before, it opened normal and minimized when the play view started; MENU runs stayed normal); minimized menu screenshots render offscreen instead of black. `tools/ci_local.py` runs muted (`CD3_MUTE=1`).
 
 - **Actors hold their props** (idActor::SetupAttachments, `def_attach` keys: 51 in the 2004 game): Mars City's soldiers' machine guns, the characters' PDAs (with their screens' GUIs), the seated receptionists' and workers' chairs, cups, wrenches, flashlights and Campbell's BFG case are spawned on their joints (the prop's `joint`, its `origin` along the actor's axis, its `angles` turning the joint's axis), bound there, and shown and hidden with the actor (`TD3Game.SpawnAttachments`, `UpdateAttachments`; log `Attachments (def_attach): 33 props on the actors' joints` in Mars City 1). None were made before: the soldiers' hands were empty and the receptionists sat on nothing. Test level: `test_walker_1` (and `test_stepper_1`, inheriting its def) carries a barrel on its `body` joint.
