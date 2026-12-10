@@ -153,6 +153,10 @@ begin
         StartMinimized := true;
       Inc(I);
     end;
+    { the window opened hidden (see the initialization below): now shown
+      minimized, before any frame }
+    if StartMinimized and not Window.Visible then
+      ShowGameWindowMinimized;
 
     Window.Container.LoadSettings('castle-data:/CastleSettings.xml');
     if WindowSettingsApplied then
@@ -280,6 +284,18 @@ begin
     Window.Container.View := ViewMenu;
 end;
 
+{ Is Option one of the command line's parameters (before
+  Window.ParseParameters' changes) }
+function CommandLineHas(const Option: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := false;
+  for I := 1 to ParamCount do
+    if ParamStr(I) = Option then
+      Exit(true);
+end;
+
 initialization
   ApplicationProperties.ApplicationName := 'castle-doom3';
   ApplicationProperties.Version := '0.14.0';
@@ -320,6 +336,13 @@ initialization
   LoadPlayerSettings;
   Application.MainWindow := Window;
   Window.ParseParameters;
+  {$ifdef MSWINDOWS}
+  { --minimized: open the window hidden, ApplicationInitialize shows it
+    minimized (minimized only once the play view started, test runs
+    flashed up a normal window first, and MENU runs stayed normal) }
+  if CommandLineHas('--minimized') then
+    Window.Visible := false;
+  {$endif}
 
 finalization
   { Stop the current view before the Doom3* units finalize (they finalize

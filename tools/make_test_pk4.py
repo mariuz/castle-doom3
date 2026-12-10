@@ -3293,6 +3293,19 @@ entityDef char_test_walker {
 	"look_joint head"		"1 1 0"
 	"look_min"				"-45 -90 0"
 	"look_max"				"30 90 0"
+	// a prop on its body joint (idActor::SetupAttachments)
+	"def_attach"			"prop_test_barrel"
+}
+
+// held by test_walker_1: a small barrel on its "body" joint, 20 to its
+// right (the origin is along the actor's axis), turned 90 degrees
+entityDef prop_test_barrel {
+	"spawnclass"			"idStaticEntity"
+	"model"					"models/mapobjects/test/barrel.lwo"
+	"joint"					"body"
+	"origin"				"0 -20 0"
+	"angles"				"0 90 0"
+	"remove"				"1"
 }
 
 entityDef char_test_stepper {

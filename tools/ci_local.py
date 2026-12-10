@@ -62,10 +62,14 @@ def main():
     with open(path, 'w', newline='\n') as f:
         f.write(script)
     # Git Bash (a plain "bash" from Python on Windows may be WSL's)
+    # sound off for the whole run (--mute too, unless CD3_CI_VISIBLE=1)
+    env = dict(os.environ)
+    if env.get('CD3_CI_VISIBLE') != '1':
+        env['CD3_MUTE'] = '1'
     bash = os.environ.get('CD3_BASH', r'C:\Program Files\Git\bin\bash.exe')
     if not os.path.exists(bash):
         bash = 'bash'
-    sys.exit(subprocess.call([bash, 'test_output/ci_local.sh'], cwd=ROOT))
+    sys.exit(subprocess.call([bash, 'test_output/ci_local.sh'], cwd=ROOT, env=env))
 
 
 if __name__ == '__main__':

@@ -1275,7 +1275,7 @@ begin
     FileName := AutoTestPrefix + '_menu.png'
   else
     FileName := AutoTestPrefix + '_menu' + IntToStr(FShots) + '.png';
-  Img := Container.SaveScreen;
+  Img := SaveGameScreen(Container);
   try
     SaveImage(Img, FileName);
   finally

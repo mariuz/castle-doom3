@@ -576,6 +576,7 @@ begin
     begin
       if D3IsMonster(Other) then
         SpawnMonster(ME);
+      SpawnAttachments(ME);
       if SpawnActor(ME) <> nil then
         WritelnLog('Doom3World', 'Script spawned %s (%s) with its AI', [Other.Name, Other.ClassName_])
       else

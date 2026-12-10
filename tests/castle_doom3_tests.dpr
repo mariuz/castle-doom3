@@ -400,7 +400,7 @@ var
   Snd: TD3SoundShader;
 begin
   CheckEquals(63, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(86, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(87, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
@@ -6515,6 +6515,111 @@ end;
   pain_head) and the gibs' smoke_trail }
 { idAI's "smokeParticleSystem" keys: blob_flyer_1 (monster_test_flyer)
   emits test_steam at its head joint, following it }
+{ idMaterial's surface types and the mesh triangle a shot hits: they pick
+  a wound's smoke_wound_<type> and mtr_wound_<type> }
+{ idActor::SetupAttachments: test_walker_1's def_attach barrel spawns on
+  its body joint, offset along its axis, and follows the joint }
+procedure TestAttachments;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  ME: TD3ModelEntity;
+  B: TD3BrushEntity;
+  Body, Expected, Before: TVector3;
+  RemoveMe: TRemoveType;
+  I: Integer;
+begin
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for attachments');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    ME := Map.FindModelEntity('test_walker_1');
+    B := Map.FindBrush('test_walker_1_def_attach');
+    Check((ME <> nil) and (B <> nil), 'test_walker_1 holds its def_attach barrel');
+    if (ME = nil) or (B = nil) then
+      Exit;
+    Check(ME.Instance.JointPosition('body', Body), 'test_walker_1 has a body joint');
+    { its origin 0 -20 0 along the walker's axis (angle 0: Doom 3's -y) }
+    Expected := CgeToD3(ME.Instance.Scene.LocalToWorld(Body)) + Vector3(0, -20, 0);
+    Check(PointsDistance(CgeToD3(B.Scene.WorldTranslation), Expected) < 1,
+      Format('the barrel is 20 right of the body joint (%s, expected %s)',
+        [CgeToD3(B.Scene.WorldTranslation).ToString, Expected.ToString]));
+    { the walker moves: the barrel goes with it }
+    Before := CgeToD3(B.Scene.WorldTranslation);
+    ME.Holder.Translation := ME.Holder.Translation + D3ToCge(Vector3(0, 40, 0));
+    for I := 1 to 3 do
+    begin
+      Game.Update(0.1, D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0));
+      RemoveMe := rtNone;
+      Map.Update(0.1, RemoveMe);
+    end;
+    Check(Abs(CgeToD3(B.Scene.WorldTranslation).Y - Before.Y - 40) < 2,
+      Format('the barrel follows the walker (%s, from %s)', [CgeToD3(B.Scene.WorldTranslation).ToString, Before.ToString]));
+    { hidden with it }
+    ME.Holder.Exists := False;
+    Game.Update(0.1, D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0));
+    Check(B.Hidden, 'the barrel hides with the walker');
+    ME.Holder.Exists := True;
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
+procedure TestWoundSurfaceTypes;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  M: TD3Material;
+  ME: TD3ModelEntity;
+  Body, Hit: TVector3;
+  MaterialName: String;
+begin
+  M := Decls.ParseMaterial('test/inline_ricochet', 'ricochet' + LineEnding + '{ blend diffusemap map a.tga }');
+  try
+    CheckEquals('ricochet', M.SurfaceType, 'surface type ricochet');
+  finally
+    M.Free;
+  end;
+  M := Decls.ParseMaterial('test/inline_surftype', 'surftype12' + LineEnding + '{ blend diffusemap map a.tga }');
+  try
+    CheckEquals('surftype12', M.SurfaceType, 'surface type surftype12');
+  finally
+    M.Free;
+  end;
+  M := Decls.ParseMaterial('test/inline_notype', '{ blend diffusemap map a.tga }');
+  try
+    CheckEquals('', M.SurfaceType, 'no surface type');
+  finally
+    M.Free;
+  end;
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for mesh hits');
+    ME := Map.FindModelEntity('blob_1');
+    Check((ME <> nil) and (ME.Instance <> nil), 'blob_1 has an md5 instance');
+    if (ME = nil) or (ME.Instance = nil) then
+      Exit;
+    Check(ME.Instance.JointPosition('body', Body), 'blob_1 has a body joint');
+    Check(ME.Instance.MaterialHit(Body + Vector3(200, 0, 0), Vector3(-1, 0, 0), 400, MaterialName, Hit),
+      'a ray through the body hits the mesh');
+    CheckEquals('models/test/blob', MaterialName, 'the body''s material');
+    Check(Hit.X > Body.X, 'the hit is on the near side');
+    Check(not ME.Instance.MaterialHit(Body + Vector3(200, 0, 0), Vector3(1, 0, 0), 400, MaterialName, Hit),
+      'a ray away from the body hits nothing');
+  finally
+    FreeAndNil(World);
+  end;
+end;
+
 procedure TestSmokeParticleSystems;
 var
   World: TCastleRootTransform;
@@ -10630,6 +10735,8 @@ begin
   TestMiscEntities;
   TestMoverCrush;
   TestTriggerShapes;
+  TestAttachments;
+  TestWoundSurfaceTypes;
   TestSmokeParticleSystems;
   TestHitLocations;
   TestSoundShakesAndPaths;

@@ -969,9 +969,19 @@ type
     JointIndex: Integer;
   end;
 
+  { An idActor's def_attach entity (idActor::SetupAttachments): a prop
+    (a soldier's machine gun, a PDA, a chair) bound to one of its joints,
+    shown and hidden with it. }
+  TD3Attachment = class
+    Owner, Model: TD3ModelEntity;
+    { a static model's (a PDA's .lwo) instead of Model }
+    Brush: TD3BrushEntity;
+  end;
+
   TD3Game = class
   strict private
     FMap: TDoom3Map;
+    FAttachments: specialize TObjectList<TD3Attachment>;
     FMovers: specialize TObjectList<TD3Mover>;
     FElevators: specialize TObjectList<TD3Elevator>;
     { lights bound to a mover ("bind"): the light, its master, the master's
@@ -1345,6 +1355,12 @@ type
     procedure SpawnParticleDeforms;
     procedure AddMd5ParticleDeforms(const ME: TD3ModelEntity);
     procedure UpdateMd5ParticleDeforms;
+    { idActor::SetupAttachments / Attach: ME's def_attach entities spawned
+      at their joints (offset by their origin in ME's axis, turned by their
+      angles in the joint's) and bound there. The number spawned. }
+    function SpawnAttachments(const ME: TD3ModelEntity): Integer;
+    { attachments shown, hidden and removed with their actor }
+    procedure UpdateAttachments;
     { func_portal (idFuncPortal): blocks the visibility portal in its
       bounds while on ("start_on"), activation toggles it }
     procedure FadeScriptSound(const E: TD3MapEntity; const Handle, Channel: Integer;
@@ -1637,7 +1653,13 @@ type
     { idAnimatedEntity::AddLocalDamageEffect: the wound's blood particles
       (smoke_wound_flesh) and a blood splat decal behind it (mtr_splat_flesh*);
       Direction points back along the shot }
-    procedure EmitWound(const E: TD3MapEntity; const Def: TStringList; const Position, Direction: TVector3);
+    { idAnimatedEntity::AddDamageEffect: the hit's smoke, wound overlay and
+      splats by the surface type of the mesh triangle hit (metal,
+      ricochet...; an actor's default flesh). The surface type. }
+    function EmitWound(const E: TD3MapEntity; const Def: TStringList; const Position, Direction: TVector3): String;
+    { the surface type of E's mesh where a shot along -Direction hits it
+      near Position ('' when it hits no triangle or its material has none) }
+    function WoundSurfaceType(const E: TD3MapEntity; const Position, Direction: TVector3): String;
     function ItemOf(const E: TD3MapEntity): TD3Item;
     { idAI::Event_Burn: the time of death, the burn particles, the skins'
       burn-away stages alpha tested from now on }
@@ -2953,6 +2975,7 @@ begin
   FOneShotSeen.Sorted := True;
   FEmitters := specialize TObjectList<TD3ParticleEmitter>.Create(True);
   FMd5Deforms := specialize TObjectList<TD3Md5DeformEmitter>.Create(True);
+  FAttachments := specialize TObjectList<TD3Attachment>.Create(True);
   FScriptLights := specialize TObjectList<TD3ScriptLight>.Create(True);
   FEmitterEntities := specialize TObjectList<TD3EmitterEntity>.Create(True);
   FScriptSpawned := specialize TList<TD3MapEntity>.Create;
@@ -3186,6 +3209,7 @@ begin
   FFx.Clear;
   FEmitterEntities.Clear;
   FMd5Deforms.Clear;
+  FAttachments.Clear;
   FEmitters.Clear;
   FScriptLights.Clear;
   FDecals.Clear;
@@ -6783,6 +6807,7 @@ end;
 
 function TD3Game.WeaponMelee(const W: TD3Weapon): Boolean;
 var
+  SurfType: String;
   Def: TStringList;
   Dir: TVector3;
   WallDist, MonDist, Reach: Single;
@@ -6814,8 +6839,12 @@ begin
       Damage := Damage * 30;
     WritelnLog('Doom3World', 'Weapon %s hits %s (%d)', [W.DefName, Mon.Model.Entity.Name, Damage]);
     DamageMonsterAt(Mon, Damage, W.MeleeDef, Dir, FPlayerEye + Dir * MonDist, True);
-    EmitWound(Mon.Model.Entity, Mon.Model.EntityDef, FPlayerEye + Dir * MonDist, -Dir);
-    PlaySoundAt(Def.Values['snd_flesh'], FPlayerEye + Dir * MonDist);
+    { the damage def's snd_<surface type> (idAnimatedEntity::AddDamageEffect) }
+    SurfType := EmitWound(Mon.Model.Entity, Mon.Model.EntityDef, FPlayerEye + Dir * MonDist, -Dir);
+    if Def.Values['snd_' + SurfType] <> '' then
+      PlaySoundAt(Def.Values['snd_' + SurfType], FPlayerEye + Dir * MonDist)
+    else
+      PlaySoundAt(Def.Values['snd_flesh'], FPlayerEye + Dir * MonDist);
     Result := True;
   end else
   if WallDist < Reach then
@@ -9072,6 +9101,7 @@ begin
   UpdateSoundFades;
   if not ScriptsPaused then
     UpdateScriptMovers;
+  UpdateAttachments;
   UpdateBindings;
   UpdateLightBindings;
   UpdateMoverCrush;
@@ -10170,6 +10200,9 @@ end;
 procedure TD3Game.SpawnActors;
 var
   ME: TD3ModelEntity;
+  Owners: TList;
+  P: Pointer;
+  Attached: Integer;
   A: TD3Actor;
   MonsterCount: Integer;
   Mon: TD3Monster;
@@ -10183,6 +10216,21 @@ begin
     A := SpawnActor(ME);
     if (A <> nil) and (A.Monster <> nil) then
       Inc(MonsterCount);
+  end;
+  { their def_attach props (idActor::SetupAttachments: every idActor, AI
+    or not); the models first, the list grows }
+  Owners := TList.Create;
+  try
+    for ME in FMap.Models do
+      if (ME.Entity.Value('spawnclass') = 'idAI') or (ME.Entity.Value('spawnclass') = 'idActor') then
+        Owners.Add(ME);
+    Attached := 0;
+    for P in Owners do
+      Inc(Attached, SpawnAttachments(TD3ModelEntity(P)));
+    if Attached > 0 then
+      WritelnLog('Doom3World', 'Attachments (def_attach): %d props on the actors'' joints', [Attached]);
+  finally
+    Owners.Free;
   end;
   if FActors.Count > 0 then
     WritelnLog('Doom3World', 'Actors: %d run their AI scripts (%d monsters)', [FActors.Count, MonsterCount]);
@@ -11764,6 +11812,124 @@ begin
     WritelnLog('Doom3World', 'Particles on md5 models: %s, %d emitters (first: %s)',
       [Md5.Name, Count, ME.Entity.Name]);
   end;
+end;
+
+function TD3Game.SpawnAttachments(const ME: TD3ModelEntity): Integer;
+var
+  Keys: TStringList;
+  Def, AttDef: TStringList;
+  I, K, C, J: Integer;
+  AttClass, JointName, AttName: String;
+  Other: TD3MapEntity;
+  Att: TD3ModelEntity;
+  B: TD3BrushEntity;
+  T: TCastleTransform;
+  A: TD3Attachment;
+  Pose: TD3JointArray;
+  W: TMatrix4;
+  JointAxis, NewAxis: TMatrix3;
+  Dir, Offset, Angles: TVector3;
+begin
+  Result := 0;
+  if (ME = nil) or (ME.Instance = nil) or (FMap.MapFile = nil) then
+    Exit;
+  { the entity's def_attach* keys, then its def's (spawnArgs.MatchPrefix) }
+  Keys := TStringList.Create;
+  try
+    for I := 0 to ME.Entity.Pairs.Count - 1 do
+      if SameText(Copy(ME.Entity.Pairs.Names[I], 1, 10), 'def_attach') then
+        Keys.Values[LowerCase(ME.Entity.Pairs.Names[I])] := ME.Entity.Pairs.ValueFromIndex[I];
+    Def := ME.EntityDef;
+    if Def <> nil then
+      for I := 0 to Def.Count - 1 do
+        if SameText(Copy(Def.Names[I], 1, 10), 'def_attach') and
+           (Keys.IndexOfName(LowerCase(Def.Names[I])) < 0) then
+          Keys.Values[LowerCase(Def.Names[I])] := Def.ValueFromIndex[I];
+    for I := 0 to Keys.Count - 1 do
+    begin
+      AttClass := Keys.ValueFromIndex[I];
+      AttDef := Decls.EntityDef(AttClass);
+      if (AttClass = '') or (AttDef = nil) then
+        Continue;
+      JointName := AttDef.Values['joint'];
+      J := ME.Instance.Model.JointIndex(JointName);
+      if J < 0 then
+      begin
+        WritelnWarning('Doom3World', 'Attachment %s of %s: no joint "%s"', [AttClass, ME.Entity.Name, JointName]);
+        Continue;
+      end;
+      Offset := ParseVector3(AttDef.Values['origin'], TVector3.Zero);
+      Angles := ParseVector3(AttDef.Values['angles'], TVector3.Zero);
+      { a new entity: not touchable, not dropped to the floor }
+      AttName := Format('%s_%s', [ME.Entity.Name, LowerCase(Keys.Names[I])]);
+      Other := TD3MapEntity.Create;
+      Other.SetValue('classname', AttClass);
+      Other.SetValue('name', AttName);
+      Other.SetValue('no_touch', '1');
+      Other.SetValue('dropToFloor', '0');
+      Other.SetValue('origin', CgeToD3(ME.Holder.Translation).ToString);
+      FMap.MapFile.Entities.Add(Other);
+      FEntities.AddOrSetValue(LowerCase(Other.Name), Other);
+      FHandles.AddOrSetValue(LowerCase(Other.Name), FMap.MapFile.Entities.Count);
+      B := nil;
+      Att := FMap.SpawnModelEntity(Other);
+      if Att <> nil then
+        T := Att.Holder
+      else
+      begin
+        B := FMap.SpawnStaticModelEntity(Other);
+        if B = nil then
+        begin
+          WritelnWarning('Doom3World', 'Attachment %s of %s: no model', [AttClass, ME.Entity.Name]);
+          Continue;
+        end;
+        T := B.Scene;
+      end;
+      { idActor::Attach: at the joint, its origin along the actor's axis,
+        its angles turning the joint's axis }
+      Pose := ME.Instance.Pose;
+      W := ME.Holder.Transform * ME.Instance.Scene.Transform * JointMatrix(Pose[J]);
+      for K := 0 to 2 do
+      begin
+        Dir := TVector3.Zero;
+        Dir.Data[K] := 1;
+        Dir := CgeToD3(W.MultDirection(D3ToCge(Dir))).Normalize;
+        for C := 0 to 2 do
+          JointAxis.Data[K, C] := Dir.Data[C];
+      end;
+      NewAxis := D3MatMul(AnglesMatrix(Angles), JointAxis);
+      SetD3Rotation(T, NewAxis);
+      T.Translation := W.MultPoint(TVector3.Zero) + ME.Holder.Transform.MultDirection(D3ToCge(Offset));
+      BindToJoint(T, ME, JointName, True);
+      A := TD3Attachment.Create;
+      A.Owner := ME;
+      A.Model := Att;
+      A.Brush := B;
+      FAttachments.Add(A);
+      Inc(Result);
+      if FAttachments.Count <= 3 then
+        WritelnLog('Doom3World', 'Attachment %s (%s) on %s''s joint "%s" at %s',
+          [AttName, AttClass, ME.Entity.Name, JointName, CgeToD3(T.Translation).ToString]);
+    end;
+  finally
+    Keys.Free;
+  end;
+end;
+
+procedure TD3Game.UpdateAttachments;
+var
+  A: TD3Attachment;
+begin
+  for A in FAttachments do
+    if A.Model <> nil then
+    begin
+      if A.Model.Hidden <> A.Owner.Hidden then
+        A.Model.Hidden := A.Owner.Hidden;
+      if A.Model.Holder.Exists <> A.Owner.Holder.Exists then
+        A.Model.Holder.Exists := A.Owner.Holder.Exists;
+    end else
+    if A.Brush.Hidden <> not A.Owner.Holder.Exists then
+      A.Brush.SetHidden(not A.Owner.Holder.Exists);
 end;
 
 procedure TD3Game.UpdateMd5ParticleDeforms;
@@ -14130,54 +14296,62 @@ begin
       [MaterialName, Position.ToString, FormatFloat('0.#', Size)]);
 end;
 
-procedure TD3Game.EmitWound(const E: TD3MapEntity; const Def: TStringList; const Position, Direction: TVector3);
+function TD3Game.EmitWound(const E: TD3MapEntity; const Def: TStringList; const Position, Direction: TVector3): String;
 var
-  Key, Who: String;  Splats: TStringList;
+  Key, Who, SurfType: String;  Splats: TStringList;
   I, Tris: Integer;
   ME: TD3ModelEntity;
   Dir, Normal: TVector3;
   HitDist: Single;
 
 begin
-  { idAnimatedEntity::AddLocalDamageEffect: the hit entity's
-    smoke_wound_flesh (the material type is always flesh here) }
+  { idAnimatedEntity::AddDamageEffect: the surface type of the triangle
+    hit, else the entity's default (idActor::GetDefaultSurfaceType: flesh;
+    every hit entity here is an actor or the player) }
+  SurfType := '';
+  if E <> nil then
+    SurfType := WoundSurfaceType(E, Position, Direction);
+  if SurfType = '' then
+    SurfType := 'flesh';
+  Result := SurfType;
+  { AddLocalDamageEffect: the hit entity's smoke_wound_<type> }
   Key := '';
   Who := 'player';
   if E <> nil then
   begin
-    Key := E.Value('smoke_wound_flesh');
+    Key := E.Value('smoke_wound_' + SurfType);
     Who := E.Name;
   end;
   if (Key = '') and (Def <> nil) then
-    Key := Def.Values['smoke_wound_flesh'];
+    Key := Def.Values['smoke_wound_' + SurfType];
   if Key <> '' then
-    EmitSmoke(Key, Who + ' smoke_wound_flesh', Position, AxisFromDirection(CgeToD3(Direction)));
+    EmitSmoke(Key, Who + ' smoke_wound_' + SurfType, Position, AxisFromDirection(CgeToD3(Direction)));
   { idActor::AddDamageEffect: the wound decal on the model
-    (idRenderModelOverlay: mtr_wound_flesh projected along the shot, it
+    (idRenderModelOverlay: mtr_wound_<type> projected along the shot, it
     moves with the mesh) }
-  if (E <> nil) and (E.Value('mtr_wound_flesh') <> '') and not Direction.IsZero then
+  if (E <> nil) and (E.Value('mtr_wound_' + SurfType) <> '') and not Direction.IsZero then
   begin
     ME := FMap.FindModelEntity(E.Name);
     if (ME <> nil) and (ME.Instance <> nil) and (ME.Instance.Scene <> nil) then
     begin
-      Tris := ME.Instance.AddOverlay(E.Value('mtr_wound_flesh'), ME.Instance.Scene.WorldToLocal(Position),
+      Tris := ME.Instance.AddOverlay(E.Value('mtr_wound_' + SurfType), ME.Instance.Scene.WorldToLocal(Position),
         ME.Instance.Scene.WorldToLocalDirection(-Direction), 20);
       if Tris > 0 then
         WritelnLog('Doom3World', 'Wound %s on %s (%d triangles, %d overlays)',
-          [E.Value('mtr_wound_flesh'), E.Name, Tris, ME.Instance.OverlayCount]);
+          [E.Value('mtr_wound_' + SurfType), E.Name, Tris, ME.Instance.OverlayCount]);
     end;
   end;
-  { idGameLocal::BloodSplat: a random mtr_splat_flesh* decal on the surface
+  { idGameLocal::BloodSplat: a random mtr_splat_<type>* decal on the surface
     up to 64 behind the wound, along the shot, 32 to 64 wide }
   Splats := TStringList.Create;
   try
     if E <> nil then
       for I := 0 to E.Pairs.Count - 1 do
-        if Copy(LowerCase(E.Pairs.Names[I]), 1, 15) = 'mtr_splat_flesh' then
+        if Copy(LowerCase(E.Pairs.Names[I]), 1, 10 + Length(SurfType)) = 'mtr_splat_' + SurfType then
           Splats.Add(E.Pairs.ValueFromIndex[I]);
     if (Splats.Count = 0) and (Def <> nil) then
       for I := 0 to Def.Count - 1 do
-        if Copy(LowerCase(Def.Names[I]), 1, 15) = 'mtr_splat_flesh' then
+        if Copy(LowerCase(Def.Names[I]), 1, 10 + Length(SurfType)) = 'mtr_splat_' + SurfType then
           Splats.Add(Def.ValueFromIndex[I]);
     if (Splats.Count > 0) and not Direction.IsZero then
     begin
@@ -14189,6 +14363,31 @@ begin
   finally
     Splats.Free;
   end;
+end;
+
+function TD3Game.WoundSurfaceType(const E: TD3MapEntity; const Position, Direction: TVector3): String;
+var
+  ME: TD3ModelEntity;
+  Scene: TCastleTransform;
+  Shot, LocalOrigin, LocalDir, LocalHit: TVector3;
+  MaterialName: String;
+begin
+  Result := '';
+  if (E = nil) or Direction.IsZero then
+    Exit;
+  ME := FMap.FindModelEntity(E.Name);
+  if (ME = nil) or (ME.Instance = nil) or (ME.Instance.Scene = nil) then
+    Exit;
+  Scene := ME.Instance.Scene;
+  { the shot comes along -Direction: from 48 before the hit point (it is
+    on the monster's box or its mesh) through it, as far again past it }
+  Shot := -Direction.Normalize;
+  LocalOrigin := Scene.WorldToLocal(Position - Shot * 48);
+  LocalDir := Scene.WorldToLocalDirection(Shot);
+  if LocalDir.IsZero then
+    Exit;
+  if ME.Instance.MaterialHit(LocalOrigin, LocalDir, 96 * LocalDir.Length, MaterialName, LocalHit) then
+    Result := Decls.Material(MaterialName).SurfaceType;
 end;
 
 procedure TD3Game.PlaySoundAt(const ShaderName: String; const Position: TVector3);
