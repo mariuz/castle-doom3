@@ -73,6 +73,11 @@ type
     StageColor: TVector4;
     AlphaTest: Single;
     Translucent, TwoSided, NonSolid, NoShadows, PlayerClip, MonsterClip: Boolean;
+    { Doom 3's surface type (idMaterial::GetSurfaceType, the keywords
+      metal, stone, flesh, wood, cardboard, liquid, glass, plastic,
+      ricochet, surftype10..15); '' none. It picks a hit's effects:
+      smoke_wound_<type>, mtr_wound_<type> (idAnimatedEntity::AddDamageEffect). }
+    SurfaceType: String;
     { backSided, forceShadows (idMaterial: the shadow code can't do back
       sided surfaces; forceShadows casts whatever else the material says) }
     BackSided, ForceShadows: Boolean;
@@ -1539,10 +1544,10 @@ begin
           StageMap := '';
         end else
         { a stage weighed by the alpha a maskcolor stage wrote
-          (gl_dst_alpha, gl_one: the flashlight and helmet beams'
-          dust): drawn as the mask's image, added at half strength for
-          the dust it would show through it (not the dust over the whole
-          quad: erebus5's hazmat zombies' white beams) }
+          (gl_dst_alpha, gl_one: the flashlight and helmet beams' dust,
+          the lost soul's flames): its own image weighed by the mask's
+          alpha (drawn over the whole quad, the dust was a white slab
+          in front of erebus5's hazmat zombies) }
         if (StageBlendSrc = 'gl_dst_alpha') and (MaskImage <> '') and
            (StageMap <> '') then
         begin
@@ -1796,6 +1801,11 @@ begin
       else
       if L = 'translucent' then
         Result.Translucent := True
+      else
+      if (L = 'metal') or (L = 'stone') or (L = 'flesh') or (L = 'wood') or (L = 'cardboard') or
+         (L = 'liquid') or (L = 'glass') or (L = 'plastic') or (L = 'ricochet') or
+         ((Length(L) = 10) and (Copy(L, 1, 8) = 'surftype') and (L[9] = '1') and (L[10] in ['0'..'5'])) then
+        Result.SurfaceType := L
       else
       if L = 'twosided' then
         Result.TwoSided := True

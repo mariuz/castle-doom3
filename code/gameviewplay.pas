@@ -9,7 +9,7 @@ interface
 uses
   Classes, SysUtils,
   CastleVectors, CastleUIControls, CastleControls, CastleKeysMouse, CastleViewport,
-  CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages,
+  CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages, CastleImages,
   Doom3Level, Doom3World, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
   Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL, Doom3SwfPda, Doom3DebugDraw;
 
@@ -600,6 +600,16 @@ var
   { --minimized: minimize the window when the view starts }
   StartMinimized: Boolean;
 
+{ --minimized: the window, opened hidden (Window.Visible false: it never
+  shows normal first, nor takes the focus), shown minimized and not
+  activated; StartMinimized is then done. }
+procedure ShowGameWindowMinimized;
+
+{ The container's pixels; rendered offscreen into a framebuffer object of
+  the window's size while the window is minimized (its own pixels aren't
+  drawn then: a screenshot read from it is black). }
+function SaveGameScreen(const Container: TCastleContainer): TCastleImage;
+
 { A key to a GUI: backspace 8, enter 13, escape 27, else the character
   (only to a focused edit, escape always). }
 function GuiKey(const Gui: TD3Gui; const Event: TInputPressRelease): Boolean;
@@ -608,7 +618,7 @@ implementation
 
 uses
   Math, TypInfo, Doom3Materials, CastleProjection,
-  CastleWindow, CastleLog, CastleImages, CastleUtils, CastleStringUtils, CastleRenderOptions,
+  CastleWindow, CastleLog, CastleUtils, CastleStringUtils, CastleRenderOptions,
   CastleInternalRenderer,
   CastleSoundEngine, CastleInternalOpenAL, CastleInternalEFX, CastleGLUtils, CastleGL,
   CastleRenderContext,
@@ -5223,6 +5233,7 @@ function EnumThreadWindows(ThreadId: LongWord; Proc: TEnumWindowsProc; Param: Pt
 function IsIconic(Wnd: PtrUInt): LongBool; stdcall; external 'user32.dll';
 function IsWindowVisible(Wnd: PtrUInt): LongBool; stdcall; external 'user32.dll';
 function ShowWindow(Wnd: PtrUInt; CmdShow: Integer): LongBool; stdcall; external 'user32.dll';
+function GetClassNameW(Wnd: PtrUInt; ClassName: PWideChar; MaxCount: Integer): Integer; stdcall; external 'user32.dll';
 function GetCurrentThreadId: LongWord; stdcall; external 'kernel32.dll';
 
 function IconicWindowFound(Wnd: PtrUInt; Param: PtrInt): LongBool; stdcall;
@@ -5244,6 +5255,28 @@ begin
 end;
 {$endif}
 
+{$ifdef MSWINDOWS}
+function ShowMinimizedWindowFound(Wnd: PtrUInt; Param: PtrInt): LongBool; stdcall;
+const
+  SW_SHOWMINNOACTIVE = 7;
+var
+  Name: array [0..63] of WideChar;
+begin
+  { CGE's windows (castlewindow_winapi.inc's WndClassName) }
+  if (GetClassNameW(Wnd, @Name[0], Length(Name)) > 0) and (UnicodeString(PWideChar(@Name[0])) = 'CastleWindow') then
+    ShowWindow(Wnd, SW_SHOWMINNOACTIVE);
+  Result := true;
+end;
+{$endif}
+
+procedure ShowGameWindowMinimized;
+begin
+  {$ifdef MSWINDOWS}
+  EnumThreadWindows(GetCurrentThreadId, @ShowMinimizedWindowFound, 0);
+  {$endif}
+  StartMinimized := false;
+end;
+
 procedure MinimizeGameWindow;
 begin
   {$ifdef MSWINDOWS}
@@ -5261,30 +5294,37 @@ begin
   {$endif}
 end;
 
-procedure TViewPlay.CaptureScreenshot;
-
-  { The whole container rendered into a framebuffer object of the window's
-    size: works while the window is minimized. }
-  function SaveScreenOffscreen: TRGBImage;
-  var
-    RenderToTexture: TGLRenderToTexture;
-    R: TRectangle;
-  begin
-    R := Container.PixelsRect;
-    RenderToTexture := TGLRenderToTexture.Create(R.Width, R.Height);
-    try
-      RenderToTexture.Buffer := tbNone;
-      RenderToTexture.GLContextOpen;
-      RenderToTexture.RenderBegin;
-      Container.EventBeforeRender;
-      Container.EventRender;
-      Result := SaveScreen_NoFlush(TRGBImage, R, RenderToTexture.ColorBuffer) as TRGBImage;
-      RenderToTexture.RenderEnd;
-    finally
-      FreeAndNil(RenderToTexture);
-    end;
+{ The whole container rendered into a framebuffer object of the window's
+  size: works while the window is minimized. }
+function SaveScreenOffscreen(const Container: TCastleContainer): TRGBImage;
+var
+  RenderToTexture: TGLRenderToTexture;
+  R: TRectangle;
+begin
+  R := Container.PixelsRect;
+  RenderToTexture := TGLRenderToTexture.Create(R.Width, R.Height);
+  try
+    RenderToTexture.Buffer := tbNone;
+    RenderToTexture.GLContextOpen;
+    RenderToTexture.RenderBegin;
+    Container.EventBeforeRender;
+    Container.EventRender;
+    Result := SaveScreen_NoFlush(TRGBImage, R, RenderToTexture.ColorBuffer) as TRGBImage;
+    RenderToTexture.RenderEnd;
+  finally
+    FreeAndNil(RenderToTexture);
   end;
+end;
 
+function SaveGameScreen(const Container: TCastleContainer): TCastleImage;
+begin
+  if GameWindowMinimized then
+    Result := SaveScreenOffscreen(Container)
+  else
+    Result := Container.SaveScreen;
+end;
+
+procedure TViewPlay.CaptureScreenshot;
 var
   Path, ShadowName: String;
   Img: TCastleImage;
@@ -5298,10 +5338,7 @@ begin
     Path := AutoTestPrefix + '_' + IntToStr(FShots) + '.png'
   else
     Path := FormatDateTime('"castle-doom3-"yyyymmdd-hhnnss', Now) + '.png';
-  if GameWindowMinimized then
-    Img := SaveScreenOffscreen
-  else
-    Img := Container.SaveScreen;
+  Img := SaveGameScreen(Container);
   CaptureTime := TimerSeconds(Timer, ShotStart);
   { the previous one is long written by now (shots are seconds apart) }
   WaitScreenshotSaved;

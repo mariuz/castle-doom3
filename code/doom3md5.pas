@@ -276,6 +276,9 @@ type
     { The meshes' shapes and their materials (after the skin) }
     MeshShapes: array of TShapeNode;
     MeshMaterials: array of String;
+    { The mesh (FModel.Meshes index) of each MeshShapes' shape: meshes of
+      invisible materials have no shape }
+    MeshShapeMesh: array of Integer;
     { Keep the skeleton's origin joint where the animation starts in X / Y
       (Doom 3 coordinates): the game moves the entity instead, like idAI
       moving by the animation's delta. }
@@ -307,6 +310,12 @@ type
       coordinates, the current pose); it moves with the mesh. The number of
       triangles it covers (0: none). }
     function AddOverlay(const MaterialName: String; const Center, Normal: TVector3; const Size: Single): Integer;
+    { The material (after the skin) of the shown mesh triangle a ray from
+      Origin along Dir (the scene's coordinates, the current pose) hits
+      first, within MaxDist: Doom 3's combat model is the rendered mesh,
+      and a hit's material picks its effects. False when it hits none. }
+    function MaterialHit(const Origin, Dir: TVector3; const MaxDist: Single;
+      out MaterialName: String; out HitPoint: TVector3): Boolean;
     function OverlayCount: Integer;
     procedure ClearOverlays;
     { idAnimator's torso channel: the joints of Spec (a model decl's
@@ -1394,6 +1403,7 @@ begin
   FModel := AModel;
   AllClosed := True;
   MeshShapes := nil;
+  MeshShapeMesh := nil;
   FMeshShaders := nil;
   FSkinName := SkinName;
   FAnims := TStringList.Create;
@@ -1462,6 +1472,7 @@ begin
       Shape.Appearance := MaterialAppearance(MaterialName, Parms);
     MeshShapes := Concat(MeshShapes, [Shape]);
     MeshMaterials := Concat(MeshMaterials, [MaterialName]);
+    MeshShapeMesh := Concat(MeshShapeMesh, [I]);
     FAppearanceMaterials := Concat(FAppearanceMaterials, [MaterialName]);
     FMeshShaders := Concat(FMeshShaders, [Mesh.Shader]);
     { meshes that don't cast (noshadows: eyes, glows) needn't be closed }
@@ -2216,7 +2227,7 @@ const
   { idRenderModelOverlay's MAX_OVERLAYS }
   MaxOverlays = 6;
 var
-  I, T, K, V: Integer;
+  I, S, T, K, V: Integer;
   N, Axis0, Axis1, P, A, B, C: TVector3;
   Half, Depth: Single;
   Points: TVector3List;
@@ -2242,9 +2253,11 @@ begin
   Axis1 := TVector3.CrossProduct(N, Axis0);
   Half := Size / 2;
   Depth := Size;
-  for I := 0 to High(FCoords) do
+  for S := 0 to High(MeshShapes) do
   begin
-    if (FCoords[I] = nil) or (I >= Length(MeshShapes)) or (MeshShapes[I] = nil) or not MeshShapes[I].Visible then
+    { the shapes skip meshes of invisible materials: the shape's mesh }
+    I := MeshShapeMesh[S];
+    if (FCoords[I] = nil) or (MeshShapes[S] = nil) or not MeshShapes[S].Visible then
       Continue;
     Points := FCoords[I].FdPoint.Items;
     if Points.Count = 0 then
@@ -2327,6 +2340,61 @@ begin
       end;
     finally
       Indexes.Free;
+    end;
+  end;
+end;
+
+function TD3Md5Instance.MaterialHit(const Origin, Dir: TVector3; const MaxDist: Single;
+  out MaterialName: String; out HitPoint: TVector3): Boolean;
+var
+  S, I, T: Integer;
+  Points: TVector3List;
+  D, A, B, C, E1, E2, P, Q, TV: TVector3;
+  Det, U, V, Dist, Best: Single;
+begin
+  Result := False;
+  MaterialName := '';
+  HitPoint := Origin;
+  if (FScene = nil) or Dir.IsZero then
+    Exit;
+  D := Dir.Normalize;
+  Best := MaxDist;
+  for S := 0 to High(MeshShapes) do
+  begin
+    I := MeshShapeMesh[S];
+    if (FCoords[I] = nil) or (MeshShapes[S] = nil) or not MeshShapes[S].Visible then
+      Continue;
+    Points := FCoords[I].FdPoint.Items;
+    if Points.Count = 0 then
+      Continue;
+    { Moeller-Trumbore, either side (Doom 3's traces hit back faces of the
+      combat model too) }
+    for T := 0 to Length(FModel.Meshes[I].Tris) div 3 - 1 do
+    begin
+      A := Points.L[FModel.Meshes[I].Tris[T * 3]];
+      B := Points.L[FModel.Meshes[I].Tris[T * 3 + 1]];
+      C := Points.L[FModel.Meshes[I].Tris[T * 3 + 2]];
+      E1 := B - A;
+      E2 := C - A;
+      P := TVector3.CrossProduct(D, E2);
+      Det := TVector3.DotProduct(E1, P);
+      if Abs(Det) < 1e-8 then
+        Continue;
+      TV := Origin - A;
+      U := TVector3.DotProduct(TV, P) / Det;
+      if (U < 0) or (U > 1) then
+        Continue;
+      Q := TVector3.CrossProduct(TV, E1);
+      V := TVector3.DotProduct(D, Q) / Det;
+      if (V < 0) or (U + V > 1) then
+        Continue;
+      Dist := TVector3.DotProduct(E2, Q) / Det;
+      if (Dist < 0) or (Dist >= Best) then
+        Continue;
+      Best := Dist;
+      MaterialName := MeshMaterials[S];
+      HitPoint := Origin + D * Dist;
+      Result := True;
     end;
   end;
 end;
