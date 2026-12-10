@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Entities bound to an entity without a model ride with it** (`TD3Game.SpawnBindAnchors`: an empty scene carries its place; log `Bind anchors: 16 entities without a model ...` in erebus3): erebus3's and erebus4's death orbs have their blades bound to a `func_shaking` without a model, bound to a spinning origin, bound to the orb; the blades were bound to nothing and stayed where the map put them while the orbs and their hurt volumes flew back and forth. A bound `func_shaking` shakes in its master's frame (`ShakeBase`), and one without anything to shake can still be switched. Test level: `shaken_1` on `shaker_1` (room B, (400, 100, 200)).
+- Resurrection of Evil's script events `sys.rotateVector` (`D3RotateVector`: the vector times the angles' matrix) and `setDamageCap` (idActor::damageCap: a hit leaves the hunters and the Maledict at least that health until their next phase; saved with the monster); a spectrum light's `On` / `Off` (deltax's vision) is no longer reported as not supported. Console `ent <name>` also gives the entity's origin, and works on md5 model entities (an actor's chair).
+
 - CI: the autotests moved to `tools/ci_autotests.sh` and run in 3 jobs at once, with Mesa's shader cache kept between runs (the one job took 18 minutes, the first test 3 of them compiling shaders). Checks that sat after another test's run moved next to their own test; a test fails on a shader that doesn't link, and on a screenshot step that left no PNG.
 
 - Test runs with `--minimized` open the window hidden and show it minimized without the focus (before, it opened normal and minimized when the play view started; MENU runs stayed normal); minimized menu screenshots render offscreen instead of black. `tools/ci_local.py` runs muted (`CD3_MUTE=1`).

@@ -233,12 +233,13 @@ begin
   end else
   if SC = 'idShaking' then
   begin
-    { (a brush, a static model or an md5 model) }
-    if TransformOf(E.Name) = nil then
-      Exit;
+    { (a brush, a static model or an md5 model, or a bind anchor; without
+      any it shakes nothing, like erebus3's shakers nothing is bound to,
+      but it can still be switched) }
     M := NewMisc(ekShaking);
     M.Shaken := TransformOf(E.Name);
-    M.BaseRotation := M.Shaken.Rotation;
+    if M.Shaken <> nil then
+      M.BaseRotation := M.Shaken.Rotation;
     if M.BaseRotation.XYZ.IsZero then
       M.BaseRotation := Vector4(0, 1, 0, 0);
     M.Force := E.VectorValue('shake', Vector3(0.5, 0.5, 0.5));
@@ -1178,6 +1179,7 @@ var
   Feet, Pos, Dir, V, Center: TVector3;
   Q: TQuaternion;
   R: TVector4;
+  Bnd: TD3Binding;
   S, Amp, Frac, RadiusNow, RadiusBefore, Dist, Magnitude: Single;
   TimerWait, TimerRandom: Single;
   Touched: Boolean;
@@ -1269,8 +1271,28 @@ begin
             QuatFromAxisAngle(D3ToCge(Vector3(0, 0, 1)), DegToRad(M.Force.Y * Amp)) *
             QuatFromAxisAngle(D3ToCge(Vector3(0, 1, 0)), DegToRad(M.Force.X * Amp)) *
             QuatFromAxisAngle(D3ToCge(Vector3(1, 0, 0)), DegToRad(M.Force.Z * Amp));
-          R := Q.ToAxisAngle;
-          M.Shaken.Rotation := R;
+          Bnd := FindBinding(M.Shaken);
+          if Bnd <> nil then
+          begin
+            { bound (erebus3's blades' shakers on their spinning origins):
+              shaken in its master, like idShaking's angles in its
+              master's frame }
+            if (not M.ShakeBaseSet) or not TMatrix4.Equals(Bnd.ChildInParent, M.ShakeLast, 0.0001) then
+            begin
+              M.ShakeBase := Bnd.ChildInParent;
+              M.ShakeBaseSet := True;
+            end;
+            Q := QuatFromAxisAngle(D3ToCge(Vector3(0, 0, 1)), DegToRad(M.Force.Y * Amp)) *
+              QuatFromAxisAngle(D3ToCge(Vector3(0, 1, 0)), DegToRad(M.Force.X * Amp)) *
+              QuatFromAxisAngle(D3ToCge(Vector3(1, 0, 0)), DegToRad(M.Force.Z * Amp));
+            R := Q.ToAxisAngle;
+            Bnd.ChildInParent := M.ShakeBase * RotationMatrixRad(R.W, R.XYZ);
+            M.ShakeLast := Bnd.ChildInParent;
+          end else
+          begin
+            R := Q.ToAxisAngle;
+            M.Shaken.Rotation := R;
+          end;
         end;
       ekPhantom:
         if M.On then

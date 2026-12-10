@@ -915,7 +915,8 @@ begin
       if Mon.Model <> nil then
         Add(['monster', Mon.Model.Entity.Name, IntToStr(Mon.Health), IntToStr(Ord(Mon.State = msDead)),
           SaveVec(CgeToD3(Mon.Model.Holder.Translation)), SaveFloat(Mon.Yaw), IntToStr(Ord(Mon.Dormant)),
-          IntToStr(Ord(Mon.State)), IntToStr(Ord(Mon.Gibbed)), IntToStr(Ord(Mon.NoDamage))]);
+          IntToStr(Ord(Mon.State)), IntToStr(Ord(Mon.Gibbed)), IntToStr(Ord(Mon.NoDamage)),
+          IntToStr(IfThen(Mon.HasDamageCap, Mon.DamageCap, -1))]);
     { the monster review's numbers (TrackMonsters) go on after a load }
     for Mon in FMonsters do
       if (Mon.Model <> nil) and Mon.Appeared then
@@ -1489,6 +1490,10 @@ begin
             begin
               { its script's ignoreDamage (saves before this field: off) }
               Mon.NoDamage := (Length(P) > 9) and (FieldInt(9) <> 0);
+              { its setDamageCap (-1: none; saves before this field: none) }
+              Mon.HasDamageCap := (Length(P) > 10) and (FieldInt(10) >= 0);
+              if Mon.HasDamageCap then
+                Mon.DamageCap := FieldInt(10);
               if FieldInt(3) <> 0 then
               begin
                 { dead: its body (unless it was gone: hidden above) lies

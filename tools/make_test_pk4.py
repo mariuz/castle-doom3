@@ -1616,6 +1616,10 @@ box(pulse, EXPAND, (-16, -16, -16), (16, 16, 16))
 # a plate sliding along x (deform move)
 slider = Model('slider_1')
 box(slider, MOVE, (-12, -4, -12), (12, 4, 12))
+# a plate bound to shaker_1, a func_shaking without a model (like
+# erebus3's death orb blades on their shakers)
+shaken = Model('shaken_1')
+box(shaken, {'*': METAL}, (-24, -4, -4), (24, 4, 4))
 
 
 def fmt(v):
@@ -1671,7 +1675,7 @@ def box_shadow_volume(mn, mx, light, scale=4.0):
 def proc_text():
     out = ['mapProcFile003', '']
     for m in (area0, area1, door, crate, crate2, spinner, panel, door2, doorlight, lift, bar, crawl,
-              pulse, slider):
+              pulse, slider, shaken):
         surfs = list(m.surfaces.values())
         out.append('model { /* name = */ "%s" /* numSurfaces = */ %d' % (m.name, len(surfs)))
         out.append('')
@@ -2037,6 +2041,12 @@ def map_text():
          'origin': '128 -160 32', 'angle': '20'},
         {'classname': 'func_static', 'name': 'crawl_bar_1', 'model': 'crawl_bar_1',
          'origin': '120 80 58'},
+        # high in room B: a plate bound to a func_shaking without a model,
+        # which shakes it 30 degrees about z with a period of 1 s
+        {'classname': 'func_shaking', 'name': 'shaker_1', 'origin': '400 100 200',
+         'shake': '0 30 0', 'period': '1'},
+        {'classname': 'func_static', 'name': 'shaken_1', 'model': 'shaken_1',
+         'origin': '400 100 200', 'bind': 'shaker_1', 'solid': '0'},
         {'classname': 'func_static', 'name': 'crate_2', 'model': 'crate_2',
          'origin': '136 -150 88', 'angle': '-15', 'shaderParm7': '1', '_color': '1 0.6 0.2'},
         {'classname': 'func_static', 'name': 'panel_1', 'model': 'panel_1',
@@ -3574,6 +3584,10 @@ entityDef func_forcefield {
 
 entityDef func_earthquake {
 	"spawnclass"			"idEarthQuake"
+}
+
+entityDef func_shaking {
+	"spawnclass"			"idShaking"
 }
 
 entityDef func_explosion {

@@ -400,7 +400,7 @@ var
   Snd: TD3SoundShader;
 begin
   CheckEquals(63, Decls.DeclCount(dtMaterial), 'material count');
-  CheckEquals(87, Decls.DeclCount(dtEntityDef), 'entityDef count');
+  CheckEquals(88, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
   Check(Decls.Skin('skins/test/player_berserk') <> nil, 'the player''s berserk skin');
@@ -1189,7 +1189,7 @@ begin
   Proc := TD3ProcFile.Create;
   try
     Check(Proc.LoadFromVfs('maps/testmap.proc'), 'load testmap.proc');
-    CheckEquals(14, Proc.ModelCount, 'proc model count');
+    CheckEquals(15, Proc.ModelCount, 'proc model count');
     CheckEquals(2, Proc.NumAreas, 'proc areas');
     CheckEquals(1, Length(Proc.Portals), 'proc portals');
     CheckEquals(2, Length(Proc.Nodes), 'proc nodes (solid above z 2000, the doorway''s plane)');
@@ -1229,7 +1229,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(122, MapFile.Entities.Count, 'entity count');
+    CheckEquals(124, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -6519,6 +6519,95 @@ end;
   a wound's smoke_wound_<type> and mtr_wound_<type> }
 { idActor::SetupAttachments: test_walker_1's def_attach barrel spawns on
   its body joint, offset along its axis, and follows the joint }
+{ An entity bound to another without a model (erebus3's death orb blades
+  on their func_shaking) rides an empty anchor scene; the shaker shakes it;
+  sys.rotateVector; Resurrection of Evil's setDamageCap }
+procedure TestBindAnchorsAndD3xpEvents;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Anchor, Shaken: TD3BrushEntity;
+  Rot0: TVector4;
+  P: TVector3;
+  M, Blob: TD3Monster;
+  RemoveMe: TRemoveType;
+  I: Integer;
+  Changed: Boolean;
+
+  procedure Step;
+  begin
+    Game.Update(0.1, D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0));
+    RemoveMe := rtNone;
+    Map.Update(0.1, RemoveMe);
+  end;
+
+begin
+  { idAngles(pitch yaw roll).ToMat3 rows: forward, left, up }
+  Check(PointsDistance(D3RotateVector(Vector3(1, 0, 0), Vector3(0, 90, 0)), Vector3(0, 1, 0)) < 0.001,
+    'rotateVector: x by yaw 90 is y');
+  Check(PointsDistance(D3RotateVector(Vector3(0, 1, 0), Vector3(0, 90, 0)), Vector3(-1, 0, 0)) < 0.001,
+    'rotateVector: y (left) by yaw 90 is -x');
+  Check(PointsDistance(D3RotateVector(Vector3(1, 0, 0), Vector3(90, 0, 0)), Vector3(0, 0, -1)) < 0.001,
+    'rotateVector: x by pitch 90 is down');
+  Check(PointsDistance(D3RotateVector(Vector3(0, 0, 1), Vector3(0, 0, 90)), Vector3(0, -1, 0)) < 0.001,
+    'rotateVector: up by roll 90 is -y');
+
+  World := TCastleRootTransform.Create(nil);
+  Map := TDoom3Map.Create(World);
+  World.Add(Map);
+  Game := nil;
+  try
+    Check(Map.LoadMap('testmap'), 'load testmap for bind anchors');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Game.NoTarget := True;
+    Anchor := Map.FindBrush('shaker_1');
+    Shaken := Map.FindBrush('shaken_1');
+    Check(Anchor <> nil, 'shaker_1 (no model, shaken_1 bound to it) gets an anchor scene');
+    Check(Shaken <> nil, 'shaken_1 is built');
+    if (Anchor = nil) or (Shaken = nil) then
+      Exit;
+    Rot0 := Shaken.Scene.Rotation;
+    Changed := False;
+    for I := 1 to 4 do
+    begin
+      Step;
+      if Abs(Shaken.Scene.Rotation.W - Rot0.W) > 0.01 then
+        Changed := True;
+    end;
+    Check(Changed, 'the shaker turns shaken_1');
+    P := CgeToD3(Shaken.Scene.WorldTranslation);
+    Check(PointsDistance(P, Vector3(400, 100, 200)) < 0.5, 'shaken_1 stays at its place: ' + P.ToString);
+    { the anchor moves: what is bound to it goes with it }
+    Anchor.Scene.Translation := Anchor.Scene.Translation + D3ToCge(Vector3(0, 0, 16));
+    Step;
+    P := CgeToD3(Shaken.Scene.WorldTranslation);
+    Check(Abs(P.Z - 216) < 0.5, 'shaken_1 rides its anchor up: ' + P.ToString);
+
+    { setDamageCap: a hit leaves at least the cap }
+    Blob := nil;
+    for M in Game.Monsters do
+      if (Blob = nil) and (M.Model.Entity.Name = 'blob_1') then
+        Blob := M;
+    Check(Blob <> nil, 'blob_1 for the damage cap');
+    if Blob <> nil then
+    begin
+      Blob.HasDamageCap := True;
+      Blob.DamageCap := 30;
+      Game.DamageMonster(Blob, 1000, 'damage_test_hurt', TVector3.Zero);
+      CheckEquals(30, Blob.Health, 'the damage cap keeps blob_1 at 30');
+      Check(Blob.State <> msDead, 'blob_1 lives at its damage cap');
+      Blob.HasDamageCap := False;
+      Game.DamageMonster(Blob, 1000, 'damage_test_hurt', TVector3.Zero);
+      Check(Blob.State = msDead, 'without the cap it dies');
+    end;
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
 procedure TestAttachments;
 var
   World: TCastleRootTransform;
@@ -10736,6 +10825,7 @@ begin
   TestMoverCrush;
   TestTriggerShapes;
   TestAttachments;
+  TestBindAnchorsAndD3xpEvents;
   TestWoundSurfaceTypes;
   TestSmokeParticleSystems;
   TestHitLocations;

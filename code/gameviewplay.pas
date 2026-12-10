@@ -4700,14 +4700,22 @@ begin
     for I := 0 to Map.Brushes.Count - 1 do
       if SameText(Map.Brushes[I].Entity.Name, Args) then
       begin
-        S := Format('%s %s exists=%s visible=%s collides=%s pickable=%s areas=%d box=%s scene %s', [Args,
-          Map.Brushes[I].Entity.ClassName_,
+        S := Format('%s %s origin %s exists=%s visible=%s collides=%s pickable=%s areas=%d box=%s scene %s', [Args,
+          Map.Brushes[I].Entity.ClassName_, CgeToD3(Map.Brushes[I].Scene.WorldTranslation).ToString,
           BoolToStr(Map.Brushes[I].Scene.Exists, '1', '0'), BoolToStr(Map.Brushes[I].Scene.Visible, '1', '0'),
           BoolToStr(Map.Brushes[I].Scene.Collides, '1', '0'), BoolToStr(Map.Brushes[I].Scene.Pickable, '1', '0'),
           Length(Map.Brushes[I].Areas), Map.Brushes[I].Scene.WorldBoundingBox.ToString,
           Map.Brushes[I].Scene.Name]);
         Break;
       end;
+    { an md5 model entity (an actor's chair, an animated prop) }
+    if (Copy(S, 1, 9) = 'not built') and (Map.FindModelEntity(Args) <> nil) then
+      S := Format('%s %s (md5 model) origin %s exists=%s visible=%s box=%s', [Args,
+        Map.FindModelEntity(Args).Entity.ClassName_,
+        CgeToD3(Map.FindModelEntity(Args).Holder.WorldTranslation).ToString,
+        BoolToStr(Map.FindModelEntity(Args).Holder.Exists, '1', '0'),
+        BoolToStr(Map.FindModelEntity(Args).Holder.Visible, '1', '0'),
+        Map.FindModelEntity(Args).Holder.WorldBoundingBox.ToString]);
     Console.Print(S);
     WritelnLog('Ent', S);
   end else
