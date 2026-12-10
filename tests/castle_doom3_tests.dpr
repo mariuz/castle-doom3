@@ -399,7 +399,7 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(63, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(65, Decls.DeclCount(dtMaterial), 'material count');
   CheckEquals(88, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
@@ -1520,6 +1520,8 @@ var
   Coords: TVector3List;
   Indexes: TInt32List;
   I, ClipPolys, MonsterClipPolys, Fan: Integer;
+  LadderN: TVector3;
+  LadderGap: Single;
   P: TD3CmPolygon;
   Found: Boolean;
 begin
@@ -1538,7 +1540,27 @@ begin
     if W = nil then
       Exit;
     CheckEquals(1, W.NodeCount, 'one leaf node');
-    CheckEquals(21, Length(W.Brushes), 'brushes (playerclip + 20 solid)');
+    CheckEquals(22, Length(W.Brushes), 'brushes (playerclip, ladder + 20 solid)');
+    { the ladder up the balcony's west face (x 712..720, y 160..192, z 0..96):
+      its front looks -x; found from the floor in front of it walking east,
+      not walking away, not from beside it }
+    Check(Decls.Material('textures/common/ladder').Ladder, 'ladder material flag');
+    Check(Decls.Material('textures/common/ladder').BlocksPlayer, 'ladder blocks the player');
+    CheckEquals(6, W.LadderCount, 'ladder polygons');
+    Check(W.LadderAhead(Vector3(695, 176, 0), Vector3(1, 0, 0), 16, 74, 2, LadderN, LadderGap),
+      'ladder ahead walking east');
+    CheckNear(-1, LadderN.X, 'ladder normal');
+    CheckNear(1, LadderGap, 'ladder gap');
+    Check(not W.LadderAhead(Vector3(695, 176, 0), Vector3(-1, 0, 0), 16, 74, 48, LadderN, LadderGap),
+      'no ladder walking away');
+    Check(not W.LadderAhead(Vector3(650, 176, 0), Vector3(1, 0, 0), 16, 74, 2, LadderN, LadderGap),
+      'no ladder 46 units away on the floor');
+    Check(W.LadderAhead(Vector3(650, 176, 0), Vector3(1, 0, 0), 16, 74, 48, LadderN, LadderGap),
+      'ladder within 48 off the floor');
+    Check(not W.LadderAhead(Vector3(695, 240, 0), Vector3(1, 0, 0), 16, 74, 2, LadderN, LadderGap),
+      'no ladder beside it');
+    Check(not W.LadderAhead(Vector3(695, 176, 100), Vector3(1, 0, 0), 16, 74, 2, LadderN, LadderGap),
+      'no ladder over its top');
     if Length(W.Brushes) > 0 then
     begin
       CheckEquals(6, Length(W.Brushes[0].Planes), 'brush sides');

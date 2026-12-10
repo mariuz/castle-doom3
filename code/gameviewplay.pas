@@ -89,6 +89,15 @@ type
     FBobApplied, FBobBadLogged: Boolean;
     { seconds walk navigation has been falling (Doom 3's falling speed) }
     FFallTime: Single;
+    { the route walk climbs a ladder this much longer (WalkOnFoot) }
+    FLadderBotTime: Single;
+    { on a ladder: the eye where UpdateLadder left it, and the ladder's
+      normal (Doom 3) }
+    FLadderEye, FLadderNormal: TVector3;
+    { off the ladder's top: this much longer without gravity, so the walk
+      forward gets over the edge (Doom 3's box steps up onto it; the
+      navigation's eye ray finds no floor there yet) }
+    FLadderMountTime: Single;
     { double vision (idPlayerView::DoubleVision) as a screen effect }
     FDvEffect: TScreenEffectNode;
     { walk navigation's MoveSpeed of the design (berserk multiplies it) }
@@ -534,6 +543,10 @@ type
     procedure UpdateXrayView;
     { walk navigation falls at Doom 3's speed (TD3Game.FallSpeed) }
     procedure UpdateFallSpeed(const SecondsPassed: Single);
+    { ladders (idPhysics_Player::CheckLadder, LadderMove): with a ladder
+      surface just ahead, no gravity, and the forward key climbs by the
+      view's pitch, at most 100 a second }
+    procedure UpdateLadder(const SecondsPassed: Single);
     { knockback moves the camera (with collisions) }
     procedure ApplyKnockback(const SecondsPassed: Single);
     procedure CreateDoubleVision;
@@ -2933,6 +2946,144 @@ begin
     WalkNavigation.JumpMaxHeight := 0
   else
     WalkNavigation.JumpMaxHeight := FBaseJump / WalkNavigation.PreferredHeight;
+end;
+
+procedure TViewPlay.UpdateLadder(const SecondsPassed: Single);
+const
+  { PM_LADDERSPEED }
+  LadderSpeed = 100;
+  { the player's box (pm_bboxwidth 32) }
+  BoxHalfWidth = 16;
+var
+  WasOn, Bot, Forward, Back, Grounded: Boolean;
+  Feet, Fwd, N, Hit, NewPos: TVector3;
+  Move, UpScale, Speed, VZ, Delta, Dist, HalfWidth, Away, Gap: Single;
+  Who: String;
+  Moved: TVector3;
+begin
+  WasOn := FGame.PlayerOnLadder;
+  if FLadderMountTime > 0 then
+  begin
+    FLadderMountTime := Max(0, FLadderMountTime - SecondsPassed);
+    if not (FNoclip or FGame.PlayerDead or FInCinematic) then
+    begin
+      FGame.PlayerOnLadder := True;
+      WalkNavigation.Gravity := False;
+      FFallTime := 0;
+      if FLadderMountTime = 0 then
+        FGame.PlayerOnLadder := False;
+      Exit;
+    end;
+    FLadderMountTime := 0;
+  end;
+  Forward := (FLadderBotTime > 0) or WalkNavigation.Input_Forward.IsPressed(Container);
+  { on the floor (idPhysics_Player's walking: the navigation's gravity is
+    off on a ladder, so by a ray), only walking forward finds a ladder (not
+    to be sucked towards it), and only a unit ahead; off the floor 48 }
+  Grounded := FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0), FGame.EyeHeight + 2, Dist, Hit);
+  { the player sticks to the ladder (LadderMove's velocity: no move away
+    from it, only along it and towards it): the navigation's move since the
+    last frame away from it is undone }
+  if WasOn and not FNoclip and not FGame.PlayerDead and not (Grounded and not Forward) then
+  begin
+    Moved := CgeToD3(Camera.Translation) - CgeToD3(FLadderEye);
+    Away := Moved.X * FLadderNormal.X + Moved.Y * FLadderNormal.Y;
+    if (Away > 0) and (Away < 64) then
+      Camera.Translation := Camera.Translation -
+        D3ToCge(Vector3(FLadderNormal.X, FLadderNormal.Y, 0) * Away);
+  end;
+  FGame.PlayerOnLadder := False;
+  Bot := FLadderBotTime > 0;
+  FLadderBotTime := Max(0, FLadderBotTime - SecondsPassed);
+  if FNoclip or FGame.PlayerDead or FInCinematic or Console.IsOpen or FPdaOpen or
+     (Map.Collision = nil) or (Map.Collision.World = nil) or
+     (Map.Collision.World.LadderCount = 0) then
+  begin
+    if WasOn then
+      WritelnLog('Ladder', 'Player off the ladder');
+    Exit;
+  end;
+  Back := not Bot and WalkNavigation.Input_Backward.IsPressed(Container);
+  Fwd := CgeToD3(Camera.Direction);
+  Fwd.Z := 0;
+  if (Grounded and not Forward) or (Fwd.Length < 0.01) then
+  begin
+    if WasOn then
+      WritelnLog('Ladder', 'Player off the ladder');
+    Exit;
+  end;
+  Fwd := Fwd.Normalize;
+  Feet := CgeToD3(Camera.Translation) - Vector3(0, 0, FGame.EyeHeight);
+  { the navigation's sphere can keep the eye further than Doom 3's box; on
+    the floor the trace reaches as far as this frame's walk (a long frame's
+    step stops short of the ladder: CGE refuses a move into a wall) }
+  Speed := WalkNavigation.MoveSpeed;
+  if WalkNavigation.Input_Run.IsPressed(Container) then
+    Speed := Speed * WalkNavigation.RunMultiplier;
+  HalfWidth := Max(BoxHalfWidth, WalkNavigation.Radius);
+  if not Map.Collision.World.LadderAhead(Feet, Fwd, HalfWidth, FGame.EyeHeight + 6,
+    IfThen(Grounded, 2 + Speed * SecondsPassed, 48), N, Gap) then
+  begin
+    if WasOn then
+    begin
+      { off the top, still climbing: over the edge }
+      if Forward and not Grounded and (Bot or (CgeToD3(Camera.Direction).Z > -0.2)) then
+      begin
+        FLadderMountTime := 0.35;
+        FGame.PlayerOnLadder := True;
+        WalkNavigation.Gravity := False;
+        WritelnLog('Ladder', Format('Player off the ladder''s top at %.0f %.0f %.0f', [Feet.X, Feet.Y, Feet.Z]));
+      end else
+        WritelnLog('Ladder', Format('Player off the ladder at %.0f %.0f %.0f', [Feet.X, Feet.Y, Feet.Z]));
+    end;
+    Exit;
+  end;
+  FGame.PlayerOnLadder := True;
+  FLadderNormal := N;
+  { the navigation collides only the eye's sphere: the body can be over
+    the ladder's brush, where Doom 3's box can't; out to its face }
+  if (Gap < 1) and (Gap > -2 * HalfWidth) and Map.World.WorldMoveAllowed(Camera.Translation,
+    Camera.Translation + D3ToCge(Vector3(N.X, N.Y, 0) * (1 - Gap)), NewPos,
+    True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False) then
+    Camera.Translation := NewPos;
+  if not WasOn then
+  begin
+    if Bot then
+      Who := ', the route walk climbs'
+    else
+      Who := '';
+    WritelnLog('Ladder', Format('Player on a ladder at %.0f %.0f %.0f (normal %.2f %.2f %.2f)%s',
+      [Feet.X, Feet.Y, Feet.Z, N.X, N.Y, N.Z, Who]));
+  end;
+  WalkNavigation.Gravity := False;
+  FFallTime := 0;
+  if Forward then
+    Move := 1
+  else
+  if Back then
+    Move := -1
+  else
+    Move := 0;
+  { looking level or up climbs, looking down more than about 25 degrees
+    goes down }
+  if Bot then
+    UpScale := 1
+  else
+    UpScale := Clamped((CgeToD3(Camera.Direction).Z + 0.5) * 2.5, -1, 1);
+  VZ := 0.9 * UpScale * Speed * Move;
+  if not Bot and WalkNavigation.Input_Jump.IsPressed(Container) then
+    VZ := VZ + 0.5 * Speed;
+  VZ := Clamped(VZ, -LadderSpeed, LadderSpeed);
+  Delta := VZ * SecondsPassed;
+  { down to the floor, not into it }
+  if (Delta < 0) and FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0),
+    FGame.EyeHeight - Delta + 1, Dist, Hit) then
+    Delta := Max(Delta, -Max(0, Dist - FGame.EyeHeight));
+  if (Abs(Delta) >= 0.001) and Map.World.WorldMoveAllowed(Camera.Translation,
+    Camera.Translation + Vector3(0, Delta, 0), NewPos,
+    True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False) then
+    Camera.Translation := NewPos;
+  FLadderEye := Camera.Translation;
 end;
 
 procedure TViewPlay.UpdateFallSpeed(const SecondsPassed: Single);
@@ -6902,6 +7053,13 @@ begin
           Break;
         Camera.Translation := From;
       end;
+    { a ladder in the way to a point higher up: climb it (UpdateLadder,
+      the next frames) }
+    Moved := Sqr(Camera.Translation.X - From.X) + Sqr(Camera.Translation.Z - From.Z);
+    if (Moved < Sqr(0.3 * Move.Length)) and (Goal.Z > Feet.Z + 12) and (Map.Collision <> nil) and
+       (Map.Collision.World <> nil) and Map.Collision.World.LadderAhead(Feet, D.Normalize,
+         Max(16, WalkNavigation.Radius), FGame.EyeHeight + 6, 8, Side, Angle) then
+      FLadderBotTime := 0.3;
   end;
   TurnRouteView(Yaw, SecondsPassed, 'walk');
 end;
@@ -8247,6 +8405,7 @@ begin
   UpdateCrouch(SecondsPassed);
   { thrown up by a knockback: its own arc, no navigation gravity }
   WalkNavigation.Gravity := not FNoclip and not FGame.KnockbackAirborne;
+  UpdateLadder(SecondsPassed);
   UpdateFallSpeed(SecondsPassed);
   ApplyKnockback(SecondsPassed);
 

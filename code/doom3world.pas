@@ -1813,6 +1813,8 @@ type
     { set by the view each frame: the player is jumping (going up), or
       flying (noclip: no steps, no falls) }
     PlayerJumping, PlayerFlying: Boolean;
+    { climbing a ladder (TViewPlay.UpdateLadder): no falls, no step ups }
+    PlayerOnLadder: Boolean;
     { a flying (noclip) player touches trigger volumes: off like Doom 3's
       (idPlayer::Think calls TouchTriggers only without noclip), on for the
       route playthroughs, which fly through the triggers on the way
@@ -5611,7 +5613,7 @@ begin
   { a step up (idPhysics_Player's step, then idPlayer::BobCycle): the body
     is up at once, the view follows within 200 ms; steps in a row add up,
     to 2 steps at most }
-  Stepped := not PlayerFlying and not Airborne and (DZ > 1) and (DZ <= 2 * StepSize + 1) and
+  Stepped := not PlayerFlying and not PlayerOnLadder and not Airborne and (DZ > 1) and (DZ <= 2 * StepSize + 1) and
     (Vector2(Vel.X, Vel.Y).Length > MinBobSpeed);
   if Stepped then
   begin
@@ -5628,7 +5630,7 @@ begin
 
   { falls: from where the descent started (the top of a jump) to where it
     stops, with Doom 3's gravity (idPlayer::CrashLand) }
-  if PlayerFlying then
+  if PlayerFlying or PlayerOnLadder then
     FFalling := False
   else
   if not FFalling and (DZ < -0.5) and (Vel.Z < -40) then

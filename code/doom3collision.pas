@@ -57,6 +57,19 @@ type
     { Whether feet at P (Doom 3 coordinates) stand on a polygon whose material
       has noDamage (textures/common/cushion): no falling damage there. }
     function NoDamageAt(const P: TVector3): Boolean;
+    { Whether a ladder polygon is within TraceDist ahead of the player's box
+      (Doom 3 coordinates: Feet the box's bottom center, Forward horizontal
+      and normalized, HalfWidth and Height the box's), like
+      idPhysics_Player::CheckLadder's trace; Normal is the polygon's, Gap
+      the box's distance to its plane (negative: the box is in it). }
+    function LadderAhead(const Feet, Forward: TVector3; const HalfWidth, Height, TraceDist: Single;
+      out Normal: TVector3; out Gap: Single): Boolean;
+    { Polygons with a ladder material (made on the first LadderAhead). }
+    function LadderCount: Integer;
+  private
+    FLadders: array of Integer;
+    FLaddersKnown: Boolean;
+    procedure FindLadders;
   end;
 
 { Whether triangles (Indexes into Positions, 3 per triangle) form closed
@@ -355,6 +368,84 @@ begin
     end;
     if not (Pos and Neg) then
       Exit(True);
+  end;
+end;
+
+procedure TD3CollisionModel.FindLadders;
+var
+  I: Integer;
+begin
+  FLaddersKnown := True;
+  SetLength(FLadders, 0);
+  for I := 0 to High(Polygons) do
+    if (Length(Polygons[I].Verts) >= 3) and Decls.Material(Polygons[I].Material).Ladder then
+    begin
+      SetLength(FLadders, Length(FLadders) + 1);
+      FLadders[High(FLadders)] := I;
+    end;
+end;
+
+function TD3CollisionModel.LadderCount: Integer;
+begin
+  if not FLaddersKnown then
+    FindLadders;
+  Result := Length(FLadders);
+end;
+
+function TD3CollisionModel.LadderAhead(const Feet, Forward: TVector3;
+  const HalfWidth, Height, TraceDist: Single; out Normal: TVector3; out Gap: Single): Boolean;
+var
+  K, I, J, V: Integer;
+  N, C, PMin, PMax, P: TVector3;
+  S, R, Approach: Single;
+begin
+  Result := False;
+  Normal := TVector3.Zero;
+  Gap := 0;
+  if not FLaddersKnown then
+    FindLadders;
+  C := Feet + Vector3(0, 0, Height / 2);
+  for K := 0 to High(FLadders) do
+  begin
+    I := FLadders[K];
+    N := Polygons[I].Normal;
+    { the face must look at the box moving forward }
+    Approach := -TVector3.DotProduct(N, Forward);
+    if Approach < 0.1 then
+      Continue;
+    { the box's center over the plane, less its support along the normal:
+      the gap a move along Forward closes at Approach per unit }
+    S := TVector3.DotProduct(N, C) - Polygons[I].Dist;
+    R := HalfWidth * (Abs(N.X) + Abs(N.Y)) + Height / 2 * Abs(N.Z);
+    if (S + R < 0) or (S - R > TraceDist * Approach + 0.5) then
+      Continue;
+    { the polygon's bounding box against the box swept TraceDist ahead }
+    for J := 0 to High(Polygons[I].Verts) do
+    begin
+      V := Polygons[I].Verts[J];
+      if (V < 0) or (V > High(Vertices)) then
+        Continue;
+      P := Vertices[V];
+      if J = 0 then
+      begin
+        PMin := P;
+        PMax := P;
+      end else
+      begin
+        PMin := Vector3(Min(PMin.X, P.X), Min(PMin.Y, P.Y), Min(PMin.Z, P.Z));
+        PMax := Vector3(Max(PMax.X, P.X), Max(PMax.Y, P.Y), Max(PMax.Z, P.Z));
+      end;
+    end;
+    if (PMax.Z < Feet.Z) or (PMin.Z > Feet.Z + Height) then
+      Continue;
+    if (PMax.X < Min(Feet.X, Feet.X + Forward.X * TraceDist) - HalfWidth - 1) or
+       (PMin.X > Max(Feet.X, Feet.X + Forward.X * TraceDist) + HalfWidth + 1) or
+       (PMax.Y < Min(Feet.Y, Feet.Y + Forward.Y * TraceDist) - HalfWidth - 1) or
+       (PMin.Y > Max(Feet.Y, Feet.Y + Forward.Y * TraceDist) + HalfWidth + 1) then
+      Continue;
+    Normal := N;
+    Gap := S - R;
+    Exit(True);
   end;
 end;
 
