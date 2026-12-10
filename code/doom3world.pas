@@ -841,7 +841,25 @@ type
     Mass: Single;
     { thrown by the player (the grabber): it hurts monsters until then }
     ThrownUntil: Single;
+    { its spin (Doom 3 world, radians a second; idPhysics_RigidBody's
+      angular velocity): from off-center bounces and the floor's friction }
+    AngVel: TVector3;
+    { at rest on a floor, turning onto its nearest face (Doom 3 world: the
+      floor's height under it) }
+    Settling: Boolean;
+    SettleFloor: Single;
+    { which of its local axes (0..5: +x, +y, +z, -x, -y, -z) points up:
+      at the spawn and the last rest }
+    UpAxis: Integer;
     function Origin: TVector3;
+    { a direction of its own (Doom 3 local) turned like it is now }
+    function Turned(const V: TVector3): TVector3;
+    { half its bounds' size along the world's axes, turned as it is }
+    function WorldHalfSize: TVector3;
+    function Center: TVector3;
+    { its local axis (0..5) nearest to the world's up, and how far it is
+      from it (radians) }
+    function NearestUpAxis(out Angle: Single): Integer;
   end;
 
   { An item (idItem, idMoveableItem, idItemPowerup, idPDAItem...): touched
@@ -1585,6 +1603,11 @@ type
     function PlayerViewAxis: TMatrix3;
     procedure UpdateMoveables(const SecondsPassed: Single);
     procedure UpdateMoveablesStep(const SecondsPassed: Single);
+    { moveables' spin: turn it by Rot (Doom 3 world, an axis times radians)
+      about its center; settle it onto its nearest face }
+    procedure TurnMoveable(const M: TD3Moveable; const Rot: TVector3);
+    procedure SettleMoveable(const M: TD3Moveable; const SecondsPassed: Single);
+    function MoveableContact(const M: TD3Moveable; const Dir: TVector3): TVector3;
     function CombatNodeOf(const E: TD3MapEntity): TD3CombatNode;
     procedure UpdateBindings;
     procedure SpawnBindAnchors;
@@ -2423,6 +2446,10 @@ type
     { idMoveable::ApplyImpulse on the moveable at Point (CGE world): its
       speed changes by Impulse / mass. False when none is there. }
     function PushMoveableAt(const Point, Impulse: TVector3): Boolean;
+    { console "push <moveable> <x y z>": adds that velocity (Doom 3 units a
+      second), optionally a spin (radians a second); False when no such
+      moveable }
+    function PushMoveable(const AName: String; const Velocity, Spin: TVector3): Boolean;
     { idGameLocal::RadiusPush on the moveables (CGE world position) }
     procedure PushMoveablesInRadius(const Position: TVector3; const Radius, Push: Single);
     { Throw a moveable at Velocity (Doom 3), its damage on for 2.5 s
@@ -4612,6 +4639,51 @@ begin
   Result := CgeToD3(Brush.Scene.Translation);
 end;
 
+function TD3Moveable.Turned(const V: TVector3): TVector3;
+begin
+  Result := CgeToD3(RotatePointAroundAxis(Brush.Scene.Rotation, D3ToCge(V)));
+end;
+
+function TD3Moveable.WorldHalfSize: TVector3;
+var
+  AX, AY, AZ: TVector3;
+begin
+  AX := Turned(Vector3(1, 0, 0));
+  AY := Turned(Vector3(0, 1, 0));
+  AZ := Turned(Vector3(0, 0, 1));
+  Result := Vector3(
+    Abs(AX.X) * HalfSize.X + Abs(AY.X) * HalfSize.Y + Abs(AZ.X) * HalfSize.Z,
+    Abs(AX.Y) * HalfSize.X + Abs(AY.Y) * HalfSize.Y + Abs(AZ.Y) * HalfSize.Z,
+    Abs(AX.Z) * HalfSize.X + Abs(AY.Z) * HalfSize.Y + Abs(AZ.Z) * HalfSize.Z);
+end;
+
+function TD3Moveable.Center: TVector3;
+begin
+  Result := Origin + Turned(CenterOffset);
+end;
+
+function TD3Moveable.NearestUpAxis(out Angle: Single): Integer;
+var
+  I: Integer;
+  A: TVector3;
+  D, Best: Single;
+begin
+  Result := 2;
+  Best := -2;
+  for I := 0 to 5 do
+  begin
+    A := TVector3.Zero;
+    A.Data[I mod 3] := 1 - 2 * (I div 3);
+    D := Turned(A).Z;
+    if D > Best then
+    begin
+      Best := D;
+      Result := I;
+    end;
+  end;
+  Angle := ArcCos(EnsureRange(Best, -1, 1));
+end;
+
 function TD3Game.SpawnMoveable(const B: TD3BrushEntity): TD3Moveable;
 var
   M: TD3Moveable;
@@ -4646,6 +4718,8 @@ begin
     M.HalfSize := (B.LocalMax - B.LocalMin) * 0.5;
     M.CenterOffset := (B.LocalMax + B.LocalMin) * 0.5;
   end;
+  if B.Scene <> nil then
+    M.UpAxis := M.NearestUpAxis(Size.X);
   FMoveables.Add(M);
   Result := M;
 end;
@@ -4661,6 +4735,23 @@ begin
       M.Velocity := M.Velocity + CgeToD3(Impulse) / M.Mass;
       M.AtRest := False;
       WritelnLog('Doom3World', '%s pushed (%.0f units/s)', [M.Brush.Entity.Name, Impulse.Length / M.Mass]);
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function TD3Game.PushMoveable(const AName: String; const Velocity, Spin: TVector3): Boolean;
+var
+  M: TD3Moveable;
+begin
+  for M in FMoveables do
+    if SameText(M.Brush.Entity.Name, AName) and not M.Brush.Hidden and (M.Brush.Scene <> nil) then
+    begin
+      M.Velocity := M.Velocity + Velocity;
+      M.AngVel := M.AngVel + Spin;
+      M.AtRest := False;
+      M.Settling := False;
+      WritelnLog('Doom3World', '%s pushed (%.0f units/s, spin %.1f)', [AName, Velocity.Length, Spin.Length]);
       Exit(True);
     end;
   Result := False;
@@ -6996,11 +7087,100 @@ begin
     UpdateMoveablesStep(SecondsPassed / Steps);
 end;
 
+procedure TD3Game.TurnMoveable(const M: TD3Moveable; const Rot: TVector3);
+var
+  Angle: Single;
+  Q: TQuaternion;
+  C: TVector3;
+begin
+  Angle := Rot.Length;
+  if Angle < 1e-6 then
+    Exit;
+  C := M.Center;
+  Q := QuatFromAxisAngle(D3ToCge(Rot / Angle), Angle) * QuatFromAxisAngle(M.Brush.Scene.Rotation, True);
+  M.Brush.Scene.Rotation := Q.Normalize.ToAxisAngle;
+  M.Brush.Scene.Translation := D3ToCge(C - M.Turned(M.CenterOffset));
+end;
+
+function TD3Game.MoveableContact(const M: TD3Moveable; const Dir: TVector3): TVector3;
+var
+  I, N: Integer;
+  P: TVector3;
+  D, Best: Single;
+  Corners: array [0..7] of TVector3;
+begin
+  { where its box meets a surface ahead along Dir (from its center): the
+    middle of its corners furthest along Dir (a face's middle when a face
+    meets it squarely, then no spin) }
+  Best := -MaxSingle;
+  for I := 0 to 7 do
+  begin
+    P := Vector3(M.HalfSize.X * (1 - 2 * (I and 1)), M.HalfSize.Y * (1 - (I and 2)),
+      M.HalfSize.Z * (1 - (I and 4) div 2));
+    Corners[I] := M.Turned(P);
+    Best := Max(Best, TVector3.DotProduct(Corners[I], Dir));
+  end;
+  Result := TVector3.Zero;
+  N := 0;
+  for I := 0 to 7 do
+  begin
+    D := TVector3.DotProduct(Corners[I], Dir);
+    if D >= Best - 0.5 then
+    begin
+      Result := Result + Corners[I];
+      Inc(N);
+    end;
+  end;
+  Result := Result / N;
+end;
+
+procedure TD3Game.SettleMoveable(const M: TD3Moveable; const SecondsPassed: Single);
+const
+  AxisNames: array [0..5] of String = ('+x', '+y', '+z', '-x', '-y', '-z');
+var
+  Axis: Integer;
+  Angle: Single;
+  A, RotAxis, C: TVector3;
+begin
+  { idPhysics_RigidBody tips it over its edge onto a face: here it turns
+    about its center onto the face nearest the floor, faster the further it
+    has to go, its lowest point kept on the floor }
+  Axis := M.NearestUpAxis(Angle);
+  if Angle < 0.01 then
+  begin
+    M.Settling := False;
+    M.AtRest := True;
+    M.Velocity := TVector3.Zero;
+    M.AngVel := TVector3.Zero;
+    if Axis <> M.UpAxis then
+      WritelnLog('Doom3World', '%s tips over: at rest with its %s axis up, at %s',
+        [M.Brush.Entity.Name, AxisNames[Axis], M.Origin.ToString]);
+    M.UpAxis := Axis;
+    Exit;
+  end;
+  A := TVector3.Zero;
+  A.Data[Axis mod 3] := 1 - 2 * (Axis div 3);
+  A := M.Turned(A);
+  RotAxis := TVector3.CrossProduct(A, Vector3(0, 0, 1));
+  if RotAxis.Length < 1e-6 then
+    RotAxis := Vector3(1, 0, 0)
+  else
+    RotAxis := RotAxis.Normalize;
+  TurnMoveable(M, RotAxis * Min(Angle, (1.5 + 6 * Angle) * SecondsPassed));
+  C := M.Center;
+  C.Z := M.SettleFloor + M.WorldHalfSize.Z;
+  M.Brush.Scene.Translation := D3ToCge(C - M.Turned(M.CenterOffset));
+end;
+
 procedure TD3Game.UpdateMoveablesStep(const SecondsPassed: Single);
 const
   Gravity = 1066;
+  { at most this spin (radians a second) }
+  MaxSpin = 25;
 var
   M: TD3Moveable;
+  HalfW, Contact, Roll, Impulse: TVector3;
+  Inertia, FloorDist, ContactSpeed: Single;
   Center, Step, Dir, Feet, ToPlayer: TVector3;
   Len, Extent, HitDist, Speed, F, Radius, D, CornerDist: Single;
   Offset: TVector3;
@@ -7031,14 +7211,35 @@ begin
     end;
     if M.AtRest then
       Continue;
+    { held by the grabber: it holds it still (idGrabber's damping) }
+    if M = FGrabbed then
+    begin
+      M.AngVel := TVector3.Zero;
+      M.Settling := False;
+    end;
+    if M.Settling then
+    begin
+      { pushed meanwhile: it moves again }
+      if M.Velocity.Length > 30 then
+        M.Settling := False
+      else
+      begin
+        M.Velocity := TVector3.Zero;
+        SettleMoveable(M, SecondsPassed);
+        Continue;
+      end;
+    end;
     M.Velocity.Z := M.Velocity.Z - Gravity * SecondsPassed;
-    Center := M.Origin + M.CenterOffset;
+    Center := M.Center;
+    HalfW := M.WorldHalfSize;
+    { a box's moment of inertia over its mass, about any axis (roughly) }
+    Inertia := Max(16, 2 / 9 * M.HalfSize.LengthSqr);
     Step := M.Velocity * SecondsPassed;
     Len := Step.Length;
     if Len < 0.0001 then
       Continue;
     Speed := M.Velocity.Length;
-    Radius := Max(M.HalfSize.X, M.HalfSize.Y);
+    Radius := Max(HalfW.X, HalfW.Y);
     { the player, anywhere along the step (idMoveable::Collide: damage
       scaled by the speed) }
     ToPlayer := Vector3(Feet.X - Center.X, Feet.Y - Center.Y, 0);
@@ -7081,7 +7282,7 @@ begin
           Continue;
         Dir := TVector3.Zero;
         Dir.Data[Axis] := Sign(D);
-        Extent := M.HalfSize.Data[Axis];
+        Extent := HalfW.Data[Axis];
         { from its center and near the corners of its side }
         HitDist := MaxSingle;
         for Corner := 0 to 4 do
@@ -7089,8 +7290,8 @@ begin
           Offset := TVector3.Zero;
           if Corner > 0 then
           begin
-            Offset.Data[(Axis + 1) mod 3] := M.HalfSize.Data[(Axis + 1) mod 3] * 0.9 * (1 - 2 * ((Corner - 1) and 1));
-            Offset.Data[(Axis + 2) mod 3] := M.HalfSize.Data[(Axis + 2) mod 3] * 0.9 * (1 - 2 * ((Corner - 1) shr 1));
+            Offset.Data[(Axis + 1) mod 3] := HalfW.Data[(Axis + 1) mod 3] * 0.9 * (1 - 2 * ((Corner - 1) and 1));
+            Offset.Data[(Axis + 2) mod 3] := HalfW.Data[(Axis + 2) mod 3] * 0.9 * (1 - 2 * ((Corner - 1) shr 1));
           end;
           { only a hit within the step matters: the scenes near it are asked }
           if MapRay(D3ToCge(Center + Offset), D3ToCge(Dir), Abs(D) + Extent + 1, CornerDist) and
@@ -7100,16 +7301,52 @@ begin
         if HitDist <= Abs(D) + Extent then
         begin
           D := Sign(D) * Max(0, HitDist - Extent);
-          M.Velocity.Data[Axis] := -M.Velocity.Data[Axis] * M.Bounce;
+          { the collision impulse at the corner that hit
+            (idPhysics_RigidBody::CollisionImpulse): the contact point's
+            speed into the surface, bounced by "bouncyness", over the
+            body's effective mass there; it turns the body too (none when
+            a face meets the surface squarely: the plain bounce) }
+          Contact := MoveableContact(M, Dir);
+          ContactSpeed := TVector3.DotProduct(M.Velocity +
+            TVector3.CrossProduct(M.AngVel, Contact), Dir);
+          if ContactSpeed > 0 then
+          begin
+            Impulse := -Dir * ((1 + M.Bounce) * ContactSpeed /
+              (1 + TVector3.CrossProduct(Contact, Dir).LengthSqr / Inertia));
+            M.Velocity := M.Velocity + Impulse;
+            M.AngVel := M.AngVel + TVector3.CrossProduct(Contact, Impulse) / Inertia;
+          end;
           if (Axis = 2) and (Dir.Z < 0) then
             OnFloor := True;
         end;
         Center.Data[Axis] := Center.Data[Axis] + D;
       end;
+      { sliding on a floor, its friction rolls it (its spin goes towards
+        rolling without slipping) }
+      if OnFloor then
+      begin
+        Roll := Vector3(-M.Velocity.Y, M.Velocity.X, 0) / Max(4, HalfW.Z);
+        M.AngVel.X := M.AngVel.X + (Roll.X - M.AngVel.X) * 0.3;
+        M.AngVel.Y := M.AngVel.Y + (Roll.Y - M.AngVel.Y) * 0.3;
+        M.AngVel.Z := M.AngVel.Z * 0.9;
+      end;
+      if M.AngVel.Length > MaxSpin then
+        M.AngVel := M.AngVel * (MaxSpin / M.AngVel.Length);
+      M.Brush.Scene.Translation := D3ToCge(Center - M.Turned(M.CenterOffset));
+      if M.AngVel.Length > 0.001 then
+      begin
+        TurnMoveable(M, M.AngVel * SecondsPassed);
+        { turned, its box can reach into the floor: lifted out }
+        Center := M.Center;
+        HalfW := M.WorldHalfSize;
+        if MapRay(D3ToCge(Center), D3ToCge(Vector3(0, 0, -1)), HalfW.Z + 1, FloorDist) and
+           (FloorDist < HalfW.Z) then
+          Center.Z := Center.Z + HalfW.Z - FloorDist;
+      end;
     finally
       M.Brush.Scene.Pickable := WasPickable;
     end;
-    M.Brush.Scene.Translation := D3ToCge(Center - M.CenterOffset);
+    M.Brush.Scene.Translation := D3ToCge(Center - M.Turned(M.CenterOffset));
     { out of the world (it fell through a floor): it stops, like Doom 3's
       rigid bodies (it fell forever, casting rays every step) }
     if FWorldBox.IsEmpty then
@@ -7130,8 +7367,12 @@ begin
       M.Velocity.Y := M.Velocity.Y * 0.8;
       if M.Velocity.Length < 30 then
       begin
+        { slow on the floor: it settles onto a face (tipping over or
+          back), then rests }
         M.Velocity := TVector3.Zero;
-        M.AtRest := True;
+        M.AngVel := TVector3.Zero;
+        M.Settling := True;
+        M.SettleFloor := Center.Z - M.WorldHalfSize.Z;
       end;
     end;
   end;
