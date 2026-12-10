@@ -37,6 +37,11 @@ from PIL import Image, ImageStat
 a, b = [ImageStat.Stat(Image.open('test_output/bloom_%d.png' % i).convert('L')).mean[0] for i in (1, 2)]
 assert b > a * 1.3, 'the bloom should brighten the view (%.1f -> %.1f)' % (a, b)
 " || { echo "::error::the bloom should brighten the view"; exit 1; }
+# sys.trace names what it hits and passes its pass entity; trigger_touch calls its function with what is in it (alphalabs3's crane)
+run_test trace testmap "W:1,O:call test_trace,O:activate trigger_touch_1,W:1,Q"
+grep -q "Script: trace hits crate_1" test_output/trace.log || { echo "::error::sys.trace should hit crate_1 (getTraceEntity)"; exit 1; }
+grep -q "Script: trace past crate_1 hits the world" test_output/trace.log || { echo "::error::sys.trace should pass through its pass entity crate_1 to the floor"; exit 1; }
+grep -q "Script: touched by moveable_barrel_1" test_output/trace.log || { echo "::error::trigger_touch_1 should call test_touched with moveable_barrel_1"; exit 1; }
 run_test door testmap "W:1,G:200 0 0,A:0,W:2.2,S,G:420 -250 0,A:20,F,W:0.4,S,Q"
 run_test fight testmap "W:1,O:notarget,G:400 -100 0,N:0,W:0.3,Y,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,S,W:3,S,Q"
 grep -q 'Ragdoll of blob_1: articulated figure "test_blob": 6 bodies, 5 constraints' test_output/fight.log || { echo "::error::the killed blob should fall as its articulated figure (af/test_creatures.af)"; exit 1; }
@@ -118,7 +123,7 @@ grep -qE "Shadow lights: light_1 [a-z_0-9]+ [a-z_0-9]+ \(1 precomputed volumes, 
 grep -q "Depth bounds per shadow light off" test_output/shadowlights.log || { echo "::error::r_useDepthBounds 0 should be logged"; exit 1; }
 # the debug views of lights and physics (Doom3DebugDraw: r_showLights, g_showTriggers, g_showCollisionWorld, g_showCollisionModels)
 run_test debugdraw testmap "W:1,O:notarget,G:-160 -160 0,A:45,O:r_showLights 2,O:g_showTriggers 1,O:g_showCollisionWorld 1,O:g_showCollisionModels 1,W:0.3,S,O:r_debugLinesFront 1,W:0.2,S,Q"
-grep -qE "Debug view: lights [0-9]+, triggers 7, collision polygons [1-9][0-9]*, bodies [1-9][0-9]*, segments [1-9]" test_output/debugdraw.log || { echo "::error::the debug views should draw lights, the 7 trigger volumes, collision polygons and bodies"; exit 1; }
+grep -qE "Debug view: lights [0-9]+, triggers 8, collision polygons [1-9][0-9]*, bodies [1-9][0-9]*, segments [1-9]" test_output/debugdraw.log || { echo "::error::the debug views should draw lights, the 8 trigger volumes, collision polygons and bodies"; exit 1; }
 run_test stages testmap "W:1,O:notarget,G:640 -150 0,A:90,P:45,W:0.4,S,G:740 -200 96,A:-45,W:0.3,S,W:1,S,Q"
 grep -q 'Sky "textures/test/sky"' test_output/stages.log || { echo "::error::the skybox should be set up"; exit 1; }
 cmp -s test_output/stages_2.png test_output/stages_3.png && { echo "::error::the terminal screen should scroll"; exit 1; } || true

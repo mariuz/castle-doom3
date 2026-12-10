@@ -585,22 +585,26 @@ begin
             (the box isn't swept); the fraction that was free }
           V := Args[0].V;
           Dir := Args[1].V - V;
-          Len := Dir.Length;
           FTraceFraction := 1;
           FTraceEnd := Args[1].V;
           FTraceNormal := TVector3.Zero;
-          if (Len > 0.01) and WorldHit(D3ToCge(V), D3ToCge(Dir / Len), Len, Dist, Normal) then
+          FTraceEntity := 0;
+          if (High(Args) >= 5) then
+            I := Args[5].E
+          else
+            I := 0;
+          if ScriptTrace(V, Args[1].V, I, Len, Normal, FTraceEntity) then
           begin
-            FTraceFraction := EnsureRange(Dist / Len, 0, 1);
+            FTraceFraction := Len;
             FTraceEnd := V + Dir * FTraceFraction;
-            FTraceNormal := CgeToD3(Normal);
+            FTraceNormal := Normal;
           end;
           EventResult := D3FloatValue(FTraceFraction);
         end;
       'getTraceFraction': EventResult := D3FloatValue(FTraceFraction);
       'getTraceEndPos': EventResult := D3VectorValue(FTraceEnd);
       'getTraceNormal': EventResult := D3VectorValue(FTraceNormal);
-      'getTraceEntity': EventResult := D3EntityValue(0);
+      'getTraceEntity': EventResult := D3EntityValue(FTraceEntity);
       'getTraceJoint', 'getTraceBody': EventResult := D3StringValue('');
       'radiusDamage':
         { sys.radiusDamage( origin, inflictor, attacker, ignore, damageDef, scale ) }

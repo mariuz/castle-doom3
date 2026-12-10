@@ -864,6 +864,18 @@ begin
         SaveFloat(SM.SwayStart), SaveFloat(SM.SwayQuarter)]);
     end;
 
+    { lights riding a master: its matrix when the light was where the map
+      puts it (lights' places aren't saved) }
+    for I := 0 to High(FLightBindings) do
+    begin
+      S := '';
+      for C := 0 to 15 do
+        S := S + ' ' + SaveFloat(FLightBindings[I].MasterStart.Data[C div 4, C mod 4]);
+      Add(['lbind', FMap.Light(FLightBindings[I].Light).Entity.Name, FLightBindings[I].MasterName,
+        SaveText(FLightBindings[I].Joint), IntToStr(Ord(FLightBindings[I].Oriented)), Trim(S)]);
+    end;
+    for I := 0 to High(FClaws) do
+      Add(['claw', FClaws[I].Model.Entity.Name, SaveFloat(FClaws[I].Angle), SaveFloat(FClaws[I].Target)]);
     Add(['cheats', IntToStr(Ord(God)), IntToStr(Ord(NoTarget))]);
     if FBloomEnabled or (FBloomIntensity <> -0.01) or (FBloomSpeed <> 1) then
       Add(['bloom', IntToStr(Ord(FBloomEnabled)), SaveFloat(FBloomSpeed), SaveFloat(FBloomIntensity)]);
@@ -970,6 +982,7 @@ var
   Sp: TD3Speaker;
   Info: TD3LightInfo;
   Parts: TStringArray;
+  M4: TMatrix4;
   WeaponObj: Boolean;
   SL: TD3ScriptLight;
 
@@ -1305,6 +1318,25 @@ begin
           begin
             God := FieldInt(1) <> 0;
             NoTarget := FieldInt(2) <> 0;
+          end;
+        'lbind':
+          begin
+            Parts := Field(5).Split([' ']);
+            if Length(Parts) = 16 then
+            begin
+              for C := 0 to 15 do
+                M4.Data[C div 4, C mod 4] := LoadFloat(Parts[C]);
+              AddLightBinding(FMap.FindLight(Name), Field(2), LoadText(Field(3)), FieldInt(4) <> 0, M4, True);
+            end;
+          end;
+        'claw':
+          begin
+            I := ClawIndex(FMap.FindModelEntity(Name));
+            if I >= 0 then
+            begin
+              SetClawFingers(I, LoadFloat(Field(2)));
+              FClaws[I].Target := LoadFloat(Field(3));
+            end;
           end;
         'bloom':
           begin
