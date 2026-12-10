@@ -274,6 +274,12 @@ type
     FWalkJumpAt: Single;
     FWalkStuckSpots: String;
     FDvShift: TSFFloat;
+    { Resurrection of Evil's bloom (FullscreenFX_Bloom): the effect, its
+      intensity uniform and the intensity now (it moves 0.001 a frame
+      towards the player's, at 60 frames a second) }
+    FBloomEffect: TScreenEffectNode;
+    FBloomUniform: TSFFloat;
+    FBloomCurrent: Single;
     FBobSavedPos, FBobSavedDir, FBobSavedUp: TVector3;
     FPlayerEye, FPlayerDir: TVector3;
     FPlayerFov: Single;
@@ -525,6 +531,8 @@ type
     { knockback moves the camera (with collisions) }
     procedure ApplyKnockback(const SecondsPassed: Single);
     procedure CreateDoubleVision;
+    procedure CreateBloom;
+    procedure UpdateBloom(const SecondsPassed: Single);
     procedure SetFlashlight(const Value: Boolean);
     { the F key: Doom 3 BFG's mounted flashlight (TD3Game), or the view's }
     procedure ToggleFlashlight;
@@ -887,6 +895,7 @@ begin
     (Input_Crouch lowering the camera) does nothing, its key is read }
   WalkNavigation.CrouchHeight := 1;
   CreateDoubleVision;
+  CreateBloom;
   WalkNavigation.FallingEffect := False;
   if AutoTestPrefix <> '' then
   begin
@@ -2792,6 +2801,67 @@ begin
   MainViewport.AddScreenEffect(FDvEffect);
 end;
 
+procedure TViewPlay.CreateBloom;
+var
+  Part: TShaderPartNode;
+  Shader: TComposedShaderNode;
+begin
+  if FBloomEffect <> nil then
+    Exit;
+  { FullscreenFX_Bloom::HighQuality: 30 copies of the frame added over it,
+    copy n scaled about the center by 1 + n * intensity (intensity < 0:
+    magnified) and weighed 1 - n / 29, through textures/smf/bloom2/draw
+    (0.08 red and green, 0.1 blue, added) }
+  Part := TShaderPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents :=
+    'uniform float intensity;' + NL +
+    'void main (void)' + NL +
+    '{' + NL +
+    '  vec2 p = screenf_position();' + NL +
+    '  vec2 c = vec2(float(screen_width), float(screen_height)) * 0.5;' + NL +
+    '  vec3 sum = vec3(0.0);' + NL +
+    '  for (int i = 0; i < 30; i++)' + NL +
+    '  {' + NL +
+    '    float shift = 1.0 + float(i) * intensity;' + NL +
+    '    float alpha = 1.0 - float(i) / 29.0;' + NL +
+    '    sum += screenf_get_color(c + (p - c) * shift).rgb * alpha;' + NL +
+    '  }' + NL +
+    '  vec4 color = screenf_get_color(p);' + NL +
+    '  gl_FragColor = vec4(color.rgb + sum * vec3(0.08, 0.08, 0.1), color.a);' + NL +
+    '}';
+  Shader := TComposedShaderNode.Create;
+  Shader.SetParts([Part]);
+  FBloomUniform := TSFFloat.Create(Shader, True, 'intensity', 0);
+  Shader.AddCustomField(FBloomUniform);
+  FBloomEffect := TScreenEffectNode.Create;
+  FBloomEffect.SetShaders([Shader]);
+  FBloomEffect.Enabled := False;
+  MainViewport.AddScreenEffect(FBloomEffect);
+end;
+
+procedure TViewPlay.UpdateBloom(const SecondsPassed: Single);
+var
+  Step: Single;
+begin
+  if FBloomEffect = nil then
+    Exit;
+  FBloomEffect.Enabled := FGame.BloomEnabled;
+  if not FGame.BloomEnabled then
+    Exit;
+  { towards the player's intensity by 0.001 a frame (Doom 3 draws at 60
+    frames a second; here by the time, so slow frames get there as fast) }
+  Step := 0.06 * SecondsPassed;
+  if Abs(FGame.BloomIntensity - FBloomCurrent) <= Step then
+    FBloomCurrent := FGame.BloomIntensity
+  else
+  if FGame.BloomIntensity < FBloomCurrent then
+    FBloomCurrent := FBloomCurrent - Step
+  else
+    FBloomCurrent := FBloomCurrent + Step;
+  FBloomUniform.Send(FBloomCurrent);
+end;
+
 procedure TViewPlay.ApplyKnockback(const SecondsPassed: Single);
 var
   Move, NewPos: TVector3;
@@ -3929,6 +3999,20 @@ begin
   if Cmd = 'call' then
     FGame.RunScriptFunction(Trim(Args))
   else
+  if Cmd = 'bloom' then
+  begin
+    { bloom <0|1> [intensity]: Resurrection of Evil's bloom, like the
+      scripts' toggleBloom / setBloomParms }
+    Words := Trim(Args).Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if Length(Words) >= 1 then
+      FGame.BloomEnabled := Words[0] <> '0';
+    if Length(Words) >= 2 then
+      FGame.BloomIntensity := SysUtils.StrToFloatDef(Words[1], FGame.BloomIntensity, DefaultFormatSettings);
+    Console.Print(Format('Bloom %s (intensity %s, now %s)', [BoolToStr(FGame.BloomEnabled, 'on', 'off'),
+      FormatFloat('0.###', FGame.BloomIntensity), FormatFloat('0.###', FBloomCurrent)]));
+    WritelnLog('GameViewPlay', 'Bloom %s (intensity %s, now %s)', [BoolToStr(FGame.BloomEnabled, 'on', 'off'),
+      FormatFloat('0.###', FGame.BloomIntensity), FormatFloat('0.###', FBloomCurrent)]);
+  end else
   if Cmd = 'savegame' then
     SaveGame(Trim(Args))
   else
@@ -8153,6 +8237,7 @@ begin
   Hud.Stamina := FGame.StaminaPercent;
   Hud.Dead := FGame.PlayerDead;
   UpdateDamageView;
+  UpdateBloom(SecondsPassed);
   UpdateRemoteViews(SecondsPassed);
   if (XraySurfaceCount > 0) and (GetEnvironmentVariable('CD3_XRAY') <> '0') then
     FXrayShown := Map.UpdateXrayCopies

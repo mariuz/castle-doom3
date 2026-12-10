@@ -1334,6 +1334,10 @@ type
     { idPlayer's hiddenWeapon: the level's "no_Weapons", target_enableweapons
       ("disable"), the player's disableWeapon: lowered, no attacks }
     FWeaponsDisabled: Boolean;
+    { Resurrection of Evil's bloom (idPlayer::bloomEnabled, bloomSpeed,
+      bloomIntensity: the scripts' toggleBloom / setBloomParms) }
+    FBloomEnabled: Boolean;
+    FBloomSpeed, FBloomIntensity: Single;
     { a weapon to select after target_enableweapons (0.5 s later) }
     FSelectWeaponName: String;
     FSelectWeaponAt: Single;
@@ -1862,6 +1866,11 @@ type
     { idPlayerView::DoubleVision's shift (0..0.5 of the screen's width; 0:
       no double vision) }
     function DoubleVisionShift: Single;
+    { Resurrection of Evil's bloom (FullscreenFX_Bloom): on, and the
+      intensity it goes to (each of its 30 copies of the frame is scaled
+      by 1 + n * intensity about the center) }
+    property BloomEnabled: Boolean read FBloomEnabled write FBloomEnabled;
+    property BloomIntensity: Single read FBloomIntensity write FBloomIntensity;
     { The armor's screen effect (armorViewEffect) after armor took a hit:
       1 fading to 0 in 0.25 s }
     function ArmorPulse: Single;
@@ -3120,6 +3129,10 @@ begin
   for GlobalIndex := 0 to High(D3ShaderGlobals) do
     D3ShaderGlobals[GlobalIndex] := 0;
   FShaderGlobalSets := 0;
+  { idPlayer::Init: no bloom }
+  FBloomEnabled := False;
+  FBloomSpeed := 1;
+  FBloomIntensity := -0.01;
   FMountedFlashlight := (D3Fs <> nil) and D3Fs.IsBfg;
   FMountedLightOn := False;
   FMountedOnBeforeCinematic := False;
@@ -17061,6 +17074,19 @@ begin
       { idPlayer::Event_EnableWeapon / DisableWeapon / SelectWeapon }
       'enableWeapon': FWeaponsDisabled := False;
       'disableWeapon': FWeaponsDisabled := True;
+      { Resurrection of Evil's idPlayer::Event_ToggleBloom /
+        Event_SetBloomParms (erebus1's hell visions) }
+      'toggleBloom':
+        begin
+          FBloomEnabled := D3ValueToFloat(Args[0]) <> 0;
+          WritelnLog('Doom3World', 'Bloom %s (intensity %s)',
+            [BoolToStr(FBloomEnabled, 'on', 'off'), FormatFloat('0.###', FBloomIntensity)]);
+        end;
+      'setBloomParms':
+        begin
+          FBloomSpeed := D3ValueToFloat(Args[0]);
+          FBloomIntensity := D3ValueToFloat(Args[1]);
+        end;
       'selectWeapon':
         if WeaponSlot(D3ValueToString(Args[0])) >= 0 then
           SelectWeapon(WeaponSlot(D3ValueToString(Args[0])));

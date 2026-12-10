@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Resurrection of Evil's bloom** (FullscreenFX_Bloom): the scripts' `toggleBloom` / `setBloomParms` (erebus1's hell visions) switch a screen effect that adds 30 copies of the frame, each scaled about the center by `1 + n * intensity` and weighed `1 - n / 29`, at `textures/smf/bloom2/draw`'s 0.08 / 0.08 / 0.1; the intensity eases towards the script's by 0.06 a second like Doom 3's 0.001 a frame (`TViewPlay.CreateBloom` / `UpdateBloom`; saved as a `bloom` line). Console `bloom <0|1> [intensity]` (log `Bloom on (intensity -0.015, now ...)`); CI autotest `bloom`.
+
 - **Entities bound to an entity without a model ride with it** (`TD3Game.SpawnBindAnchors`: an empty scene carries its place; log `Bind anchors: 16 entities without a model ...` in erebus3): erebus3's and erebus4's death orbs have their blades bound to a `func_shaking` without a model, bound to a spinning origin, bound to the orb; the blades were bound to nothing and stayed where the map put them while the orbs and their hurt volumes flew back and forth. A bound `func_shaking` shakes in its master's frame (`ShakeBase`), and one without anything to shake can still be switched. Test level: `shaken_1` on `shaker_1` (room B, (400, 100, 200)).
 - Resurrection of Evil's script events `sys.rotateVector` (`D3RotateVector`: the vector times the angles' matrix) and `setDamageCap` (idActor::damageCap: a hit leaves the hunters and the Maledict at least that health until their next phase; saved with the monster); a spectrum light's `On` / `Off` (deltax's vision) is no longer reported as not supported. Console `ent <name>` also gives the entity's origin, and works on md5 model entities (an actor's chair).
 
