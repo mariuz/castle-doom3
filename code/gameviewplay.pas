@@ -378,6 +378,8 @@ type
       Doom 3 BFG's appended "savegame autosave" (console g_checkpoints 0
       turns it off) }
     FPendingAutosave: Boolean;
+    { the save's name for FPendingAutosave ('' = "autosave") }
+    FPendingAutosaveName: String;
     FCheckpoints: Boolean;
     { a saved game to restore once its map has spawned }
     FPendingRestore: String;
@@ -502,6 +504,9 @@ type
     procedure HandleCheckpoint(const Msg: String);
     procedure HandleEndLevel(const Msg: String);
     function SaveFileName(const AName: String): String;
+    { the map's name for players: its mapDef's "name" (def/*.def), else
+      the file's name }
+    function MapDisplayName(const AMapName: String): String;
     procedure OpenMenu;
     function RunBind(const Command: String): Boolean;
     procedure SaveShot(const FileName: String);
@@ -1494,8 +1499,13 @@ begin
 end;
 
 procedure TViewPlay.LoadLevel(const AMapName: String);
+var
+  LevelStart: Boolean;
 begin
   WritelnLog('GameViewPlay', 'Loading map "%s"', [AMapName]);
+  { reached from the level before or a new game (idSessionLocal::
+    MoveToNewMap), not the console's map / a load / a test: the autosave }
+  LevelStart := (FPendingRestore = '') and ((FCarryInfo <> '') or NewGame);
   Inc(FMapLoads);
   FProgramsAtLoad := InternalProgramsLinked;
   ProfileLogReads := False;
@@ -1573,6 +1583,14 @@ begin
       (GetEnvironmentVariable('CD3_DEVMAP') <> '0'));
   NewGame := False;
   FCarryInfo := '';
+  { dhewm3 autosaves at a level's start ("AutoSave: <the map's name>"; its
+    com_disableAutoSaves 0); Doom 3 BFG has its checkpoints instead }
+  if LevelStart and not Settings.Bool('com_disableautosaves', False) and
+     not ((D3Fs <> nil) and D3Fs.IsBfg) then
+  begin
+    FPendingAutosave := True;
+    FPendingAutosaveName := 'AutoSave: ' + MapDisplayName(AMapName);
+  end;
   if FPendingRestore <> '' then
   begin
     if not FGame.RestoreState(FPendingRestore) then
@@ -1687,6 +1705,43 @@ begin
 end;
 
 { Saved games: <user config>/saves/<name>.sav ("quick" without a name). }
+function TViewPlay.MapDisplayName(const AMapName: String): String;
+var
+  Files: TStringList;
+  I, P, E, Q1, Q2: Integer;
+  Text, Lower, Key: String;
+begin
+  Result := ExtractFileName(AMapName);
+  if D3Fs = nil then
+    Exit;
+  Key := 'mapdef ' + LowerCase(AMapName);
+  Files := D3Fs.FindFiles('def/', '.def');
+  try
+    for I := 0 to Files.Count - 1 do
+    begin
+      Text := D3Fs.ReadText(Files[I]);
+      Lower := LowerCase(Text);
+      P := Pos(Key, Lower);
+      { the whole name: not game/mars_city1 in game/mars_city10 }
+      while (P > 0) and (P + Length(Key) <= Length(Lower)) and
+        not (Lower[P + Length(Key)] in [' ', #9, #10, #13, '{']) do
+        P := Pos(Key, Lower, P + 1);
+      if P = 0 then
+        Continue;
+      E := Pos('}', Lower, P);
+      Q1 := Pos('"name"', Lower, P);
+      if (Q1 = 0) or ((E > 0) and (Q1 > E)) then
+        Continue;
+      Q1 := Pos('"', Text, Q1 + 6);
+      Q2 := Pos('"', Text, Q1 + 1);
+      if (Q1 > 0) and (Q2 > Q1 + 1) then
+        Exit(D3LangString(Copy(Text, Q1 + 1, Q2 - Q1 - 1)));
+    end;
+  finally
+    Files.Free;
+  end;
+end;
+
 function TViewPlay.SaveFileName(const AName: String): String;
 var
   N: String;
@@ -8270,7 +8325,13 @@ begin
   begin
     FPendingAutosave := False;
     if not FGame.PlayerDead then
-      SaveGame('autosave');
+    begin
+      if FPendingAutosaveName <> '' then
+        SaveGame(FPendingAutosaveName)
+      else
+        SaveGame('autosave');
+    end;
+    FPendingAutosaveName := '';
   end;
   if FPendingMap <> '' then
   begin

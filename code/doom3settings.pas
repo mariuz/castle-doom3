@@ -266,6 +266,8 @@ begin
   D('ui_autoswitch', '1');
   D('ui_name', 'Player');
   D('in_alwaysrun', '0');
+  { dhewm3's: 1 turns off the autosave at each level's start }
+  D('com_disableautosaves', '0');
   D('in_freelook', '1');
   D('m_pitch', '0.022');
   D('m_smooth', '1');
