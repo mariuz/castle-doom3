@@ -48,6 +48,9 @@ grep -q "Ladder: Player off the ladder's top" test_output/ladder.log || { echo "
 grep -qE "ladder_1.png.*eye [0-9.]+ 17[56][.0-9]* 16[34]" test_output/ladder.log || { echo "::error::after climbing the ladder the eye should be on the balcony (z 164)"; exit 1; }
 grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* 68" test_output/ladder.log || { echo "::error::backing down the ladder should end on room B's floor (eye z 68)"; exit 1; }
 if grep -q "Fall of" test_output/ladder.log; then echo "::error::climbing down a ladder is not a fall"; exit 1; fi
+run_test autosave testmap "W:1,O:endlevel,W:6,Q"
+[ "$(grep -c 'Game saved: .*autosave__' test_output/autosave.log)" = "1" ] || { echo "::error::only the level reached by the level's end should autosave (not the map started directly)"; exit 1; }
+grep -q "Game saved: .*autosave__test_level.sav" test_output/autosave.log || { echo "::error::the autosave should be named after the mapDef's name (AutoSave: Test Level)"; exit 1; }
 run_test door testmap "W:1,G:200 0 0,A:0,W:2.2,S,G:420 -250 0,A:20,F,W:0.4,S,Q"
 run_test fight testmap "W:1,O:notarget,G:400 -100 0,N:0,W:0.3,Y,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,S,W:3,S,Q"
 grep -q 'Ragdoll of blob_1: articulated figure "test_blob": 6 bodies, 5 constraints' test_output/fight.log || { echo "::error::the killed blob should fall as its articulated figure (af/test_creatures.af)"; exit 1; }

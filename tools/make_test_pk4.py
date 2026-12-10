@@ -6342,6 +6342,9 @@ def main():
     add('efxs/testmap.efx', EFX)
     add('materials/test.mtr', MATERIALS)
     add('def/test.def', DEFS)
+    # the map's name for players (Doom 3's def/maps.def): the autosave at a
+    # level's start is "AutoSave: Test Level"
+    add('def/test_maps.def', 'mapDef testmap {\n\t"name"\t\t"Test Level"\n\t"singleplayer"\t"1"\n}\n')
     add('sound/test.sndshd', SOUNDS)
     add('strings/english.lang', LANG)
     add('particles/test.prt', PARTICLES)
