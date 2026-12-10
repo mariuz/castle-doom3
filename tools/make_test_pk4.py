@@ -1881,6 +1881,9 @@ def cm_text():
     for n in ('trigger_name_1', 'trigger_noclient_1'):
         out.append(cm_model(n, box_quads((-16, -16, -20), (16, 16, 20), TRIGONCE),
                             [((-16, -16, -20), (16, 16, 20), 'trigger')]))
+    # trigger_touch_1 around moveable_barrel_1 (idTrigger_Touch)
+    out.append(cm_model('trigger_touch_1', box_quads((-24, -24, -20), (24, 24, 20), TRIGONCE),
+                        [((-24, -24, -20), (24, 24, 20), 'trigger')]))
     return '\n'.join(out) + '\n'
 
 
@@ -2104,6 +2107,10 @@ def map_text():
          'origin': '520 -330 200', 'entityname': 'blob_1', 'wait': '-1'},
         {'classname': 'trigger_once', 'name': 'trigger_noclient_1', 'model': 'trigger_noclient_1',
          'origin': '600 -330 200', 'noClient': '1'},
+        # a trigger_touch around moveable_barrel_1, off until activated: then
+        # it calls test_touched with what is in it (alphalabs3's crane chute)
+        {'classname': 'trigger_touch', 'name': 'trigger_touch_1', 'model': 'trigger_touch_1',
+         'origin': '470 40 20', 'call': 'test_touched'},
         {'classname': 'trigger_fade', 'name': 'trigger_fade_out', 'origin': '340 -340 150',
          'fadeColor': '0 0 0 1', 'fadeTime': '0.3'},
         {'classname': 'trigger_relay', 'name': 'trigger_relay_cin', 'origin': '360 -340 150',
@@ -5263,6 +5270,7 @@ DOOM_MAIN_SCRIPT = """// Castle Doom 3 test level: the events and defines testma
 
 #define UP      -1
 #define DOWN    -2
+#define MASK_SOLID  1
 #define YAW     1
 
 #define ANIMCHANNEL_ALL     0
@@ -5284,6 +5292,8 @@ scriptEvent void    waitFor( entity mover );
 scriptEvent void    waitFrame();
 scriptEvent void    print( string text );
 scriptEvent void    trigger( entity ent );
+scriptEvent float   trace( vector start, vector end, vector mins, vector maxs, float contents_mask, entity passEntity );
+scriptEvent entity  getTraceEntity();
 scriptEvent void    setSpawnArg( string key, string value );
 scriptEvent entity  spawn( string classname );
 scriptEvent void    setOrigin( vector origin );
@@ -5660,6 +5670,31 @@ void test_bind_trigger_joint() {
 
 void test_unbind_trigger() {
     $trigger_flashlight_1.unbind();
+}
+
+// trigger_touch_1's function: what touches it, then it goes off
+void test_touched( entity touching ) {
+    sys.print( "touched by " + touching.getName() + "\n" );
+    sys.trigger( $trigger_touch_1 );
+}
+
+// sys.trace down onto crate_1: the crate, and through it (its pass entity)
+// the floor
+void test_trace() {
+    entity hit;
+    sys.trace( '128 -160 110', '128 -160 -50', '0 0 0', '0 0 0', MASK_SOLID, $null_entity );
+    hit = sys.getTraceEntity();
+    sys.print( "trace hits " + hit.getName() + "\n" );
+    sys.trace( '128 -160 110', '128 -160 -50', '0 0 0', '0 0 0', MASK_SOLID, $crate_1 );
+    hit = sys.getTraceEntity();
+    if ( hit == $world ) {
+        sys.print( "trace past crate_1 hits the world\n" );
+    }
+    sys.trace( '-160 -100 100', '-160 -100 -50', '0 0 0', '0 0 0', MASK_SOLID, $null_entity );
+    hit = sys.getTraceEntity();
+    if ( hit == $world ) {
+        sys.print( "trace hits the world\n" );
+    }
 }
 
 // a mover a script spawns (comm1's pipes): crate_1's .proc model, moved

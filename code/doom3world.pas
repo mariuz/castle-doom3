@@ -325,7 +325,9 @@ type
     From, ToVolume, Start, Time: Single;
   end;
 
-  TD3TriggerKind = (tkOnce, tkMultiple, tkHurt);
+  { tkTouch: idTrigger_Touch (on or off, each frame calls its function
+    with every entity in it) }
+  TD3TriggerKind = (tkOnce, tkMultiple, tkHurt, tkTouch);
 
   { A trigger volume touched by the player (idTrigger_Multiple,
     idTrigger_Hurt; trigger_once is a trigger_multiple firing once). }
@@ -354,6 +356,8 @@ type
     NextTime: Single;
     { "triggerFirst": touching does nothing until it was activated once. }
     WaitingForActivation: Boolean;
+    { a trigger_touch logged its first touch }
+    Logged: Boolean;
     { "noTouch": only activation fires it. }
     NoTouch: Boolean;
     { trigger_once already fired, or trigger_hurt switched off ("on" "0"). }
@@ -1000,6 +1004,21 @@ type
       Master: TCastleTransform;
       MasterStart, LastMaster, Matrix0: TMatrix4;
       Location0: TVector3;
+      { bound to a joint of the master's md5 model (bindToJoint: alphalabs3's
+        crane_light on the claw), oriented or only placed by it }
+      MasterName: String;
+      JointModel: TD3ModelEntity;
+      Joint: String;
+      Oriented: Boolean;
+    end;
+    { idAFEntity_ClawFourFingers (alphalabs3's crane): the four fingers'
+      hinges (claw1..claw4 of its articulated figure) steered towards an
+      angle at 0.5 degrees a game tic (setFingerAngle, stopFingers) }
+    FClaws: array of record
+      Model: TD3ModelEntity;
+      Joints: array[0..3] of Integer;
+      Axes: array[0..3] of TVector3;
+      Angle, Target: Single;
     end;
     { other entities without a scene bound to a mover (func_activator,
       targets...): where they are is the master's movement since the bind
@@ -1223,6 +1242,7 @@ type
     { sys.trace's last result; sys.setSpawnArg's arguments }
     FTraceFraction: Single;
     FTraceEnd, FTraceNormal: TVector3;
+    FTraceEntity: Integer;
     FSpawnArgs: TStringList;
     { func_fx entities a script spawned with "start": they play at the
       next update, where the script has put them by then }
@@ -1391,6 +1411,12 @@ type
     function SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
     procedure BuildSpawnedEntity(const Other: TD3MapEntity; const Restoring: Boolean);
     function NameOfTransform(const T: TCastleTransform): String;
+    { sys.trace's ray: the first hit that isn't Pass's entity or bound to
+      it (idClip::Translation's passEntity and its team), with the entity
+      it belongs to (0: none, the world's handle for the map's own
+      surfaces) }
+    function ScriptTrace(const Start, Stop: TVector3; const Pass: Integer;
+      out Fraction: Single; out Normal: TVector3; out Entity: Integer): Boolean;
     procedure ActivatePhantom(const M: TD3MiscEntity);
     procedure UpdatePhantom(const M: TD3MiscEntity);
     procedure UpdateParticles;
@@ -1451,6 +1477,10 @@ type
     procedure ActivateTargetsNow(const E: TD3MapEntity);
     procedure Unsupported(const What: String);
     procedure UpdateTriggers(const AFeet: TVector3);
+    { idTrigger_Touch::TouchEntities: every entity in an enabled
+      trigger_touch fires its targets and runs its "call" function with
+      that entity (alphalabs3's crane chute removes what falls in) }
+    procedure UpdateTouchTriggers(const Feet: TVector3);
     procedure UpdateFlashlightTriggers(const Eye: TVector3);
     procedure SpawnBindings;
     procedure SpreadLocations;
@@ -1559,6 +1589,16 @@ type
     procedure UpdateBindings;
     procedure SpawnBindAnchors;
     procedure UpdateLightBindings;
+    { a light riding with Master (a joint of its model when JointName isn't
+      empty), from MasterStart: the master's matrix when the light was
+      where the map puts it }
+    procedure AddLightBinding(const Light: Integer; const MasterName, JointName: String;
+      const Oriented: Boolean; const MasterStart: TMatrix4; const UseMasterStart: Boolean);
+    function LightMasterMatrix(const I: Integer): TMatrix4;
+    { the claw of an idAFEntity_ClawFourFingers model entity (-1: not one) }
+    function ClawIndex(const Model: TD3ModelEntity): Integer;
+    procedure SetClawFingers(const Claw: Integer; const Angle: Single);
+    procedure UpdateClaws(const SecondsPassed: Single);
     { A trigger volume's "bind" (the map's key, a script's bind event):
       it rides with Master from where the two are now; nil unbinds it
       (the volume stays). False when the entity has no trigger volume. }
@@ -3181,6 +3221,7 @@ begin
   FPending.Clear;
   FBindings.Clear;
   FLightBindings := nil;
+  FClaws := nil;
   FPointBindings := nil;
   FCounts.Clear;
   FRelayNext.Clear;
@@ -7879,7 +7920,7 @@ begin
         SpawnSpeaker(E)
       else
       if (Cls = 'trigger_once') or (Cls = 'trigger_multiple') or (Cls = 'trigger_hurt') or
-         (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') then
+         (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') or (Cls = 'trigger_touch') then
         SpawnTrigger(E)
       else
       if E.Value('spawnclass') = 'idCombatNode' then
@@ -8030,6 +8071,12 @@ begin
   if SameText(E.ClassName_, 'trigger_hurt') then
     T.Kind := tkHurt
   else
+  if SameText(E.ClassName_, 'trigger_touch') then
+  begin
+    { idTrigger_Touch::Spawn: off unless "start_on" }
+    T.Kind := tkTouch;
+    T.Disabled := not E.BoolValue('start_on', False);
+  end else
     T.Kind := tkMultiple;
   if T.Kind = tkHurt then
   begin
@@ -8487,7 +8534,7 @@ begin
   end;
 
   if (Cls = 'trigger_once') or (Cls = 'trigger_multiple') or (Cls = 'trigger_hurt') or
-     (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') then
+     (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') or (Cls = 'trigger_touch') then
   begin
     for Trig in FTriggers do
       if Trig.Entity = E then
@@ -8496,7 +8543,7 @@ begin
           it (the activator here is the player) }
         if (Trig.EntityName <> '') and (Trig.EntityName <> 'player1') then
           Exit;
-        if Trig.Kind = tkHurt then
+        if Trig.Kind in [tkHurt, tkTouch] then
           Trig.Disabled := not Trig.Disabled { switched on / off }
         else
         if Trig.WaitingForActivation then
@@ -8700,6 +8747,76 @@ begin
     Unsupported('activating ' + Cls);
 end;
 
+procedure TD3Game.UpdateTouchTriggers(const Feet: TVector3);
+var
+  T: TD3Trigger;
+  Touched: array of record
+    Trigger: TD3Trigger;
+    Handle: Integer;
+  end;
+  N, I: Integer;
+  Mov: TD3Moveable;
+  Mon: TD3Monster;
+  F: TD3ScriptFunction;
+
+  procedure Add(const Trig: TD3Trigger; const Handle: Integer);
+  begin
+    if Handle = 0 then
+      Exit;
+    SetLength(Touched, N + 1);
+    Touched[N].Trigger := Trig;
+    Touched[N].Handle := Handle;
+    Inc(N);
+  end;
+
+begin
+  N := 0;
+  Touched := nil;
+  for T in FTriggers do
+    if (T.Kind = tkTouch) and not T.Disabled then
+    begin
+      if (not PlayerDead) and T.Touches(Box3D(
+        Feet - Vector3(PlayerRadius, 0, PlayerRadius),
+        Feet + Vector3(PlayerRadius, PlayerBodyHeight, PlayerRadius))) then
+        Add(T, PlayerHandle);
+      for Mov in FMoveables do
+        if (Mov.Brush <> nil) and (Mov.Brush.Scene <> nil) and Mov.Brush.Scene.Exists and
+           T.Touches(Mov.Brush.Scene.WorldBoundingBox) then
+          Add(T, EntityHandle(Mov.Brush.Entity));
+      for Mon in FMonsters do
+        if (Mon.State <> msDead) and Mon.Model.Holder.Exists and
+           T.Touches(Box3D(Mon.Position - Vector3(Mon.Radius, 0, Mon.Radius),
+             Mon.Position + Vector3(Mon.Radius, Mon.Height, Mon.Radius))) then
+          Add(T, EntityHandle(Mon.Model.Entity));
+    end;
+  { after the loops: the functions remove entities }
+  for I := 0 to N - 1 do
+  begin
+    T := Touched[I].Trigger;
+    if T.Disabled then
+      Continue;
+    if not T.Logged then
+    begin
+      T.Logged := True;
+      WritelnLog('Doom3World', 'Trigger %s touched by %s', [T.Entity.Name, ScriptEntityName(Touched[I].Handle)]);
+    end;
+    if T.Entity.HasKey('call') and (FScript <> nil) then
+    begin
+      { idThread::CallFunction( entity, function ): the entity is its
+        first parameter }
+      F := FScript.FindFunction(T.Entity.Value('call'));
+      if F <> nil then
+        FScript.StartThread(F, 0, [D3EntityValue(Touched[I].Handle)])
+      else
+        WritelnWarning('Doom3World', 'Script function "%s" (called by %s) not found',
+          [T.Entity.Value('call'), T.Entity.Name]);
+    end;
+    { (ActivateTargets would run the "call" again, without the entity) }
+    if T.Entity.HasKey('target') and not T.Entity.HasKey('call') then
+      ActivateTargets(T.Entity, 0);
+  end;
+end;
+
 procedure TD3Game.UpdateTriggers(const AFeet: TVector3);
 var
   Feet, Delta: TVector3;
@@ -8729,7 +8846,7 @@ begin
       Feet - Vector3(PlayerRadius, -1, PlayerRadius),
       Feet + Vector3(PlayerRadius, PlayerBodyHeight, PlayerRadius));
     for T in FTriggers do
-      if (not T.Disabled) and (not T.NoTouch) and (not T.WaitingForActivation) and
+      if (T.Kind <> tkTouch) and (not T.Disabled) and (not T.NoTouch) and (not T.WaitingForActivation) and
          (not T.Flashlight) and ((T.EntityName = '') or (T.EntityName = 'player1')) and
          (T.TouchClient or (T.Kind = tkHurt) or (T.EntityName <> '')) and
          (FTime >= T.NextTime) and T.Touches(PlayerBox) then
@@ -8768,7 +8885,7 @@ begin
   { triggers that other entities touch ("noClient", "anyTouch"): the
     monsters that moved }
   for T in FTriggers do
-    if T.TouchOther and (T.Kind <> tkHurt) and (T.EntityName = '') and (not T.Disabled) and
+    if T.TouchOther and not (T.Kind in [tkHurt, tkTouch]) and (T.EntityName = '') and (not T.Disabled) and
        (not T.NoTouch) and (not T.WaitingForActivation) and (not T.Flashlight) and (FTime >= T.NextTime) then
       for Mon in FMonsters do
         if (Mon.State <> msDead) and Mon.Moved and Mon.Model.Holder.Exists and not Mon.Model.Dormant and
@@ -8796,6 +8913,8 @@ begin
           T.NextTime := FTime + T.Wait;
           DamageMonster(Mon, T.Damage, T.DamageDefName, TVector3.Zero);
         end;
+
+  UpdateTouchTriggers(Feet);
 
   { delayed target firings; a bounded number per frame, so a loop of relays
     can't hang the game }
@@ -9130,6 +9249,7 @@ begin
     UpdateScriptMovers;
   UpdateAttachments;
   UpdateBindings;
+  UpdateClaws(SecondsPassed);
   UpdateLightBindings;
   UpdateMoverCrush;
   Part(1);
@@ -9558,6 +9678,102 @@ begin
     end;
   finally
     R.Free;
+  end;
+end;
+
+function TD3Game.ScriptTrace(const Start, Stop: TVector3; const Pass: Integer;
+  out Fraction: Single; out Normal: TVector3; out Entity: Integer): Boolean;
+var
+  PassName: String;
+
+  { the entity a hit transform belongs to ('' for the map's own surfaces) }
+  function OwnerName(const R: TRayCollision): String;
+  var
+    K: Integer;
+  begin
+    Result := '';
+    for K := 0 to R.Count - 1 do
+    begin
+      Result := NameOfTransform(R[K].Item);
+      if Result <> '' then
+        Exit;
+    end;
+  end;
+
+  { Name is the pass entity, or bound to it (through its masters) }
+  function Passed(const Name: String): Boolean;
+  var
+    T: TCastleTransform;
+    Bnd: TD3Binding;
+    Depth: Integer;
+  begin
+    Result := False;
+    if (PassName = '') or (Name = '') then
+      Exit;
+    T := TransformOf(Name);
+    for Depth := 0 to 16 do
+    begin
+      if T = nil then
+        Exit;
+      if SameText(NameOfTransform(T), PassName) then
+        Exit(True);
+      Bnd := FindBinding(T);
+      if Bnd = nil then
+        Exit;
+      T := Bnd.Parent;
+    end;
+  end;
+
+var
+  From, Dir, CgeDir: TVector3;
+  Len, Done: Single;
+  R: TRayCollision;
+  Node: TRayCollisionNode;
+  Name: String;
+  Steps: Integer;
+begin
+  Result := False;
+  Fraction := 1;
+  Normal := TVector3.Zero;
+  Entity := 0;
+  Dir := Stop - Start;
+  Len := Dir.Length;
+  if Len < 0.01 then
+    Exit;
+  PassName := ScriptEntityName(Pass);
+  CgeDir := D3ToCge(Dir / Len);
+  From := D3ToCge(Start);
+  Done := 0;
+  for Steps := 1 to 8 do
+  begin
+    R := MapRayCollision(From, CgeDir, Len - Done);
+    if R = nil then
+      Exit;
+    try
+      if R.Distance > Len - Done then
+        Exit;
+      Name := OwnerName(R);
+      if Passed(Name) then
+      begin
+        { on through it }
+        Done := Done + R.Distance + 0.5;
+        From := From + CgeDir * (R.Distance + 0.5);
+        if Done >= Len then
+          Exit;
+        Continue;
+      end;
+      Result := True;
+      Fraction := EnsureRange((Done + R.Distance) / Len, 0, 1);
+      if R.Info(Node) and (Node.Triangle <> nil) and (Node.Item <> nil) then
+        Normal := CgeToD3(Node.Item.LocalToWorldDirection(Node.Triangle^.SceneSpace.Normal)).Normalize;
+      if Name <> '' then
+        Entity := ScriptFindEntity(Name)
+      else
+        Entity := ScriptFindEntity('world');
+      Exit;
+    finally
+      R.Free;
+    end;
   end;
 end;
 
@@ -16259,15 +16475,10 @@ begin
     if (E.Value('bind') <> '') and (TransformOf(E.Name) = nil) and (FMap.FindLight(E.Name) >= 0) and
        (TransformOf(E.Value('bind')) <> nil) then
     begin
-      { a light riding with its master (idLight bound to a mover) }
-      N := Length(FLightBindings);
-      SetLength(FLightBindings, N + 1);
-      FLightBindings[N].Light := FMap.FindLight(E.Name);
-      FLightBindings[N].Master := TransformOf(E.Value('bind'));
-      FLightBindings[N].MasterStart := FLightBindings[N].Master.Transform;
-      FLightBindings[N].LastMaster := FLightBindings[N].MasterStart;
-      FLightBindings[N].Matrix0 := FMap.Light(FLightBindings[N].Light).Matrix;
-      FLightBindings[N].Location0 := FMap.Light(FLightBindings[N].Light).Location;
+      { a light riding with its master (idLight bound to a mover), at a
+        joint of its model with "bindToJoint" }
+      AddLightBinding(FMap.FindLight(E.Name), E.Value('bind'), E.Value('bindToJoint'),
+        E.BoolValue('bindOrientated', True), TMatrix4.Identity, False);
     end else
     if (E.Value('bind') <> '') and (TransformOf(E.Name) = nil) then
     begin
@@ -16346,6 +16557,150 @@ begin
     end;
 end;
 
+procedure TD3Game.AddLightBinding(const Light: Integer; const MasterName, JointName: String;
+  const Oriented: Boolean; const MasterStart: TMatrix4; const UseMasterStart: Boolean);
+var
+  I, N: Integer;
+  J: TMatrix4;
+  Model: TD3ModelEntity;
+begin
+  if (Light < 0) or (TransformOf(MasterName) = nil) then
+    Exit;
+  Model := nil;
+  if JointName <> '' then
+  begin
+    Model := FMap.FindModelEntity(MasterName);
+    if (Model = nil) or (Model.Instance = nil) or not Model.Instance.JointTransform(JointName, J) then
+      Exit;
+  end;
+  { bound again: the old binding goes }
+  N := -1;
+  for I := 0 to High(FLightBindings) do
+    if FLightBindings[I].Light = Light then
+      N := I;
+  if N < 0 then
+  begin
+    N := Length(FLightBindings);
+    SetLength(FLightBindings, N + 1);
+  end;
+  FLightBindings[N].Light := Light;
+  FLightBindings[N].Master := TransformOf(MasterName);
+  FLightBindings[N].MasterName := MasterName;
+  FLightBindings[N].JointModel := Model;
+  FLightBindings[N].Joint := JointName;
+  FLightBindings[N].Oriented := Oriented;
+  if UseMasterStart then
+    FLightBindings[N].MasterStart := MasterStart
+  else
+    FLightBindings[N].MasterStart := LightMasterMatrix(N);
+  { the light where the map puts it: the next update places it }
+  FLightBindings[N].Matrix0 := FMap.Light(Light).Matrix;
+  FLightBindings[N].Location0 := FMap.Light(Light).Location;
+  FLightBindings[N].LastMaster := FLightBindings[N].MasterStart;
+  if UseMasterStart then
+    FLightBindings[N].LastMaster.Data[3, 3] := 2;
+end;
+
+function TD3Game.LightMasterMatrix(const I: Integer): TMatrix4;
+var
+  Model: TD3ModelEntity;
+  J: TMatrix4;
+begin
+  Result := FLightBindings[I].Master.Transform;
+  Model := FLightBindings[I].JointModel;
+  if (Model = nil) or (Model.Instance = nil) or not Model.Instance.JointTransform(FLightBindings[I].Joint, J) then
+    Exit;
+  J := Model.Holder.Transform * Model.Instance.Scene.Transform * J;
+  if FLightBindings[I].Oriented then
+    Result := J
+  else
+    Result := TranslationMatrix(J.MultPoint(TVector3.Zero));
+end;
+
+function TD3Game.ClawIndex(const Model: TD3ModelEntity): Integer;
+var
+  I, K: Integer;
+  AFName: String;
+  Def: TStringList;
+  AF: TD3ArticulatedFigure;
+  C: TD3AFConstraint;
+  Defined: Boolean;
+begin
+  for I := 0 to High(FClaws) do
+    if FClaws[I].Model = Model then
+      Exit(I);
+  Result := -1;
+  if (Model = nil) or (Model.Instance = nil) then
+    Exit;
+  AFName := Model.Entity.Value('articulatedFigure');
+  if AFName = '' then
+  begin
+    Def := Decls.EntityDef(Model.Entity.ClassName_);
+    if (Def = nil) or (Def.Values['spawnclass'] <> 'idAFEntity_ClawFourFingers') then
+      Exit;
+    AFName := Def.Values['articulatedFigure'];
+  end;
+  AF := ArticulatedFigure(AFName);
+  if AF = nil then
+    Exit;
+  Result := Length(FClaws);
+  SetLength(FClaws, Result + 1);
+  FClaws[Result].Model := Model;
+  FClaws[Result].Angle := 0;
+  FClaws[Result].Target := 0;
+  { idAFEntity_ClawFourFingers' clawConstraintNames: hinges claw1..claw4,
+    turning their anchor joint about their axis }
+  for K := 0 to 3 do
+  begin
+    FClaws[Result].Joints[K] := -1;
+    FClaws[Result].Axes[K] := Vector3(1, 0, 0);
+    for C in AF.Constraints do
+      if SameText(C.Name, 'claw' + IntToStr(K + 1)) and (C.Kind = acHinge) and C.HasAnchor and
+         (C.Anchor.Kind = avJoint) then
+      begin
+        FClaws[Result].Joints[K] := Model.Instance.Model.JointIndex(C.Anchor.Joint1);
+        if C.HasAxis then
+          FClaws[Result].Axes[K] := C.Axis.Evaluate(Model.Instance.Model.Joints, Defined).Normalize;
+      end;
+  end;
+  WritelnLog('Doom3World', 'Claw %s: fingers on joints %d %d %d %d (%s)', [Model.Entity.Name,
+    FClaws[Result].Joints[0], FClaws[Result].Joints[1], FClaws[Result].Joints[2], FClaws[Result].Joints[3], AFName]);
+end;
+
+procedure TD3Game.SetClawFingers(const Claw: Integer; const Angle: Single);
+var
+  K: Integer;
+begin
+  FClaws[Claw].Angle := Angle;
+  for K := 0 to 3 do
+    if FClaws[Claw].Joints[K] >= 0 then
+      FClaws[Claw].Model.Instance.SetJointMod(FClaws[Claw].Joints[K],
+        { the hinge's angle grows against the axis here: -60 spreads the
+          fingers (the crane script's open claw), 20 closes them }
+        QuatFromAxisAngle(FClaws[Claw].Axes[K], -DegToRad(Angle)));
+end;
+
+procedure TD3Game.UpdateClaws(const SecondsPassed: Single);
+var
+  I: Integer;
+  Step: Single;
+begin
+  for I := 0 to High(FClaws) do
+    if FClaws[I].Angle <> FClaws[I].Target then
+    begin
+      { idAFConstraint_HingeSteering: at most 0.5 degrees a tic (60 a
+        second) }
+      Step := 30 * SecondsPassed;
+      if Abs(FClaws[I].Target - FClaws[I].Angle) <= Step then
+        SetClawFingers(I, FClaws[I].Target)
+      else
+      if FClaws[I].Target > FClaws[I].Angle then
+        SetClawFingers(I, FClaws[I].Angle + Step)
+      else
+        SetClawFingers(I, FClaws[I].Angle - Step);
+    end;
+end;
+
 procedure TD3Game.UpdateLightBindings;
 var
   T: TD3Trigger;
@@ -16354,7 +16709,7 @@ var
 begin
   for I := 0 to High(FLightBindings) do
   begin
-    M := FLightBindings[I].Master.Transform;
+    M := LightMasterMatrix(I);
     if TMatrix4.Equals(M, FLightBindings[I].LastMaster, 0.0001) then
       Continue;
     FLightBindings[I].LastMaster := M;
@@ -17407,6 +17762,21 @@ begin
   end else
 
   { binding }
+  if (N = 'bindToJoint') and (TransformOf(E.Name) = nil) and (FMap.FindLight(E.Name) >= 0) and
+     (HandleEntity(Args[0].E) <> nil) then
+    { a map light on a joint (alphalabs3's crane_light on the claw) }
+    AddLightBinding(FMap.FindLight(E.Name), HandleEntity(Args[0].E).Name, D3ValueToString(Args[1]),
+      D3ValueToFloat(Args[2]) <> 0, TMatrix4.Identity, False)
+  else
+  { idAFEntity_ClawFourFingers::Event_SetFingerAngle / Event_StopFingers }
+  if ((N = 'setFingerAngle') or (N = 'stopFingers')) and (ClawIndex(FMap.FindModelEntity(E.Name)) >= 0) then
+  begin
+    I := ClawIndex(FMap.FindModelEntity(E.Name));
+    if N = 'setFingerAngle' then
+      FClaws[I].Target := ArgF(0)
+    else
+      FClaws[I].Target := FClaws[I].Angle;
+  end else
   if N = 'bindToJoint' then
   begin
     { bindToJoint( master, joint, orientated ) }

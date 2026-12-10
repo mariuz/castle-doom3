@@ -72,6 +72,9 @@ type
     { how far body2 may bend from body1 (degrees; 0 = no limit): a cone's
       angle, a pyramid's larger angle, a hinge limit's width }
     LimitAngle: Single;
+    { a hinge's axis (model space; HasAxis false: none given) }
+    Axis: TD3AFVector;
+    HasAxis: Boolean;
   end;
 
   TD3ArticulatedFigure = class
@@ -491,6 +494,11 @@ begin
       begin
         C.Anchor := ValueToVector(Values[0]);
         C.HasAnchor := True;
+      end else
+      if (Key = 'axis') and (Values.Count > 0) then
+      begin
+        C.Axis := ValueToVector(Values[0]);
+        C.HasAxis := True;
       end else
       if Key = 'cone' then
         { cone ( axis ), angle }

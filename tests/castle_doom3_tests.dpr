@@ -1229,7 +1229,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(124, MapFile.Entities.Count, 'entity count');
+    CheckEquals(125, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -1531,7 +1531,7 @@ begin
   Cm := TD3CollisionFile.Create;
   try
     Check(Cm.LoadFromVfs('maps/testmap.cm'), 'load testmap.cm');
-    CheckEquals(21, Cm.ModelCount, 'cm models (world + 12 brush entities + 7 triggers + a force field)');
+    CheckEquals(22, Cm.ModelCount, 'cm models (world + 12 brush entities + 8 triggers + a force field)');
     CheckEquals(1234567890, Cm.Crc, 'cm crc');
     W := Cm.World;
     Check((W <> nil) and (W.Name = 'worldMap'), 'worldMap model');
@@ -3162,7 +3162,7 @@ begin
     Check(Map.LoadMap('testmap'), 'load testmap for triggers');
     Game := TD3Game.Create(Map);
     Game.Spawn;
-    CheckEquals(7, Game.Triggers.Count, 'seven trigger volumes (trigger_once_1, trigger_once_cin, trigger_hurt_1, trigger_flashlight_1, trigger_frame_1, trigger_name_1, trigger_noclient_1)');
+    CheckEquals(8, Game.Triggers.Count, 'eight trigger volumes (trigger_once_1, trigger_once_cin, trigger_hurt_1, trigger_flashlight_1, trigger_frame_1, trigger_name_1, trigger_noclient_1, trigger_touch_1)');
     if Game.Triggers.Count <> 2 then
       Exit;
     { the volume comes from the .cm model at the entity origin (330 0 56):
@@ -3475,7 +3475,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(58, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(60, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
