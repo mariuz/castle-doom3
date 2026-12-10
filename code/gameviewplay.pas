@@ -5570,6 +5570,19 @@ begin
         [Decls.DeclCount(dtMaterial), Decls.DeclCount(dtEntityDef), Decls.DeclCount(dtModel),
          Decls.DeclCount(dtSkin), Decls.DeclCount(dtSound)]));
   end else
+  if Cmd = 'push' then
+  begin
+    { "push <moveable> <vx vy vz> [<spin x y z>]": a moveable thrown that
+      fast (Doom 3 units a second; a spin in radians a second) }
+    Words := Args.Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if (Length(Words) < 4) or not FGame.PushMoveable(Words[0],
+      Vector3(StrToFloatDef(Words[1], 0), StrToFloatDef(Words[2], 0),
+        StrToFloatDef(Words[3], 0)),
+      Vector3(StrToFloatDef(Iff(Length(Words) > 4, Words[Min(4, High(Words))], '0'), 0),
+        StrToFloatDef(Iff(Length(Words) > 5, Words[Min(5, High(Words))], '0'), 0),
+        StrToFloatDef(Iff(Length(Words) > 6, Words[Min(6, High(Words))], '0'), 0))) then
+      Console.Print('push <moveable> <vx vy vz> [<spin x y z>]: no such moveable');
+  end else
   if (Cmd = 'r_brightness') or (Cmd = 'r_gamma') then
   begin
     { the color mapping over the whole window (GameDisplay's overlay):
