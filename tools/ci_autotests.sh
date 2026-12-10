@@ -48,6 +48,9 @@ grep -q "Ladder: Player off the ladder's top" test_output/ladder.log || { echo "
 grep -qE "ladder_1.png.*eye [0-9.]+ 17[56][.0-9]* 16[34]" test_output/ladder.log || { echo "::error::after climbing the ladder the eye should be on the balcony (z 164)"; exit 1; }
 grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* 68" test_output/ladder.log || { echo "::error::backing down the ladder should end on room B's floor (eye z 68)"; exit 1; }
 if grep -q "Fall of" test_output/ladder.log; then echo "::error::climbing down a ladder is not a fall"; exit 1; fi
+run_test gamma testmap "W:1,O:r_gamma 2,W:0.5,S,O:r_gamma 1,W:0.3,Q"
+grep -q "GameDisplay: Gamma 2: a shader over a copy of the frame" test_output/gamma.log || { echo "::error::r_gamma 2 should draw the gamma pass"; exit 1; }
+! grep -q "Gamma shader failed" test_output/gamma.log || { echo "::error::the gamma shader failed"; exit 1; }
 run_test autosave testmap "W:1,O:endlevel,W:6,Q"
 [ "$(grep -c 'Game saved: .*autosave__' test_output/autosave.log)" = "1" ] || { echo "::error::only the level reached by the level's end should autosave (not the map started directly)"; exit 1; }
 grep -q "Game saved: .*autosave__test_level.sav" test_output/autosave.log || { echo "::error::the autosave should be named after the mapDef's name (AutoSave: Test Level)"; exit 1; }

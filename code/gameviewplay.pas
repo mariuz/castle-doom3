@@ -5570,6 +5570,16 @@ begin
         [Decls.DeclCount(dtMaterial), Decls.DeclCount(dtEntityDef), Decls.DeclCount(dtModel),
          Decls.DeclCount(dtSkin), Decls.DeclCount(dtSound)]));
   end else
+  if (Cmd = 'r_brightness') or (Cmd = 'r_gamma') then
+  begin
+    { the color mapping over the whole window (GameDisplay's overlay):
+      each channel min(c * r_brightness, 1) ^ (1 / r_gamma), like Doom 3's
+      R_SetColorMappings }
+    if Args <> '' then
+      SetGuiCvar(Cmd, Args);
+    Console.Print(Format('r_brightness %s, r_gamma %s', [FormatFloat('0.##', SettingsBrightness), FormatFloat('0.##', SettingsGamma)]));
+    WritelnLog('GameViewPlay', 'r_brightness %s, r_gamma %s', [FormatFloat('0.##', SettingsBrightness), FormatFloat('0.##', SettingsGamma)]);
+  end else
   if Cmd = 'quit' then
     Application.Terminate
   else

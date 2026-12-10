@@ -279,6 +279,8 @@ begin
   D('r_customheight', '900');
   D('r_fullscreen', '0');
   D('r_brightness', '1');
+  { 1: none; above 1 brightens the darks (Doom 3's r_gamma, 0.5 to 3) }
+  D('r_gamma', '1');
   D('r_shadows', '1');
   D('r_skipbump', '0');
   D('image_anisotropy', '8');
