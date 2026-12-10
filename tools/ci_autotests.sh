@@ -42,6 +42,12 @@ run_test trace testmap "W:1,O:call test_trace,O:activate trigger_touch_1,W:1,Q"
 grep -q "Script: trace hits crate_1" test_output/trace.log || { echo "::error::sys.trace should hit crate_1 (getTraceEntity)"; exit 1; }
 grep -q "Script: trace past crate_1 hits the world" test_output/trace.log || { echo "::error::sys.trace should pass through its pass entity crate_1 to the floor"; exit 1; }
 grep -q "Script: touched by moveable_barrel_1" test_output/trace.log || { echo "::error::trigger_touch_1 should call test_touched with moveable_barrel_1"; exit 1; }
+run_test ladder testmap "W:1,O:god,O:notarget,G:620 176 0,A:0,W:1,GO:1 0 5 max=150,W:1,S,GO:-1 0 5 max=150,W:1,S,Q"
+grep -q "Ladder: Player on a ladder at" test_output/ladder.log || { echo "::error::the player should get on the ladder up the balcony's west face (textures/common/ladder)"; exit 1; }
+grep -q "Ladder: Player off the ladder's top" test_output/ladder.log || { echo "::error::the climb should end over the ladder's top"; exit 1; }
+grep -qE "ladder_1.png.*eye [0-9.]+ 17[56][.0-9]* 16[34]" test_output/ladder.log || { echo "::error::after climbing the ladder the eye should be on the balcony (z 164)"; exit 1; }
+grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* 68" test_output/ladder.log || { echo "::error::backing down the ladder should end on room B's floor (eye z 68)"; exit 1; }
+if grep -q "Fall of" test_output/ladder.log; then echo "::error::climbing down a ladder is not a fall"; exit 1; fi
 run_test door testmap "W:1,G:200 0 0,A:0,W:2.2,S,G:420 -250 0,A:20,F,W:0.4,S,Q"
 run_test fight testmap "W:1,O:notarget,G:400 -100 0,N:0,W:0.3,Y,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,S,W:3,S,Q"
 grep -q 'Ragdoll of blob_1: articulated figure "test_blob": 6 bodies, 5 constraints' test_output/fight.log || { echo "::error::the killed blob should fall as its articulated figure (af/test_creatures.af)"; exit 1; }

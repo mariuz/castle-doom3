@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Ladders can be climbed** (idPhysics_Player's `CheckLadder` / `LadderMove`; 20 of the 27 maps have them): a polygon of a `ladder` material (`textures/common/ladder`, the playerclip brush in front of a ladder) just ahead of the player's box (a unit on the floor walking forward, 48 off it; `TD3CollisionModel.LadderAhead`) turns gravity off, and the forward key climbs by the view's pitch (`0.9 * clamp((forward.z + 0.5) * 2.5, -1, 1) * speed`, at most 100 a second: level or up climbs, down more than about 25 degrees goes down; back reverses it, jump climbs too); the player sticks to the ladder (no move away from it), its box is kept out of the ladder's brush, and off the top, still climbing, it goes over the edge (`TViewPlay.UpdateLadder`, log `Ladder: Player on a ladder at ...`, `... off the ladder's top ...`). Climbing down isn't a fall. The on-foot route walk climbs a ladder in its way to a point higher up (before, it got stuck at ladders in 15 maps and was put ahead). Test map: a ladder up the balcony's west face in room B (x 712..720, y 160..192; `G:620 176 0,A:0,GO:1 0 5 max=150` climbs it), CI autotest `ladder`.
+
 ## 0.20.0
 
 alphalabs3's crane game can be finished, Resurrection of Evil's bloom and death orbs, CI in three parallel jobs.

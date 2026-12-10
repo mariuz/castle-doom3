@@ -95,6 +95,9 @@ type
     { noDamage (SURF_NODAMAGE, textures/common/cushion): no falling damage
       landing on it (idPlayer::CrashLand) }
     NoDamage: Boolean;
+    { ladder (SURF_LADDER, textures/common/ladder: a playerclip brush in
+      front of a ladder): the player climbs it (idPhysics_Player::CheckLadder) }
+    Ladder: Boolean;
     { A surface parameter that clears the solid contents (water, trigger,
       monsterclip, ikclip, aassolid... like Doom 3's clearSolid parms). }
     ClearsSolid: Boolean;
@@ -1827,6 +1830,9 @@ begin
       else
       if L = 'nodamage' then
         Result.NoDamage := True
+      else
+      if L = 'ladder' then
+        Result.Ladder := True
       else
       if L = 'playerclip' then
       begin

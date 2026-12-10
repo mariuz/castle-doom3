@@ -1474,6 +1474,8 @@ MIRROR = 'textures/test/mirror'
 BEAM = 'textures/test/beam'
 EYE = 'textures/test/eyeball'
 XRAY = 'textures/test/xray_window'
+# the drawn ladder on the balcony's west face (its clip brush, textures/common/ladder, is climbed)
+LADDER = 'textures/test/ladder'
 EXPAND = 'textures/test/expand'
 MOVE = 'textures/test/move'
 
@@ -1576,6 +1578,12 @@ for i in range(6):
     box(area1, {'*': METAL, '+z': FLOOR}, (x0, -128, 0), (x0 + 16, 128, 16 * (i + 1)),
         skip=('-z', '+x'))
 box(area1, {'*': METAL, '+z': FLOOR}, (720, -384, 0), (912, 384, 96), skip=('-z', '+x', '+y', '-y'))
+# a ladder up the balcony's west face (y 160..192): two rails and rungs
+# every 16, drawn only (the .cm has its ladder clip brush in front)
+for (y0, y1) in ((162, 166), (186, 190)):
+    box(area1, LADDER, (716, y0, 0), (720, y1, 96), skip=('+x', '-z'))
+for i in range(1, 6):
+    box(area1, LADDER, (716, 166, 16 * i - 2), (720, 186, 16 * i + 1), skip=('+x', '-y', '+y'))
 # pillars in room B
 for cy in (-256, 256):
     box(area1, METAL, (480, cy - 24, 0), (528, cy + 24, 288), skip=('-z', '+z'))
@@ -1822,13 +1830,18 @@ def cm_model(name, polygons, brushes=()):
 def cm_text():
     # (the mirror, the eye and the beam are decorations in front of the walls,
     # not in the collision model; the eye isn't made of quads)
-    world = list(quads_of(area0, skip=(GLOW, MIRROR, EYE))) + list(quads_of(area1, skip=(GLOW, BEAM, XRAY)))
+    world = list(quads_of(area0, skip=(GLOW, MIRROR, EYE))) + list(quads_of(area1, skip=(GLOW, BEAM, XRAY, LADDER)))
     # an invisible playerclip wall across the west of room A (y = 0, x -256..-120)
     clip_box = ((-256, -4, 0), (-120, 4, 192))
     world += box_quads(clip_box[0], clip_box[1], CLIP)
     # a monster clip strip the player walks through (x = -40, y -256..-80)
     world += box_quads((-44, -256, 0), (-36, -80, 192), MONSTER_CLIP)
     brushes = [(clip_box[0], clip_box[1], 'playerclip')]
+    # the ladder's clip brush in front of the balcony's west face (like
+    # Doom 3's: textures/common/ladder, playerclip; climbed facing east)
+    ladder_box = ((712, 160, 0), (720, 192, 96))
+    world += box_quads(ladder_box[0], ladder_box[1], 'textures/common/ladder')
+    brushes.append((ladder_box[0], ladder_box[1], 'playerclip'))
     # the solid brushes of the level (like dmap writes them): 16 unit walls
     # around both rooms, floors, ceilings, pillars and the balcony
     solids = [
@@ -2937,6 +2950,31 @@ textures/common/trigonce
 	qer_editorimage textures/test/metal_d.tga
 	noshadows
 	trigger
+}
+
+textures/common/ladder
+{
+	qer_editorimage textures/test/metal_d.tga
+	nonsolid
+	monsterclip
+	playerclip
+	noimpact
+	ladder
+	noshadows
+}
+
+textures/test/ladder
+{
+	qer_editorimage textures/test/metal_d.tga
+	{
+		blend diffusemap
+		map textures/test/metal_d.tga
+		rgb 0.6
+	}
+	{
+		blend bumpmap
+		map textures/test/metal_local.tga
+	}
 }
 
 textures/common/clip
