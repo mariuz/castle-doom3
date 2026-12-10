@@ -865,6 +865,8 @@ begin
     end;
 
     Add(['cheats', IntToStr(Ord(God)), IntToStr(Ord(NoTarget))]);
+    if FBloomEnabled or (FBloomIntensity <> -0.01) or (FBloomSpeed <> 1) then
+      Add(['bloom', IntToStr(Ord(FBloomEnabled)), SaveFloat(FBloomSpeed), SaveFloat(FBloomIntensity)]);
     Add(['sglobals', SaveFloat(D3ShaderGlobals[0]), SaveFloat(D3ShaderGlobals[1]),
       SaveFloat(D3ShaderGlobals[2]), SaveFloat(D3ShaderGlobals[3]), SaveFloat(D3ShaderGlobals[4]),
       SaveFloat(D3ShaderGlobals[5]), SaveFloat(D3ShaderGlobals[6]), SaveFloat(D3ShaderGlobals[7])]);
@@ -1303,6 +1305,12 @@ begin
           begin
             God := FieldInt(1) <> 0;
             NoTarget := FieldInt(2) <> 0;
+          end;
+        'bloom':
+          begin
+            FBloomEnabled := FieldInt(1) <> 0;
+            FBloomSpeed := LoadFloat(Field(2));
+            FBloomIntensity := LoadFloat(Field(3));
           end;
         'sglobals':
           for I := 0 to High(D3ShaderGlobals) do

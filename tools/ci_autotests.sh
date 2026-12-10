@@ -29,6 +29,14 @@ run_test() {
   fi
 }
 run_test start testmap "W:2,S,T:-45,S,Q"
+# Resurrection of Evil's bloom (FullscreenFX_Bloom, toggleBloom): 30 scaled copies of the frame added over it
+run_test bloom testmap "W:1,O:notarget,S,O:bloom 1 -0.015,W:1,S,O:bloom 0,W:0.3,S,Q"
+grep -q "Bloom on (intensity -0.015" test_output/bloom.log || { echo "::error::the bloom console command should switch the bloom on"; exit 1; }
+"$(command -v python3 || command -v python)" -c "
+from PIL import Image, ImageStat
+a, b = [ImageStat.Stat(Image.open('test_output/bloom_%d.png' % i).convert('L')).mean[0] for i in (1, 2)]
+assert b > a * 1.3, 'the bloom should brighten the view (%.1f -> %.1f)' % (a, b)
+" || { echo "::error::the bloom should brighten the view"; exit 1; }
 run_test door testmap "W:1,G:200 0 0,A:0,W:2.2,S,G:420 -250 0,A:20,F,W:0.4,S,Q"
 run_test fight testmap "W:1,O:notarget,G:400 -100 0,N:0,W:0.3,Y,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,X,W:0.4,S,W:3,S,Q"
 grep -q 'Ragdoll of blob_1: articulated figure "test_blob": 6 bodies, 5 constraints' test_output/fight.log || { echo "::error::the killed blob should fall as its articulated figure (af/test_creatures.af)"; exit 1; }
