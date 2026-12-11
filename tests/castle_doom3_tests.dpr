@@ -4446,7 +4446,7 @@ var
   Game: TD3Game;
   A, Flyer, Thrower: TD3Actor;
   M: TD3Monster;
-  Mov: TD3Moveable;
+  Mov, Other: TD3Moveable;
   StartRotation: TVector4;
   I, Health: Integer;
   Eye, Pos, Waypoint, Start, Allowed: TVector3;
@@ -4558,9 +4558,37 @@ begin
     Check(Abs(Allowed.X) < 0.6, 'not the move into it');
     Game.PlayerPushMoveables(D3ToCge(Vector3(5, 0, 0)), 1 / 60, Allowed);
     CheckNear(5, Allowed.X, 'walking away from it is free', 0.01);
-    Mov.Brush.Scene.Translation := Mov.Brush.Scene.Translation + D3ToCge(Start - Mov.Origin);
-    Mov.Velocity := TVector3.Zero;
     Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    { moveables hit each other: thrown along the balcony's shelf it knocks
+      barrel_exp_2 on, which knocks barrel_exp_1 on }
+    Game.SetEntityOrigin('moveable_barrel_1', Vector3(880, 60, 96));
+    for I := 1 to 20 do
+      Step(0.05);
+    Game.PushMoveable('moveable_barrel_1', Vector3(0, -500, 120), TVector3.Zero);
+    for I := 1 to 80 do
+      Step(0.05);
+    Check(Mov.Origin.Y > -5, 'the thrown barrel stops at the one it hits');
+    for Other in Game.Moveables do
+      if Other.Brush.Entity.Name = 'barrel_exp_2' then
+        Check(Other.Origin.Y < -25, 'the barrel it hits goes on')
+      else
+      if Other.Brush.Entity.Name = 'barrel_exp_1' then
+        Check(Other.Origin.Y < -62, 'and knocks the next one on');
+    { one put on another rests on it, and falls when that one goes }
+    Game.SetEntityOrigin('barrel_exp_1', Vector3(880, -60, 96));
+    Game.SetEntityOrigin('barrel_exp_2', Vector3(880, -20, 96));
+    Game.SetEntityOrigin('moveable_barrel_1', Vector3(880, -20, 180));
+    for I := 1 to 40 do
+      Step(0.05);
+    Check(Mov.AtRest, 'a barrel dropped on another rests');
+    CheckNear(140, Mov.Origin.Z, 'on top of it', 1);
+    Game.SetEntityOrigin('barrel_exp_2', Vector3(880, 40, 96));
+    for I := 1 to 40 do
+      Step(0.05);
+    CheckNear(96, Mov.Origin.Z, 'and falls when that one is taken away', 1);
+    Game.SetEntityOrigin('barrel_exp_2', Vector3(880, -20, 96));
+    Game.SetEntityOrigin('moveable_barrel_1', Start);
+    Mov.Brush.Scene.Rotation := StartRotation;
     for I := 1 to 20 do
       Step(0.05);
     Start := Mov.Origin;
