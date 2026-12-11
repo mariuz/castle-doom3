@@ -6501,6 +6501,7 @@ end;
 { sound item 6: a shader's random file, shakes, the path through portals }
 procedure TestSoundShakesAndPaths;
 var
+  FirstPortal: Integer;
   World: TCastleRootTransform;
   Map: TDoom3Map;
   Game: TD3Game;
@@ -6569,6 +6570,11 @@ begin
       Game.Update(0.05, Eye);
     Open := Game.SoundPathDistance(RoomB, Eye);
     CheckNear(Shut - 150, Open, 'open, the same path without the 150', 1);
+    { heard from the doorway's portal (ResolveOrigin's spatializedOrigin) }
+    Game.SoundPathDistance(RoomB, Eye, FirstPortal);
+    CheckEquals(Door1.Portals[0], FirstPortal, 'room B is heard through the door''s portal');
+    Game.SoundPathDistance(Eye + Vector3(10, 0, 0), Eye, FirstPortal);
+    CheckEquals(-1, FirstPortal, 'one area: no portal');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
