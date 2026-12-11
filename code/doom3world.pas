@@ -875,7 +875,7 @@ type
     { thrown by the player (the grabber): it hurts monsters until then }
     ThrownUntil: Single;
     { the player's last push of it was logged then }
-    PushLogTime: Single;
+    PushLogTime, BlockLogTime: Single;
     { its spin (Doom 3 world, radians a second; idPhysics_RigidBody's
       angular velocity): from off-center bounces and the floor's friction }
     AngVel: TVector3;
@@ -2514,7 +2514,11 @@ type
       Step (CGE world, this frame's walk), touches go along
       by that step (up to a wall) and get Doom 3's impulse (10 units a
       second ahead and up). Not the one it stands on. Returns their total mass (the walk slows by it). }
-    function PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single;
+    function PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single; overload;
+    { Allowed is the step a moveable that can't go on (a wall behind it)
+      leaves the player: it stops the move into its side }
+    function PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single;
+      out Allowed: TVector3): Single; overload;
     { console setorigin: a moveable, monster or character put there (Doom 3
       world, its feet / origin) }
     function SetEntityOrigin(const AName: String; const P: TVector3): Boolean;
@@ -2688,6 +2692,9 @@ var
   { the player pushes moveables it walks into (env CD3_PLAYER_PUSH=0 off);
     -1: not read yet }
   PlayerPush: Integer = -1;
+  { a moveable that can't go on stops the player; env CD3_PLAYER_PUSH_BLOCKS=0:
+    walked through }
+  PlayerPushBlocks: Integer = -1;
 
 implementation
 
@@ -5008,6 +5015,14 @@ begin
 end;
 
 function TD3Game.PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single;
+var
+  Allowed: TVector3;
+begin
+  Result := PlayerPushMoveables(Step, SecondsPassed, Allowed);
+end;
+
+function TD3Game.PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single;
+  out Allowed: TVector3): Single;
 const
   { the player's box is 32 wide; the eye's sphere stops a little before
     what it walks into }
@@ -5016,13 +5031,16 @@ const
 var
   M: TD3Moveable;
   It: TD3Item;
-  Feet, Dir, Move, C, H: TVector3;
-  Speed, Along, Reach, Height, Extent, Carry, HitDist: Single;
+  Feet, Dir, Move, Left, C, H: TVector3;
+  Speed, Along, Reach, Height, Extent, Carry, HitDist, GapX, GapY, Room: Single;
   IsItem, WasPickable: Boolean;
 begin
   Result := 0;
+  Allowed := Step;
   if PlayerPush < 0 then
     PlayerPush := Ord(GetEnvironmentVariable('CD3_PLAYER_PUSH') <> '0');
+  if PlayerPushBlocks < 0 then
+    PlayerPushBlocks := Ord(GetEnvironmentVariable('CD3_PLAYER_PUSH_BLOCKS') <> '0');
   if (PlayerPush = 0) or PlayerDead or (SecondsPassed <= 0) then
     Exit;
   Move := CgeToD3(Step);
@@ -5030,6 +5048,7 @@ begin
   if Move.Length < 0.001 then
     Exit;
   Dir := Move.Normalize;
+  Left := Move;
   Speed := Move.Length / SecondsPassed;
   Reach := HalfWidth + Skin + Move.Length;
   Feet := CgeToD3(PlayerFeet);
@@ -5079,6 +5098,31 @@ begin
     end;
     if Carry > 0 then
       M.Brush.Scene.Translation := M.Brush.Scene.Translation + D3ToCge(Dir * Carry);
+    { something stopped it: it stops the player's move into its nearest
+      side (moveables are solid to idPhysics_Player), the move along that
+      side goes on }
+    if (Carry < Move.Length - 0.01) and (PlayerPushBlocks <> 0) then
+    begin
+      GapX := Abs(C.X - Feet.X) - (H.X + HalfWidth + Skin);
+      GapY := Abs(C.Y - Feet.Y) - (H.Y + HalfWidth + Skin);
+      if GapX >= GapY then
+      begin
+        Room := Max(0, GapX) + Abs(Dir.X) * Carry;
+        if (Left.X * (C.X - Feet.X) > 0) and (Abs(Left.X) > Room) then
+          Left.X := Sign(Left.X) * Room;
+      end else
+      begin
+        Room := Max(0, GapY) + Abs(Dir.Y) * Carry;
+        if (Left.Y * (C.Y - Feet.Y) > 0) and (Abs(Left.Y) > Room) then
+          Left.Y := Sign(Left.Y) * Room;
+      end;
+      if FTime >= M.BlockLogTime then
+      begin
+        M.BlockLogTime := FTime + 3;
+        WritelnLog('Doom3World', 'Player stopped by %s at %.0f %.0f %.0f (it can''t go on)',
+          [M.Brush.Entity.Name, Feet.X, Feet.Y, Feet.Z]);
+      end;
+    end;
     Along := M.Velocity.X * Dir.X + M.Velocity.Y * Dir.Y;
     if Along < 10 then
       M.Velocity := M.Velocity + Dir * (10 - Along);
@@ -5094,6 +5138,9 @@ begin
         [M.Brush.Entity.Name, M.Mass, Speed]);
     end;
   end;
+  { Doom 3 (x, y) is the engine's (x, -z); the step's height stays }
+  Allowed.X := Left.X;
+  Allowed.Z := -Left.Y;
 end;
 
 function TD3Game.PushMoveable(const AName: String; const Velocity, Spin: TVector3): Boolean;

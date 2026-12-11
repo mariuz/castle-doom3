@@ -4449,7 +4449,7 @@ var
   Mov: TD3Moveable;
   StartRotation: TVector4;
   I, Health: Integer;
-  Eye, Pos, Waypoint, Start: TVector3;
+  Eye, Pos, Waypoint, Start, Allowed: TVector3;
   Route: TD3Route;
   RemoveMe: TRemoveType;
   InRoomA, Bounced: Boolean;
@@ -4544,6 +4544,25 @@ begin
       Step(0.05);
     Check(Mov.AtRest, 'the pushed barrel rests again');
     CheckNear(Start.Z, Mov.Origin.Z, 'upright on the floor', 1);
+    Start := Mov.Origin;
+    { against room B's west wall it can't go on: it stops the player's move
+      into it, the move along its side goes on }
+    Mov.Brush.Scene.Translation := Mov.Brush.Scene.Translation + D3ToCge(Vector3(290, 80, 0) - Mov.Origin);
+    Eye := D3ToCge(Vector3(330, 80, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.02);
+    Game.PlayerPushMoveables(D3ToCge(Vector3(-5, 0, 0)), 1 / 60, Allowed);
+    CheckNear(0, Allowed.Length, 'a barrel against a wall stops the player', 0.6);
+    CheckNear(290, Mov.Origin.X, 'the barrel stays at the wall', 0.6);
+    Game.PlayerPushMoveables(D3ToCge(Vector3(-5, 4, 0)), 1 / 60, Allowed);
+    CheckNear(-4, Allowed.Z, 'the move along the barrel''s side goes on', 0.01);
+    Check(Abs(Allowed.X) < 0.6, 'not the move into it');
+    Game.PlayerPushMoveables(D3ToCge(Vector3(5, 0, 0)), 1 / 60, Allowed);
+    CheckNear(5, Allowed.X, 'walking away from it is free', 0.01);
+    Mov.Brush.Scene.Translation := Mov.Brush.Scene.Translation + D3ToCge(Start - Mov.Origin);
+    Mov.Velocity := TVector3.Zero;
+    Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    for I := 1 to 20 do
+      Step(0.05);
     Start := Mov.Origin;
     Mov.Velocity := Vector3(0, 0, 400);
     Mov.AtRest := False;
