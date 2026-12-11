@@ -6502,6 +6502,7 @@ end;
 procedure TestSoundShakesAndPaths;
 var
   FirstPortal: Integer;
+  Heard: TVector3;
   World: TCastleRootTransform;
   Map: TDoom3Map;
   Game: TD3Game;
@@ -6575,6 +6576,13 @@ begin
     CheckEquals(Door1.Portals[0], FirstPortal, 'room B is heard through the door''s portal');
     Game.SoundPathDistance(Eye + Vector3(10, 0, 0), Eye, FirstPortal);
     CheckEquals(-1, FirstPortal, 'one area: no portal');
+    { any sound in room B plays from the portal's direction, as far away
+      as its way through the portals }
+    Heard := Game.ResolveSoundOrigin(RoomB, Eye, FirstPortal, Open);
+    CheckEquals(Door1.Portals[0], FirstPortal, 'resolved through the door''s portal');
+    CheckNear(Open, (Heard - Eye).Length, 'placed at the path''s distance', 1);
+    Heard := Game.ResolveSoundOrigin(Eye + Vector3(10, 0, 0), Eye, FirstPortal, Open);
+    CheckNear(10, (Heard - Eye).Length, 'one area: where it is', 0.01);
   finally
     FreeAndNil(Game);
     FreeAndNil(World);

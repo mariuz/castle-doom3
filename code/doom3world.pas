@@ -299,6 +299,18 @@ type
     function Center: TVector3;
   end;
 
+  { What a sound source that isn't a speaker sits on: heard through a
+    portal, the anchor is put in that portal's direction at the path's
+    distance (UpdateSoundAnchor). Under an entity's transform it rides
+    with it; Fixed, it is a place in the map (Home). }
+  TD3SoundAnchor = class(TCastleTransform)
+  public
+    Fixed: Boolean;
+    Home: TVector3;
+    HeardPortal: Integer;
+    SoundName: String;
+  end;
+
   TD3Speaker = class
     Entity: TD3MapEntity;
     Transform: TCastleTransform;
@@ -1086,6 +1098,7 @@ type
     { the listener's area's portal each portal's shortest way starts with }
     FSoundPortalFirst: array of Integer;
     FSoundPortalLogged: Integer;
+    FSoundAnchorLogged: Integer;
     FAreaPortals: array of array of Integer;
     FSoundDistListener: TVector3;
     FSoundDistTime: Single;
@@ -1502,6 +1515,10 @@ type
       they move into (delta1's reactor ring, alphalabs1's hydrocon) }
     procedure UpdateMoverCrush;
     procedure PlaceSpeaker(const S: TD3Speaker);
+    function NewSoundAnchor(const Master: TCastleTransform; const Home: TVector3;
+      const SoundName: String): TD3SoundAnchor;
+    function SoundSourceHome(const Source: TCastleSoundSource): TVector3;
+    procedure UpdateSoundAnchor(const Source: TCastleSoundSource);
     procedure OccludeSoundSource(const Source: TCastleSoundSource; const MaxDistance: Single;
       const Sound: TCastleSound = nil; const Speaker: TD3Speaker = nil);
     procedure UpdateSoundOcclusion;
@@ -1761,6 +1778,11 @@ type
       (idSoundWorldLocal::ResolveOrigin's spatializedOrigin is on it), -1
       in the listener's area or unheard }
     function SoundPathDistance(const Source, Listener: TVector3; out FirstPortal: Integer): Single; overload;
+    { Where a sound at Home plays from for the listener: Home, or through
+      portals the first portal's direction at the path's distance (Path,
+      MaxSingle when it can't be heard) }
+    function ResolveSoundOrigin(const Home, Listener: TVector3; out FirstPortal: Integer;
+      out Path: Single): TVector3;
     procedure UpdateSoundPortalDistances(const Listener: TVector3);
     { idAnimatedEntity::AddLocalDamageEffect: the wound's blood particles
       (smoke_wound_flesh) and a blood splat decal behind it (mtr_splat_flesh*);
@@ -3265,6 +3287,7 @@ begin
   FreeAndNil(FPreparedViewsHolder);
   FSoundDistValid := False;
   FSoundPortalLogged := 0;
+  FSoundAnchorLogged := 0;
   FAreaPortals := nil;
   FreeAndNil(FAas);
   FLocations := nil;
@@ -4015,43 +4038,49 @@ begin
       end;
 end;
 
-procedure TD3Game.PlaceSpeaker(const S: TD3Speaker);
+function TD3Game.ResolveSoundOrigin(const Home, Listener: TVector3; out FirstPortal: Integer;
+  out Path: Single): TVector3;
 var
-  Path, Near: Single;
-  First: Integer;
-  ToPortal, ToHome, Dir, Target: TVector3;
+  Near: Single;
+  ToPortal, ToHome, Dir: TVector3;
 begin
   if SoundPortalDirection < 0 then
     SoundPortalDirection := Ord(GetEnvironmentVariable('CD3_SOUND_PORTAL_DIRECTION') <> '0');
+  Result := Home;
+  Path := SoundPathDistance(Home, Listener, FirstPortal);
+  if (SoundPortalDirection <> 1) or (FirstPortal < 0) or (Path >= MaxSingle / 2) then
+  begin
+    FirstPortal := -1;
+    Exit;
+  end;
+  ToPortal := FMap.Portals.PortalCenter(FirstPortal) - Listener;
+  ToHome := Home - Listener;
+  { in the doorway the portal's direction means little: towards the
+    sound itself within 64 of the portal }
+  Near := EnsureRange(ToPortal.Length / 64, 0, 1);
+  if ToPortal.Length > 0.01 then
+    ToPortal := ToPortal.Normalize;
+  if ToHome.Length > 0.01 then
+    ToHome := ToHome.Normalize;
+  Dir := ToHome * (1 - Near) + ToPortal * Near;
+  if Dir.Length > 0.01 then
+    Result := Listener + Dir.Normalize * Path
+  else
+    FirstPortal := -1;
+end;
+
+procedure TD3Game.PlaceSpeaker(const S: TD3Speaker);
+var
+  Path: Single;
+  First: Integer;
+  Target: TVector3;
+begin
   if (S.Transform = nil) or (S.Source = nil) or not S.Source.Spatial then
     Exit;
   { moved by something else (a binding): that is where it is now }
   if not TVector3.PerfectlyEquals(S.Transform.Translation, S.Placed) then
     S.Home := S.Transform.Translation;
-  Target := S.Home;
-  First := -1;
-  if SoundPortalDirection = 1 then
-  begin
-    Path := SoundPathDistance(S.Home, FPlayerEye, First);
-    if (First >= 0) and (Path < MaxSingle / 2) then
-    begin
-      ToPortal := FMap.Portals.PortalCenter(First) - FPlayerEye;
-      ToHome := S.Home - FPlayerEye;
-      { in the doorway the portal's direction means little: towards the
-        speaker itself within 64 of the portal }
-      Near := EnsureRange(ToPortal.Length / 64, 0, 1);
-      if ToPortal.Length > 0.01 then
-        ToPortal := ToPortal.Normalize;
-      if ToHome.Length > 0.01 then
-        ToHome := ToHome.Normalize;
-      Dir := ToHome * (1 - Near) + ToPortal * Near;
-      if Dir.Length > 0.01 then
-        Target := FPlayerEye + Dir.Normalize * Path
-      else
-        First := -1;
-    end else
-      First := -1;
-  end;
+  Target := ResolveSoundOrigin(S.Home, FPlayerEye, First, Path);
   if (First >= 0) and (S.HeardPortal <> First) and (FSoundPortalLogged < 5) and
      (S.Source.Sound <> nil) then
   begin
@@ -4062,6 +4091,86 @@ begin
   S.HeardPortal := First;
   S.Transform.Translation := Target;
   S.Placed := Target;
+end;
+
+function TD3Game.NewSoundAnchor(const Master: TCastleTransform; const Home: TVector3;
+  const SoundName: String): TD3SoundAnchor;
+begin
+  if Master <> nil then
+  begin
+    { rides with the entity; freed with it }
+    Result := TD3SoundAnchor.Create(Master);
+    Master.Add(Result);
+  end else
+  begin
+    Result := TD3SoundAnchor.Create(nil);
+    Result.Fixed := True;
+    Result.Home := Home;
+    Result.Translation := Home;
+    FMap.Add(Result);
+    FSoundTransforms.Add(Result);
+  end;
+  Result.Pickable := False;
+  Result.Collides := False;
+  Result.HeardPortal := -1;
+  Result.SoundName := SoundName;
+end;
+
+function TD3Game.SoundSourceHome(const Source: TCastleSoundSource): TVector3;
+var
+  A: TD3SoundAnchor;
+begin
+  if Source.Parent is TD3SoundAnchor then
+  begin
+    A := TD3SoundAnchor(Source.Parent);
+    if A.Fixed or (A.Parent = nil) then
+      Result := A.Home
+    else
+      Result := A.Parent.WorldTranslation;
+  end else
+    Result := Source.Parent.WorldTranslation;
+end;
+
+procedure TD3Game.UpdateSoundAnchor(const Source: TCastleSoundSource);
+var
+  A: TD3SoundAnchor;
+  Home, Target, Local: TVector3;
+  First: Integer;
+  Path, Direct: Single;
+begin
+  if (Source = nil) or not (Source.Parent is TD3SoundAnchor) or not Source.Spatial then
+    Exit;
+  A := TD3SoundAnchor(Source.Parent);
+  if A.Parent = nil then
+    Exit;
+  Home := SoundSourceHome(Source);
+  Target := ResolveSoundOrigin(Home, FPlayerEye, First, Path);
+  if A.Fixed then
+    Local := Target
+  else
+  if First >= 0 then
+    Local := A.Parent.WorldToLocal(Target)
+  else
+    Local := TVector3.Zero;
+  if not TVector3.PerfectlyEquals(A.Translation, Local) then
+    A.Translation := Local;
+  if (First >= 0) and (A.HeardPortal <> First) and (FSoundAnchorLogged < 5) then
+  begin
+    Inc(FSoundAnchorLogged);
+    WritelnLog('Doom3World', 'Sound: %s is heard through portal %d (%.0f units by the portals, %.0f straight)',
+      [A.SoundName, First, Path, (Home - FPlayerEye).Length]);
+  end;
+  A.HeardPortal := First;
+  Direct := Max(1, (Home - FPlayerEye).Length);
+  if Path >= MaxSingle / 2 then
+    Source.Volume := 0
+  else
+  if First >= 0 then
+    { as far away as its way through the portals: the sound engine's
+      own falloff }
+    Source.Volume := 1
+  else
+    Source.Volume := EnsureRange(Direct / Max(Direct, Path), 0, 1);
 end;
 
 procedure TD3Game.OccludeSoundSource(const Source: TCastleSoundSource; const MaxDistance: Single;
@@ -4152,13 +4261,20 @@ begin
     end;
   end;
   for M in FMovers do
-    OccludeSoundSource(M.Sounds, 0);
+    UpdateSoundAnchor(M.Sounds);
   for Src in FSoundSources.Values do
-    OccludeSoundSource(Src, 0);
+    if Src.Parent is TD3SoundAnchor then
+      UpdateSoundAnchor(Src)
+    else
+      OccludeSoundSource(Src, 0);
   for T in FSoundTransforms do
   begin
     B := T.FindBehavior(TCastleSoundSource);
-    if B <> nil then
+    if B = nil then
+      Continue;
+    if T is TD3SoundAnchor then
+      UpdateSoundAnchor(TCastleSoundSource(B))
+    else
       OccludeSoundSource(TCastleSoundSource(B), 0);
   end;
 end;
@@ -4487,6 +4603,7 @@ procedure TD3Game.SpawnMover(const B: TD3BrushEntity);
 var
   E: TD3MapEntity;
   M: TD3Mover;
+  MoverAnchor: TD3SoundAnchor;
   Cls: String;
   MoveAngle: Single;
   Dir, Size: TVector3;
@@ -4543,9 +4660,10 @@ begin
     M.SoundClose := SoundFromShader(E.Value('snd_close'));
     if (M.SoundOpen <> nil) or (M.SoundClose <> nil) then
     begin
-      M.Sounds := TCastleSoundSource.Create(B.Scene);
+      MoverAnchor := NewSoundAnchor(B.Scene, TVector3.Zero, B.Entity.Name);
+      M.Sounds := TCastleSoundSource.Create(MoverAnchor);
       M.Sounds.Spatial := True;
-      B.Scene.AddBehavior(M.Sounds);
+      MoverAnchor.AddBehavior(M.Sounds);
     end;
     if FMap.Portals <> nil then
     begin
@@ -15328,13 +15446,12 @@ begin
   Snd := SoundFromShader(ShaderName);
   if Snd = nil then
     Exit;
-  { a transform kept with the script sounds' ones (freed with the map) }
-  T := TCastleTransform.Create(nil);
-  T.Translation := Position;
-  FMap.Add(T);
-  FSoundTransforms.Add(T);
+  { a transform kept with the script sounds' ones (freed with the map);
+    in another area it plays from the portal its sound comes through }
+  T := NewSoundAnchor(nil, Position, ShaderName);
   Source := TCastleSoundSource.Create(T);
   T.AddBehavior(Source);
+  UpdateSoundAnchor(Source);
   Playing := TCastlePlayingSoundSource.Create(nil);
   Playing.Sound := Snd;
   Playing.FreeOnStop := True;
@@ -16692,14 +16809,7 @@ begin
   if E = nil then
     Exit;
   { the sound follows the entity's scene, or stays at its origin }
-  T := TransformOf(E.Name);
-  if T = nil then
-  begin
-    T := TCastleTransform.Create(nil);
-    T.Translation := D3ToCge(E.Origin);
-    FMap.Add(T);
-    FSoundTransforms.Add(T);
-  end;
+  T := NewSoundAnchor(TransformOf(E.Name), D3ToCge(E.Origin), E.Name);
   Result := TCastleSoundSource.Create(T);
   T.AddBehavior(Result);
   FSoundSources.Add(Handle, Result);
@@ -16735,7 +16845,10 @@ begin
     FScriptSounds.AddOrSetValue(IntToStr(Handle) + ':' + IntToStr(Channel), Playing);
   Result := Snd.Duration;
   if Source.Parent <> nil then
-    NoteShakes(ShaderName, Source.Parent.WorldTranslation, Snd.Duration);
+  begin
+    NoteShakes(ShaderName, SoundSourceHome(Source), Snd.Duration);
+    UpdateSoundAnchor(Source);
+  end;
 end;
 
 procedure TD3Game.StopScriptSound(const Handle, Channel: Integer);
