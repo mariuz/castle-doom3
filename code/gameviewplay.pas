@@ -102,6 +102,11 @@ type
     FDvEffect: TScreenEffectNode;
     { walk navigation's MoveSpeed of the design (berserk multiplies it) }
     FBaseMoveSpeed: Single;
+    { idPhysics_Player's horizontal velocity (CGE world, units a second),
+      kept between frames (UpdatePlayerMomentum); where the eye was after the
+      last move (a jump from elsewhere, a teleport, forgets the velocity) }
+    FMomentumVel, FMomentumEye: TVector3;
+    FMomentumOn, FMomentumHas: Boolean;
     { the jump's height (JumpMaxHeight times PreferredHeight, which
       crouching changes) }
     FBaseJump: Single;
@@ -552,6 +557,11 @@ type
       surface just ahead, no gravity, and the forward key climbs by the
       view's pitch, at most 100 a second }
     procedure UpdateLadder(const SecondsPassed: Single);
+    { Doom 3's walking (idPhysics_Player's Friction, Accelerate, AirMove):
+      the movement keys accelerate the player (pm_accelerate 10, in the air
+      pm_airaccelerate 1), friction slows it (pm_friction 6, pm_stopspeed
+      100), instead of CGE's walk at once; console pm_momentum 0 off }
+    procedure UpdatePlayerMomentum(const SecondsPassed: Single);
     { knockback moves the camera (with collisions) }
     procedure ApplyKnockback(const SecondsPassed: Single);
     procedure CreateDoubleVision;
@@ -913,6 +923,7 @@ begin
     and has no falling camera effect (a landing dips the view instead) }
   WalkNavigation.GrowSpeed := 1000;
   FBaseMoveSpeed := WalkNavigation.MoveSpeed;
+  FMomentumOn := GetEnvironmentVariable('CD3_PLAYER_MOMENTUM') <> '0';
   FBaseSensH := WalkNavigation.MouseLookHorizontalSensitivity;
   FBaseSensV := WalkNavigation.MouseLookVerticalSensitivity;
   FBaseJump := WalkNavigation.JumpMaxHeight * WalkNavigation.PreferredHeight;
@@ -2977,6 +2988,132 @@ begin
     FGame.KnockbackBlocked;
 end;
 
+type
+  { CGE's navigation moves by Move (protected): its step ups, wall sliding,
+    climb height check and OnMoveAllowed }
+  TWalkNavigationMove = class(TCastleWalkNavigation);
+
+procedure TViewPlay.UpdatePlayerMomentum(const SecondsPassed: Single);
+const
+  { idPhysics_Player: pm_accelerate, pm_airaccelerate, pm_friction,
+    pm_stopspeed }
+  Accelerate = 10;
+  AirAccelerate = 1;
+  Friction = 6;
+  StopSpeed = 100;
+var
+  Fwd, Right, Wish, Before, Moved, Step: TVector3;
+  FMove, SMove, WishSpeed, Speed, Drop, NewSpeed, Current, Add, AccelSpeed, Accel, H: Single;
+  Slices, I: Integer;
+  OnGround: Boolean;
+begin
+  { only the player's own walking: not flying, climbing, in a cinematic,
+    dead, or with the console's keys }
+  if not FMomentumOn or FNoclip or FInCinematic or FGame.PlayerDead or
+     FGame.PlayerOnLadder or not WalkNavigation.Gravity or (SecondsPassed <= 0) then
+  begin
+    WalkNavigation.MoveHorizontalSpeed := 1;
+    FMomentumVel := TVector3.Zero;
+    FMomentumHas := False;
+    Exit;
+  end;
+  { CGE's keys move no more: this moves instead }
+  WalkNavigation.MoveHorizontalSpeed := 0;
+  { put somewhere else (a teleport, a load, a ride's carry): no velocity }
+  if FMomentumHas and (PointsDistance(FMomentumEye, Camera.Translation) > 48) then
+    FMomentumVel := TVector3.Zero;
+
+  FMove := 0;
+  SMove := 0;
+  if not Console.IsOpen then
+  begin
+    if WalkNavigation.Input_Forward.IsPressed(Container) then
+      FMove := FMove + 1;
+    if WalkNavigation.Input_Backward.IsPressed(Container) then
+      FMove := FMove - 1;
+    if WalkNavigation.Input_RightStrafe.IsPressed(Container) then
+      SMove := SMove + 1;
+    if WalkNavigation.Input_LeftStrafe.IsPressed(Container) then
+      SMove := SMove - 1;
+  end;
+  Fwd := Camera.Direction;
+  Fwd.Y := 0;
+  if Fwd.Length < 0.001 then
+    Fwd := Camera.Up * -Sign(Camera.Direction.Y);
+  Fwd.Y := 0;
+  Fwd := Fwd.Normalize;
+  Right := TVector3.CrossProduct(Fwd, Vector3(0, 1, 0));
+  Wish := Fwd * FMove + Right * SMove;
+  { idPhysics_Player::CmdScale: diagonal moves no faster }
+  WishSpeed := 0;
+  if not Wish.IsZero then
+  begin
+    Wish := Wish.Normalize;
+    WishSpeed := WalkNavigation.MoveSpeed;
+    if WalkNavigation.Input_Run.IsPressed(Container) then
+      WishSpeed := WishSpeed * WalkNavigation.RunMultiplier;
+  end;
+
+  OnGround := not WalkNavigation.IsJumping and not WalkNavigation.Falling;
+  { Doom 3's physics frames (60 a second): the same slide and start at any
+    frame rate (CI's 3 FPS frames would stop it dead in one) }
+  Slices := Max(1, Ceil(SecondsPassed * 60 - 0.001));
+  H := SecondsPassed / Slices;
+  Step := TVector3.Zero;
+  for I := 1 to Slices do
+  begin
+    { idPhysics_Player::Friction: on the ground only (pm_airfriction 0) }
+    if OnGround then
+    begin
+      Speed := FMomentumVel.Length;
+      if Speed < 1 then
+        FMomentumVel := TVector3.Zero
+      else
+      begin
+        Drop := Max(Speed, StopSpeed) * Friction * H;
+        NewSpeed := Max(0, Speed - Drop);
+        FMomentumVel := FMomentumVel * (NewSpeed / Speed);
+      end;
+    end;
+    { idPhysics_Player::Accelerate }
+    if WishSpeed > 0 then
+    begin
+      if OnGround then
+        Accel := Accelerate
+      else
+        Accel := AirAccelerate;
+      Current := TVector3.DotProduct(FMomentumVel, Wish);
+      Add := WishSpeed - Current;
+      if Add > 0 then
+      begin
+        AccelSpeed := Min(Accel * H * WishSpeed, Add);
+        FMomentumVel := FMomentumVel + Wish * AccelSpeed;
+      end;
+    end;
+    Step := Step + FMomentumVel * H;
+  end;
+
+  if not Step.IsZero then
+  begin
+    Before := Camera.Translation;
+    { the navigation's own move: its step ups, wall sliding, the move checks }
+    TWalkNavigationMove(WalkNavigation).Move(Step, False, True);
+    Moved := Camera.Translation - Before;
+    Moved.Y := 0;
+    { a wall took some of it (idPhysics_Player's ClipVelocity): what's left
+      is what it really moved, never more than before }
+    if Moved.Length < Step.Length * 0.99 then
+    begin
+      Speed := FMomentumVel.Length;
+      FMomentumVel := Moved / SecondsPassed;
+      if FMomentumVel.Length > Speed then
+        FMomentumVel := FMomentumVel.Normalize * Speed;
+    end;
+  end;
+  FMomentumEye := Camera.Translation;
+  FMomentumHas := True;
+end;
+
 procedure TViewPlay.UpdateCrouch(const SecondsPassed: Single);
 var
   OldHeight: Single;
@@ -4284,6 +4421,8 @@ begin
     P := CgeToD3(Camera.Translation - Vector3(0, FGame.EyeHeight, 0));
     Console.Print(Format('origin %.0f %.0f %.0f  yaw %.0f  area %d',
       [P.X, P.Y, P.Z, CameraYaw, Map.AreaAt(Camera.Translation)]));
+    WritelnLog('GameViewPlay', 'Position: origin %.1f %.1f %.1f, yaw %.0f, area %d',
+      [P.X, P.Y, P.Z, CameraYaw, Map.AreaAt(Camera.Translation)]);
   end else
   if Cmd = 'route' then
   begin
@@ -5569,6 +5708,15 @@ begin
       Console.Print(Format('%d materials, %d entityDefs, %d models, %d skins, %d sound shaders',
         [Decls.DeclCount(dtMaterial), Decls.DeclCount(dtEntityDef), Decls.DeclCount(dtModel),
          Decls.DeclCount(dtSkin), Decls.DeclCount(dtSound)]));
+  end else
+  if Cmd = 'pm_momentum' then
+  begin
+    { Doom 3's acceleration and friction for the player's walking (1), or
+      CGE's walk at once (0) }
+    if Args <> '' then
+      FMomentumOn := Args <> '0';
+    Console.Print('pm_momentum ' + IntToStr(Ord(FMomentumOn)));
+    WritelnLog('GameViewPlay', 'pm_momentum %d', [Ord(FMomentumOn)]);
   end else
   if Cmd = 'setorigin' then
   begin
@@ -8012,6 +8160,11 @@ begin
         FDemoGoCrouch := True;
       for I := 0 to High(FDemoHeld) do
         Container.Pressed.KeyDown(FDemoHeld[I], '');
+      { GO:x y seconds jump: a jump as the keys go down (the navigation jumps
+        on the key's press, like the route bot's) }
+      if (Length(Parts) > 3) and SameText(Parts[3], 'jump') and
+         (WalkNavigation.Input_Jump.Key1 <> keyNone) then
+        WalkNavigation.Press(InputKey(TVector2.Zero, WalkNavigation.Input_Jump.Key1, '', []));
       { this frame's time passed before the keys went down }
       Exit;
     end;
@@ -8501,6 +8654,7 @@ begin
   { thrown up by a knockback: its own arc, no navigation gravity }
   WalkNavigation.Gravity := not FNoclip and not FGame.KnockbackAirborne;
   UpdateLadder(SecondsPassed);
+  UpdatePlayerMomentum(SecondsPassed);
   UpdateFallSpeed(SecondsPassed);
   ApplyKnockback(SecondsPassed);
 
