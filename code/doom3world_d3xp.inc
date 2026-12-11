@@ -480,6 +480,7 @@ begin
       Exit(0);
     if not Held then
       Exit(1);
+    WakeMoveablesOn(Best);
     FGrabbed := Best;
     FGrabStart := FTime;
     WritelnLog('Doom3World', 'Grabber holds %s', [Best.Brush.Entity.Name]);

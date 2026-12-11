@@ -563,6 +563,9 @@ type
       surface just ahead, no gravity, and the forward key climbs by the
       view's pitch, at most 100 a second }
     procedure UpdateLadder(const SecondsPassed: Single);
+  private
+    { held up on a moveable's edge this frame: on the ground for the walk }
+    FOnMoveableEdge: Boolean;
     { Doom 3's walking (idPhysics_Player's Friction, Accelerate, AirMove):
       the movement keys accelerate the player (pm_accelerate 10, in the air
       pm_airaccelerate 1), friction slows it (pm_friction 6, pm_stopspeed
@@ -3098,7 +3101,7 @@ var
   Fwd, Right, Wish, Before, Moved, Step: TVector3;
   FMove, SMove, WishSpeed, Speed, Drop, NewSpeed, Current, Add, AccelSpeed, Accel, H: Single;
   PushedMass: Single;
-  PushStep: TVector3;
+  PushStep, EdgePos: TVector3;
   Slices, I: Integer;
   OnGround: Boolean;
 begin
@@ -3150,8 +3153,8 @@ begin
       WishSpeed := WishSpeed * WalkNavigation.RunMultiplier;
   end;
 
-  OnGround := not WalkNavigation.IsJumping and not WalkNavigation.Falling and
-    (FJumpVel <= 0);
+  OnGround := not WalkNavigation.IsJumping and
+    (not WalkNavigation.Falling or FOnMoveableEdge) and (FJumpVel <= 0);
   { Doom 3's physics frames (60 a second): the same slide and start at any
     frame rate (CI's 3 FPS frames would stop it dead in one) }
   Slices := Max(1, Ceil(SecondsPassed * 60 - 0.001));
@@ -3201,6 +3204,13 @@ begin
       FMomentumVel := FMomentumVel * (1 - EnsureRange(PushedMass - 20, 0, 1000) / 950);
     { the navigation's own move: its step ups, wall sliding, the move checks }
     TWalkNavigationMove(WalkNavigation).Move(Step, False, True);
+    { on a moveable's edge the navigation sees the floor far under the eye
+      and the moveable's top as too high a climb: the move itself, when
+      nothing is in the eye's way }
+    if FOnMoveableEdge and ((Camera.Translation - Before).Length < Step.Length * 0.5) and
+       Map.World.WorldMoveAllowed(Before, Before + Step, EdgePos,
+         True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False) then
+      Camera.Translation := EdgePos;
     Moved := Camera.Translation - Before;
     Moved.Y := 0;
     { a wall took some of it (idPhysics_Player's ClipVelocity): what's left
@@ -8586,7 +8596,7 @@ procedure TViewPlay.Update(const SecondsPassed: Single; var HandleInput: Boolean
 var
   Firing: Boolean;
   PartTimer: TTimerResult;
-  AlwaysRunScale: Single;
+  AlwaysRunScale, MoveableTop, FeetZ: Single;
 begin
   HangWatchBeat;
   inherited Update(SecondsPassed, HandleInput);
@@ -8756,6 +8766,21 @@ begin
   UpdateLadder(SecondsPassed);
   UpdatePlayerJump(SecondsPassed);
   UpdatePlayerMomentum(SecondsPassed);
+  { on a moveable's edge: the navigation's gravity asks only under the
+    eye, Doom 3's box stands on it }
+  FOnMoveableEdge := False;
+  if not FNoclip and (FJumpVel <= 0) and not FGame.PlayerOnLadder and
+     FGame.StoodMoveableTop(MoveableTop) then
+  begin
+    FeetZ := CgeToD3(Camera.Translation).Z - FGame.EyeHeight;
+    FOnMoveableEdge := FeetZ < MoveableTop + 0.5;
+    if FeetZ < MoveableTop then
+    begin
+      Camera.Translation := Camera.Translation + Vector3(0, MoveableTop - FeetZ, 0);
+      WalkNavigation.CancelFalling;
+      FFallTime := 0;
+    end;
+  end;
   UpdateFallSpeed(SecondsPassed);
   ApplyKnockback(SecondsPassed);
 

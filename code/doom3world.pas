@@ -876,6 +876,8 @@ type
     ThrownUntil: Single;
     { the player's last push of it was logged then }
     PushLogTime, BlockLogTime, HitLogTime: Single;
+    { the player's floor now (its scene collides) }
+    StoodOn: Boolean;
     { its spin (Doom 3 world, radians a second; idPhysics_RigidBody's
       angular velocity): from off-center bounces and the floor's friction }
     AngVel: TVector3;
@@ -2516,6 +2518,11 @@ type
       second ahead and up). Not the one it stands on. Returns their total mass (the walk slows by it). }
     { moveables at rest on M fall when it is pushed away }
     procedure WakeMoveablesOn(const M: TD3Moveable);
+    { a moveable under the player's feet is a floor (its scene collides
+      meanwhile); beside the body it is pushed, not solid }
+    procedure UpdateMoveableStanding;
+    { the top (Doom 3 z) of the highest moveable the player stands on }
+    function StoodMoveableTop(out Top: Single): Boolean;
     function PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single; overload;
     { Allowed is the step a moveable that can't go on (a wall behind it)
       leaves the player: it stops the move into its side }
@@ -2699,6 +2706,8 @@ var
   PlayerPushBlocks: Integer = -1;
   { moveables hit each other; env CD3_MOVEABLES_COLLIDE=0: they pass through }
   MoveablesCollide: Integer = -1;
+  { the player stands on moveables; env CD3_MOVEABLES_STAND=0: falls through }
+  MoveablesStand: Integer = -1;
 
 implementation
 
@@ -7521,6 +7530,74 @@ begin
   Steps := Max(1, Ceil(SecondsPassed / MaxStep));
   for I := 1 to Steps do
     UpdateMoveablesStep(SecondsPassed / Steps);
+  UpdateMoveableStanding;
+end;
+
+function TD3Game.StoodMoveableTop(out Top: Single): Boolean;
+var
+  M: TD3Moveable;
+  Z: Single;
+begin
+  Result := False;
+  Top := 0;
+  for M in FMoveables do
+    if M.StoodOn and (M.Brush.Scene <> nil) then
+    begin
+      Z := M.Center.Z + M.WorldHalfSize.Z;
+      if not Result or (Z > Top) then
+        Top := Z;
+      Result := True;
+    end;
+end;
+
+procedure TD3Game.UpdateMoveableStanding;
+const
+  HalfWidth = 16;
+var
+  M: TD3Moveable;
+  It: TD3Item;
+  Feet, C, H: TVector3;
+  Stand: Boolean;
+begin
+  if MoveablesStand < 0 then
+    MoveablesStand := Ord(GetEnvironmentVariable('CD3_MOVEABLES_STAND') <> '0');
+  if MoveablesStand = 0 then
+    Exit;
+  Feet := CgeToD3(PlayerFeet);
+  for M in FMoveables do
+  begin
+    if M.Brush.Scene = nil then
+      Continue;
+    Stand := False;
+    if not M.Brush.Hidden and (M <> FGrabbed) and not PlayerDead then
+    begin
+      C := M.Center;
+      H := M.WorldHalfSize;
+      { its top at or under the feet (a little into it: the landing's
+        frame), the feet's box over it }
+      Stand := (Feet.Z >= C.Z + H.Z - IfThen(M.StoodOn, 24, 4)) and (Feet.Z < C.Z + H.Z + 128) and
+        (Abs(C.X - Feet.X) < H.X + HalfWidth) and (Abs(C.Y - Feet.Y) < H.Y + HalfWidth);
+      if Stand and not M.StoodOn then
+      begin
+        for It in FItems do
+          if It.Moveable = M then
+            Stand := False;
+        if Stand and (FindBinding(M.Brush.Scene) <> nil) then
+          Stand := False;
+      end;
+    end;
+    if Stand <> M.StoodOn then
+    begin
+      M.StoodOn := Stand;
+      M.Brush.Scene.Collides := Stand;
+      if Stand and (FTime >= M.BlockLogTime) then
+      begin
+        M.BlockLogTime := FTime + 3;
+        WritelnLog('Doom3World', 'Player stands on %s (its top at %.0f)',
+          [M.Brush.Entity.Name, C.Z + H.Z]);
+      end;
+    end;
+  end;
 end;
 
 procedure TD3Game.TurnMoveable(const M: TD3Moveable; const Rot: TVector3);
