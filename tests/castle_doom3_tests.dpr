@@ -690,6 +690,48 @@ begin
   end;
 end;
 
+{ idAnimBlend's cross-fade: an anim played with blend frames starts from
+  the pose before it and reaches its own when the blend is over }
+procedure TestAnimBlend;
+var
+  Decl: TD3ModelDecl;
+  Md5: TD3Md5Model;
+  Blended, Plain: TD3Md5Instance;
+  IdleHead, A, B: TVector3;
+begin
+  Decl := Decls.ModelDecl('model_test_player');
+  Check(Decl <> nil, 'model_test_player');
+  if Decl = nil then
+    Exit;
+  Md5 := Md5Cache.Model(Decl.Mesh);
+  Blended := TD3Md5Instance.Create(Md5, Decl.Anims);
+  Plain := TD3Md5Instance.Create(Md5, Decl.Anims);
+  try
+    Check(Blended.PlayAnim('idle') and Plain.PlayAnim('idle'), 'idle');
+    Blended.Update(0.1);
+    Plain.Update(0.1);
+    Check(Blended.JointPosition('head', IdleHead), 'the idle head');
+    Check(Plain.JointPosition('head', A), 'the plain idle head');
+    Check(Blended.PlayAnim('crouch', True, 0.5) and Plain.PlayAnim('crouch', True), 'crouch');
+    CheckNear(0.5, Blended.BlendLeft, 'a blend of 0.5 s', 0.001);
+    CheckNear(0, Plain.BlendLeft, 'no blend without blend frames', 0.001);
+    Blended.Update(0.1);
+    Plain.Update(0.1);
+    Check(Blended.JointPosition('head', A) and Plain.JointPosition('head', B), 'heads after 0.1 s');
+    Check(PointsDistance(B, IdleHead) > 1, 'the crouch moves the head');
+    Check(PointsDistance(A, IdleHead) < PointsDistance(B, IdleHead) * 0.5,
+      'blending: the head still near its idle place (the old pose weighs 0.8)');
+    Blended.Update(0.5);
+    Plain.Update(0.5);
+    CheckNear(0, Blended.BlendLeft, 'the blend is over', 0.001);
+    Check(Blended.JointPosition('head', A) and Plain.JointPosition('head', B), 'heads after the blend');
+    CheckVectorNear(B, A, 'after the blend: the crouch''s own pose', 0.01);
+  finally
+    FreeAndNil(Blended);
+    FreeAndNil(Plain);
+  end;
+end;
+
 { idWindow::Trigger: onTrigger scripts with a window variable (the Mars City
   bio scanners: the first trigger opens the screen, the second scans) }
 procedure TestGuiTrigger;
@@ -10808,6 +10850,7 @@ begin
   TestRoq;
   TestBink;
   TestTorsoChannel;
+  TestAnimBlend;
   TestSyncedAnims;
   TestGuiTrigger;
   TestGuiWidgets;
