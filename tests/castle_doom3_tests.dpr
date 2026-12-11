@@ -4545,6 +4545,19 @@ begin
     Check(Mov.AtRest, 'the pushed barrel rests again');
     CheckNear(Start.Z, Mov.Origin.Z, 'upright on the floor', 1);
     Start := Mov.Origin;
+    { under the player's feet it is a floor: its scene collides meanwhile }
+    Eye := D3ToCge(Start + Vector3(10, 0, 44)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.02);
+    Check(Mov.StoodOn and Mov.Brush.Scene.Collides, 'a barrel under the feet is stood on');
+    Check(Game.StoodMoveableTop(MaxZ), 'the game knows its top');
+    CheckNear(Start.Z + 44, MaxZ, 'the barrel''s top', 0.5);
+    CheckNear(0, Game.PlayerPushMoveables(D3ToCge(Vector3(-5, 0, 0)), 1 / 60), 'the barrel stood on is not pushed', 0.01);
+    Eye := D3ToCge(Start + Vector3(10, 0, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.02);
+    Check(not Mov.StoodOn and not Mov.Brush.Scene.Collides, 'beside the body it is not a floor');
+    Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.02);
+    Mov.Brush.Scene.Translation := Mov.Brush.Scene.Translation + D3ToCge(Start - Mov.Origin);
     { against room B's west wall it can't go on: it stops the player's move
       into it, the move along its side goes on }
     Mov.Brush.Scene.Translation := Mov.Brush.Scene.Translation + D3ToCge(Vector3(290, 80, 0) - Mov.Origin);

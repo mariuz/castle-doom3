@@ -1057,7 +1057,10 @@ begin
         { hidden before the radius damage, so it doesn't block it }
         M.Brush.SetHidden(True);
         if MoveableOf(E) <> nil then
+        begin
+          WakeMoveablesOn(MoveableOf(E));
           MoveableOf(E).AtRest := True;
+        end;
         WritelnLog('Doom3World', '%s explodes (%s)', [E.Name, E.Value('def_splash_damage', 'damage_explosion')]);
         SplashAt(Center, E.Value('def_splash_damage', 'damage_explosion'), E.Name, M);
         { idExplodingBarrel::ExplodingEffects }
