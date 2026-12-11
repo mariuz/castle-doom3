@@ -875,7 +875,7 @@ type
     { thrown by the player (the grabber): it hurts monsters until then }
     ThrownUntil: Single;
     { the player's last push of it was logged then }
-    PushLogTime, BlockLogTime: Single;
+    PushLogTime, BlockLogTime, HitLogTime: Single;
     { its spin (Doom 3 world, radians a second; idPhysics_RigidBody's
       angular velocity): from off-center bounces and the floor's friction }
     AngVel: TVector3;
@@ -2514,6 +2514,8 @@ type
       Step (CGE world, this frame's walk), touches go along
       by that step (up to a wall) and get Doom 3's impulse (10 units a
       second ahead and up). Not the one it stands on. Returns their total mass (the walk slows by it). }
+    { moveables at rest on M fall when it is pushed away }
+    procedure WakeMoveablesOn(const M: TD3Moveable);
     function PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single; overload;
     { Allowed is the step a moveable that can't go on (a wall behind it)
       leaves the player: it stops the move into its side }
@@ -2695,6 +2697,8 @@ var
   { a moveable that can't go on stops the player; env CD3_PLAYER_PUSH_BLOCKS=0:
     walked through }
   PlayerPushBlocks: Integer = -1;
+  { moveables hit each other; env CD3_MOVEABLES_COLLIDE=0: they pass through }
+  MoveablesCollide: Integer = -1;
 
 implementation
 
@@ -5014,6 +5018,27 @@ begin
   Result := False;
 end;
 
+procedure TD3Game.WakeMoveablesOn(const M: TD3Moveable);
+var
+  O: TD3Moveable;
+  C, H, OC, OH: TVector3;
+begin
+  C := M.Center;
+  H := M.WorldHalfSize;
+  for O in FMoveables do
+    if (O <> M) and O.AtRest and not O.Brush.Hidden and (O.Brush.Scene <> nil) then
+    begin
+      OC := O.Center;
+      OH := O.WorldHalfSize;
+      if (Abs(OC.Z - OH.Z - (C.Z + H.Z)) < 3) and (Abs(OC.X - C.X) < OH.X + H.X) and
+         (Abs(OC.Y - C.Y) < OH.Y + H.Y) then
+      begin
+        O.AtRest := False;
+        O.Settling := False;
+      end;
+    end;
+end;
+
 function TD3Game.PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single;
 var
   Allowed: TVector3;
@@ -5128,6 +5153,8 @@ begin
       M.Velocity := M.Velocity + Dir * (10 - Along);
     if M.Velocity.Z < 10 then
       M.Velocity.Z := 10;
+    if M.AtRest then
+      WakeMoveablesOn(M);
     M.AtRest := False;
     M.Settling := False;
     Result := Result + M.Mass;
@@ -7594,9 +7621,14 @@ var
   Len, Extent, HitDist, Speed, F, Radius, D, CornerDist: Single;
   Offset: TVector3;
   DamageDef: TStringList;
-  Damage, Axis, Corner: Integer;
+  Damage, Axis, Corner, A1, A2: Integer;
   WasPickable, OnFloor: Boolean;
+  O, HitOther: TD3Moveable;
+  OC, OH: TVector3;
+  Gap, Rel, Push, OtherSpeed: Single;
 begin
+  if MoveablesCollide < 0 then
+    MoveablesCollide := Ord(GetEnvironmentVariable('CD3_MOVEABLES_COLLIDE') <> '0');
   Feet := CgeToD3(PlayerFeet);
   for M in FMoveables do
   begin
@@ -7707,6 +7739,66 @@ begin
              (CornerDist < HitDist) then
             HitDist := CornerDist;
         end;
+        { another moveable's box in the way, no further than the world (the
+          rays hit its scene too; not one it already reaches into: maps
+          pile them up) }
+        HitOther := nil;
+        if (MoveablesCollide <> 0) and (M <> FGrabbed) then
+        begin
+          A1 := (Axis + 1) mod 3;
+          A2 := (Axis + 2) mod 3;
+          for O in FMoveables do
+          begin
+            if (O = M) or (O = FGrabbed) or O.Brush.Hidden or (O.Brush.Scene = nil) then
+              Continue;
+            OC := O.Center;
+            if Abs(OC.Data[Axis] - Center.Data[Axis]) > Abs(D) + Extent + 128 then
+              Continue;
+            OH := O.WorldHalfSize;
+            if (Abs(OC.Data[A1] - Center.Data[A1]) >= OH.Data[A1] + HalfW.Data[A1] - 0.5) or
+               (Abs(OC.Data[A2] - Center.Data[A2]) >= OH.Data[A2] + HalfW.Data[A2] - 0.5) then
+              Continue;
+            Gap := (OC.Data[Axis] - Center.Data[Axis]) * Dir.Data[Axis] - (Extent + OH.Data[Axis]);
+            if (Gap < -2) or (Gap > Abs(D)) or (Max(0, Gap) + Extent > HitDist + 2) then
+              Continue;
+            if FindBinding(O.Brush.Scene) <> nil then
+              Continue;
+            HitDist := Max(0, Gap) + Extent;
+            HitOther := O;
+          end;
+        end;
+        if (HitOther <> nil) and ((Axis <> 2) or (Dir.Z > 0)) then
+        begin
+          { the two exchange their speeds along the axis by their masses
+            (bounced by "bouncyness"); a slow touch only stops it }
+          D := Sign(D) * Max(0, HitDist - Extent);
+          OtherSpeed := 0;
+          if not HitOther.AtRest then
+            OtherSpeed := HitOther.Velocity.Data[Axis];
+          Rel := (M.Velocity.Data[Axis] - OtherSpeed) * Dir.Data[Axis];
+          if Rel > 20 then
+          begin
+            Push := (1 + M.Bounce) * Rel / (1 / Max(1, M.Mass) + 1 / Max(1, HitOther.Mass));
+            M.Velocity.Data[Axis] := M.Velocity.Data[Axis] - Dir.Data[Axis] * Push / Max(1, M.Mass);
+            if HitOther.AtRest then
+            begin
+              HitOther.Velocity := TVector3.Zero;
+              WakeMoveablesOn(HitOther);
+            end;
+            HitOther.Velocity.Data[Axis] := OtherSpeed + Dir.Data[Axis] * Push / Max(1, HitOther.Mass);
+            HitOther.AtRest := False;
+            HitOther.Settling := False;
+            if FTime >= M.HitLogTime then
+            begin
+              M.HitLogTime := FTime + 1;
+              WritelnLog('Doom3World', '%s hits %s (%.0f units a second, it goes on at %.0f)',
+                [M.Brush.Entity.Name, HitOther.Brush.Entity.Name, Rel,
+                 Abs(HitOther.Velocity.Data[Axis])]);
+            end;
+          end else
+          if Rel > 0 then
+            M.Velocity.Data[Axis] := OtherSpeed;
+        end else
         if HitDist <= Abs(D) + Extent then
         begin
           D := Sign(D) * Max(0, HitDist - Extent);
@@ -8542,6 +8634,7 @@ begin
   for M in FMoveables do
     if SameText(M.Brush.Entity.Name, AName) and (M.Brush.Scene <> nil) then
     begin
+      WakeMoveablesOn(M);
       M.Brush.Scene.Translation := D3ToCge(P);
       M.Velocity := TVector3.Zero;
       M.AngVel := TVector3.Zero;
