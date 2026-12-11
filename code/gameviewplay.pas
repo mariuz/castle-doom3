@@ -3098,6 +3098,7 @@ var
   Fwd, Right, Wish, Before, Moved, Step: TVector3;
   FMove, SMove, WishSpeed, Speed, Drop, NewSpeed, Current, Add, AccelSpeed, Accel, H: Single;
   PushedMass: Single;
+  PushStep: TVector3;
   Slices, I: Integer;
   OnGround: Boolean;
 begin
@@ -3194,7 +3195,8 @@ begin
     Before := Camera.Translation;
     { moveables in the way go along (idPhysics_Player::SlideMove): the walk
       slows by their mass }
-    PushedMass := FGame.PlayerPushMoveables(Step, SecondsPassed);
+    PushedMass := FGame.PlayerPushMoveables(Step, SecondsPassed, PushStep);
+    Step := PushStep;
     if PushedMass > 0 then
       FMomentumVel := FMomentumVel * (1 - EnsureRange(PushedMass - 20, 0, 1000) / 950);
     { the navigation's own move: its step ups, wall sliding, the move checks }
