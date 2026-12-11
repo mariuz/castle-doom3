@@ -5570,6 +5570,17 @@ begin
         [Decls.DeclCount(dtMaterial), Decls.DeclCount(dtEntityDef), Decls.DeclCount(dtModel),
          Decls.DeclCount(dtSkin), Decls.DeclCount(dtSound)]));
   end else
+  if Cmd = 'setorigin' then
+  begin
+    { "setorigin <entity> <x y z>": a moveable, monster or character put
+      there (Doom 3 world) }
+    Words := Args.Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if (Length(Words) < 4) or not FGame.SetEntityOrigin(Words[0],
+      Vector3(StrToFloatDef(Words[1], 0), StrToFloatDef(Words[2], 0), StrToFloatDef(Words[3], 0))) then
+      Console.Print('setorigin <moveable, monster or character> <x y z>: no such entity')
+    else
+      WritelnLog('GameViewPlay', '%s put at %s %s %s', [Words[0], Words[1], Words[2], Words[3]]);
+  end else
   if Cmd = 'push' then
   begin
     { "push <moveable> <vx vy vz> [<spin x y z>]": a moveable thrown that

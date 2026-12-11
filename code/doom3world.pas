@@ -262,6 +262,15 @@ type
       triggers yet) or hurt }
     Dormant: Boolean;
     Route: TD3Route;
+    { the obstacles it steered around, logged once each: |name|name| }
+    AvoidLogged: String;
+    { jammed (its steps over a second got it less than a quarter of their
+      length nearer its goal): it walks through obstacles until
+      AvoidOffUntil (game time). The second's start (AvoidWindowStart; 0:
+      none), its goal's distance then, the steps since. Over a second, not
+      a frame: swinging behind one, or across an area's edge where the
+      route's next point flips, it goes a unit nearer, then a unit back. }
+    AvoidOffUntil, AvoidWindowStart, AvoidWindowDistance, AvoidWindowSteps: Single;
     { a flying monster killed in the air falls (FallSpeed, units per
       second, CGE down) before it sinks }
     Falling: Boolean;
@@ -1684,6 +1693,12 @@ type
     function ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean;
       const KnownEnemy: Boolean = False): Boolean;
     function StepTowards(const From, Step: TVector3; const Radius, Height: Single): TVector3;
+    { idAI::FindPathAroundObstacles (Doom 3 world): the direction a monster
+      at Feet walking along Dir (flat, unit) takes past the living monsters,
+      characters and moveables in its way (Distance: how far its goal is),
+      and a Step along it cut so it doesn't walk into one; Mover: the monster }
+    function AvoidObstacles(const Mover: TD3Monster; const Feet, Dir: TVector3;
+      const Distance, Step, SecondsPassed: Single): TVector3;
     { a flying move (no floor following): each axis of Step that isn't
       blocked; Blocked when one was. CGE coordinates, From is the feet. }
     function FlyStep(const From, Step: TVector3; const Radius, Height: Single;
@@ -2454,6 +2469,9 @@ type
       second), optionally a spin (radians a second); False when no such
       moveable }
     function PushMoveable(const AName: String; const Velocity, Spin: TVector3): Boolean;
+    { console setorigin: a moveable, monster or character put there (Doom 3
+      world, its feet / origin) }
+    function SetEntityOrigin(const AName: String; const P: TVector3): Boolean;
     { idGameLocal::RadiusPush on the moveables (CGE world position) }
     procedure PushMoveablesInRadius(const Position: TVector3; const Radius, Push: Single);
     { Throw a moveable at Velocity (Doom 3), its damage on for 2.5 s
@@ -2623,6 +2641,12 @@ uses
   Doom3Files, Doom3VorbisSound, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
   Doom3AF, Doom3Images, Doom3LightEffects, Doom3Settings,
   CastleInternalSoundFile;
+
+var
+  { env CD3_AVOID_OBSTACLES=0: monsters walk into each other and moveables
+    (before 2026-12-11); -1 until read }
+  AvoidObstaclesOn: Integer = -1;
+
 
 const
   MonsterWalkSpeed = 90;
@@ -7909,6 +7933,223 @@ begin
   Result := NewPos;
 end;
 
+function TD3Game.AvoidObstacles(const Mover: TD3Monster; const Feet, Dir: TVector3;
+  const Distance, Step, SecondsPassed: Single): TVector3;
+type
+  TObstacle = record
+    Name: String;
+    Center: TVector3;
+    Radius: Single;
+  end;
+var
+  Obstacles: array of TObstacle;
+  Count: Integer;
+  R, H, Look, Along, Across, Best, Reach, D, Alpha, Side, Into, Moved: Single;
+  I, Nearest: Integer;
+  ToC, Steer, Next, N: TVector3;
+
+  procedure Add(const AName: String; const C: TVector3; const Rad, Bottom, Top: Single);
+  begin
+    { only what stands within its height and near enough to matter }
+    if (Top < Feet.Z + 4) or (Bottom > Feet.Z + H) then
+      Exit;
+    if Sqr(C.X - Feet.X) + Sqr(C.Y - Feet.Y) > Sqr(Look + R + Rad) then
+      Exit;
+    if Count = Length(Obstacles) then
+      SetLength(Obstacles, Count * 2 + 8);
+    Obstacles[Count].Name := AName;
+    Obstacles[Count].Center := Vector3(C.X, C.Y, 0);
+    Obstacles[Count].Radius := Rad;
+    Inc(Count);
+  end;
+
+  { Dir turned by Angle (radians, counterclockwise seen from above) }
+  function Turn(const V: TVector3; const Angle: Single): TVector3;
+  begin
+    Result := Vector3(V.X * Cos(Angle) - V.Y * Sin(Angle), V.X * Sin(Angle) + V.Y * Cos(Angle), 0);
+  end;
+
+  { clear of the world over a short way that way (monster clip too) }
+  function WayClear(const V: TVector3): Boolean;
+  var
+    From: TVector3;
+  begin
+    From := D3ToCge(Feet + Vector3(0, 0, H / 2));
+    Result := not MonsterSegmentCollision(From, From + D3ToCge(V * (R + 24)));
+  end;
+
+var
+  Mon: TD3Monster;
+  A: TD3Actor;
+  M: TD3Moveable;
+  P, HS, Pos: TVector3;
+begin
+  Result := Dir * Step;
+  if AvoidObstaclesOn < 0 then
+    AvoidObstaclesOn := Ord(GetEnvironmentVariable('CD3_AVOID_OBSTACLES') <> '0');
+  if (AvoidObstaclesOn = 0) or (Step <= 0) then
+    Exit;
+  { two monsters in a narrow way each blocked by the other: after a second
+    they walk through (as before obstacles counted), for a while }
+  if FTime < Mover.AvoidOffUntil then
+    Exit;
+  R := Mover.Radius;
+  H := Mover.Height;
+  { idAI looks a little ahead: about its size, never past its goal }
+  Look := Min(Max(R * 3, 48), Distance);
+  Count := 0;
+  { solid things: living monsters (corpses are CONTENTS_CORPSE, not in the
+    monsters' clip), characters, moveables }
+  for Mon in FMonsters do
+    if (Mon <> Mover) and (Mon.State <> msDead) and Mon.Model.Holder.Exists and
+       not Mon.Model.Hidden then
+    begin
+      P := CgeToD3(Mon.Position);
+      Add(Mon.Model.Entity.Name, P, Mon.Radius, P.Z, P.Z + Mon.Height);
+    end;
+  for A in FActors do
+    if (A.Monster = nil) and A.Model.Holder.Exists and not A.Model.Hidden then
+    begin
+      P := CgeToD3(A.Model.Holder.Translation);
+      Add(A.Model.Entity.Name, P, ActorRadius(A), P.Z, P.Z + ActorHeight(A));
+    end;
+  for M in FMoveables do
+    if not M.Brush.Hidden and (M.Brush.Scene <> nil) and M.Brush.Scene.Exists then
+    begin
+      P := M.Center;
+      HS := M.WorldHalfSize;
+      { the box's footprint as a circle a little inside its corners }
+      Add(M.Brush.Entity.Name, P, Max(HS.X, HS.Y), P.Z - HS.Z, P.Z + HS.Z);
+    end;
+  { jammed: a second of steps got it less than a quarter of their length
+    nearer its goal (the obstacles' or the walls' doing) }
+  if (Mover.AvoidWindowStart <= 0) or (FTime < Mover.AvoidWindowStart) or
+     (FTime - Mover.AvoidWindowStart > 3) then
+  begin
+    { a new second (also after a pause in its walking) }
+    Mover.AvoidWindowStart := FTime;
+    Mover.AvoidWindowDistance := Distance;
+    Mover.AvoidWindowSteps := 0;
+  end else
+  if FTime - Mover.AvoidWindowStart >= 1 then
+  begin
+    Moved := Mover.AvoidWindowDistance - Distance;
+    if Moved < Mover.AvoidWindowSteps * 0.25 then
+    begin
+      Mover.AvoidOffUntil := FTime + 1.5;
+      Mover.AvoidWindowStart := 0;
+      WritelnLog('Doom3World', '%s jammed by obstacles at %.0f %.0f %.0f: walks through them for 1.5 s',
+        [Mover.Model.Entity.Name, Feet.X, Feet.Y, Feet.Z]);
+      Exit;
+    end;
+    Mover.AvoidWindowStart := FTime;
+    Mover.AvoidWindowDistance := Distance;
+    Mover.AvoidWindowSteps := 0;
+  end;
+  Mover.AvoidWindowSteps := Mover.AvoidWindowSteps + Step;
+  if Count = 0 then
+    Exit;
+  { the nearest one across its way ahead }
+  Nearest := -1;
+  Best := MaxSingle;
+  for I := 0 to Count - 1 do
+  begin
+    ToC := Obstacles[I].Center - Vector3(Feet.X, Feet.Y, 0);
+    Along := TVector3.DotProduct(ToC, Dir);
+    Across := Abs(ToC.X * Dir.Y - ToC.Y * Dir.X);
+    Reach := R + Obstacles[I].Radius;
+    if (Along > 0) and (Along < Look + Obstacles[I].Radius) and (Across < Reach) and
+       (Along < Best) then
+    begin
+      Best := Along;
+      Nearest := I;
+    end;
+  end;
+  Steer := Dir;
+  if Nearest >= 0 then
+  begin
+    ToC := Obstacles[Nearest].Center - Vector3(Feet.X, Feet.Y, 0);
+    D := ToC.Length;
+    Reach := R + Obstacles[Nearest].Radius + 2;
+    { past it on the side it leaves more room on: towards the tangent of
+      the circle it must keep out of (the side of the wall-free way first) }
+    if D > Reach then
+      Alpha := ArcSin(Reach / D)
+    else
+      Alpha := Pi / 2;
+    Side := Sign(Dir.X * ToC.Y - Dir.Y * ToC.X);
+    if Side = 0 then
+      Side := 1;
+    { the obstacle is left of the way (Side > 0): pass it on the right }
+    Next := Turn(ToC.Normalize, -Side * Alpha);
+    if not WayClear(Next) then
+    begin
+      N := Turn(ToC.Normalize, Side * Alpha);
+      if WayClear(N) then
+        Next := N;
+    end;
+    { never more than a right angle off its way (it would turn back) }
+    if TVector3.DotProduct(Next, Dir) > -0.1 then
+      Steer := Next;
+    if System.Pos('|' + Obstacles[Nearest].Name + '|', Mover.AvoidLogged) = 0 then
+    begin
+      if Mover.AvoidLogged = '' then
+        Mover.AvoidLogged := '|';
+      Mover.AvoidLogged := Mover.AvoidLogged + Obstacles[Nearest].Name + '|';
+      WritelnLog('Doom3World', '%s steers around %s', [Mover.Model.Entity.Name, Obstacles[Nearest].Name]);
+    end;
+  end;
+  Result := Steer * Step;
+  { and never into one: the part of the step towards one it touches goes }
+  Pos := Vector3(Feet.X, Feet.Y, 0);
+  for I := 0 to Count - 1 do
+  begin
+    Reach := R + Obstacles[I].Radius;
+    N := Pos + Result - Obstacles[I].Center;
+    if N.Length >= Reach then
+      Continue;
+    N := Pos - Obstacles[I].Center;
+    if N.Length < 0.01 then
+      Continue;
+    N := N.Normalize;
+    Into := TVector3.DotProduct(Result, N);
+    if Into < 0 then
+      Result := Result - N * Into;
+  end;
+end;
+
+function TD3Game.SetEntityOrigin(const AName: String; const P: TVector3): Boolean;
+var
+  M: TD3Moveable;
+  Mon: TD3Monster;
+  A: TD3Actor;
+begin
+  Result := True;
+  for M in FMoveables do
+    if SameText(M.Brush.Entity.Name, AName) and (M.Brush.Scene <> nil) then
+    begin
+      M.Brush.Scene.Translation := D3ToCge(P);
+      M.Velocity := TVector3.Zero;
+      M.AngVel := TVector3.Zero;
+      M.AtRest := False;
+      M.Settling := False;
+      Exit;
+    end;
+  for Mon in FMonsters do
+    if SameText(Mon.Model.Entity.Name, AName) then
+    begin
+      Mon.Model.Holder.Translation := D3ToCge(P);
+      Exit;
+    end;
+  for A in FActors do
+    if SameText(A.Model.Entity.Name, AName) then
+    begin
+      A.Model.Holder.Translation := D3ToCge(P);
+      Exit;
+    end;
+  Result := False;
+end;
+
 function TD3Game.FlyStep(const From, Step: TVector3; const Radius, Height: Single;
   out Blocked: Boolean): TVector3;
 var
@@ -9395,7 +9636,10 @@ begin
         Step.Y := 0;
         if Step.Length < 0.5 then
           Step := ToPlayer;
-        Step := Step.Normalize * (MonsterWalkSpeed * SecondsPassed);
+        Step := Step.Normalize;
+        if not Step.IsZero then
+          Step := D3ToCge(AvoidObstacles(M, CgeToD3(M.Position), CgeToD3(Step),
+            Dist, MonsterWalkSpeed * SecondsPassed, SecondsPassed));
         if not Step.IsZero then
           SetMonsterYaw(M, RadToDeg(ArcTan2(-Step.Z, Step.X)));
         M.Model.Holder.Translation := StepTowards(M.Position, Step, M.Radius, M.Height);
@@ -11745,9 +11989,11 @@ begin
         A.IdealYaw := RadToDeg(ArcTan2(SteerDir.Y, SteerDir.X));
         SteerDir := SteerDir.Normalize;
         if A.Monster <> nil then
-          { monsters collide with the world }
+          { monsters collide with the world, and walk around each other
+            and moveables }
           Pos := CgeToD3(StepTowards(A.Model.Holder.Translation,
-            D3ToCge(SteerDir * Step), A.Monster.Radius, A.Monster.Height))
+            D3ToCge(AvoidObstacles(A.Monster, Pos, SteerDir, Dist, Step, SecondsPassed)),
+            A.Monster.Radius, A.Monster.Height))
         else
           Pos := Pos + SteerDir * Min(Step, Dist);
       end;

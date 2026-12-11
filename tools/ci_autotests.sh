@@ -50,6 +50,9 @@ grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* 68" test_output/ladder.log || 
 if grep -q "Fall of" test_output/ladder.log; then echo "::error::climbing down a ladder is not a fall"; exit 1; fi
 run_test spin testmap "W:1,O:god,O:notarget,O:push moveable_barrel_1 0 0 300 0 3 0,W:4,O:push moveable_barrel_1 0 0 0,W:0.1,Q"
 grep -q "moveable_barrel_1 tips over: at rest with its -x axis up" test_output/spin.log || { echo "::error::a barrel tossed up with a spin of 3 should land on its side (-x axis up)"; exit 1; }
+run_test avoid testmap "W:1,O:god,O:notarget,O:setorigin moveable_barrel_1 510 200 0,W:1,G:420 -250 0,O:activate blob_dodger_1,W:8,Q"
+grep -q "blob_dodger_1 steers around moveable_barrel_1" test_output/avoid.log || { echo "::error::blob_dodger_1 should steer around the barrel put in its way"; exit 1; }
+grep -q "Script: blob_dodger_1 at its combat node" test_output/avoid.log || { echo "::error::blob_dodger_1 should still reach its combat node past the barrel"; exit 1; }
 run_test gamma testmap "W:1,O:r_gamma 2,W:0.5,S,O:r_gamma 1,W:0.3,Q"
 grep -q "GameDisplay: Gamma 2: a shader over a copy of the frame" test_output/gamma.log || { echo "::error::r_gamma 2 should draw the gamma pass"; exit 1; }
 ! grep -q "Gamma shader failed" test_output/gamma.log || { echo "::error::the gamma shader failed"; exit 1; }
