@@ -874,6 +874,8 @@ type
     Mass: Single;
     { thrown by the player (the grabber): it hurts monsters until then }
     ThrownUntil: Single;
+    { the player's last push of it was logged then }
+    PushLogTime: Single;
     { its spin (Doom 3 world, radians a second; idPhysics_RigidBody's
       angular velocity): from off-center bounces and the floor's friction }
     AngVel: TVector3;
@@ -2507,6 +2509,12 @@ type
       second), optionally a spin (radians a second); False when no such
       moveable }
     function PushMoveable(const AName: String; const Velocity, Spin: TVector3): Boolean;
+    { The player walks into moveables (idPush::ClipTranslationalPush as
+      idPhysics_Player::SlideMove calls it): the ones its box, moved by
+      Step (CGE world, this frame's walk), touches go along
+      by that step (up to a wall) and get Doom 3's impulse (10 units a
+      second ahead and up). Not the one it stands on. Returns their total mass (the walk slows by it). }
+    function PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single;
     { console setorigin: a moveable, monster or character put there (Doom 3
       world, its feet / origin) }
     function SetEntityOrigin(const AName: String; const P: TVector3): Boolean;
@@ -2677,6 +2685,9 @@ var
     ResolveOrigin; env CD3_SOUND_PORTAL_DIRECTION=0: from where it is,
     through the wall, only quieter) }
   SoundPortalDirection: Integer = -1;
+  { the player pushes moveables it walks into (env CD3_PLAYER_PUSH=0 off);
+    -1: not read yet }
+  PlayerPush: Integer = -1;
 
 implementation
 
@@ -4994,6 +5005,95 @@ begin
       Exit(True);
     end;
   Result := False;
+end;
+
+function TD3Game.PlayerPushMoveables(const Step: TVector3; const SecondsPassed: Single): Single;
+const
+  { the player's box is 32 wide; the eye's sphere stops a little before
+    what it walks into }
+  HalfWidth = 16;
+  Skin = 6;
+var
+  M: TD3Moveable;
+  It: TD3Item;
+  Feet, Dir, Move, C, H: TVector3;
+  Speed, Along, Reach, Height, Extent, Carry, HitDist: Single;
+  IsItem, WasPickable: Boolean;
+begin
+  Result := 0;
+  if PlayerPush < 0 then
+    PlayerPush := Ord(GetEnvironmentVariable('CD3_PLAYER_PUSH') <> '0');
+  if (PlayerPush = 0) or PlayerDead or (SecondsPassed <= 0) then
+    Exit;
+  Move := CgeToD3(Step);
+  Move.Z := 0;
+  if Move.Length < 0.001 then
+    Exit;
+  Dir := Move.Normalize;
+  Speed := Move.Length / SecondsPassed;
+  Reach := HalfWidth + Skin + Move.Length;
+  Feet := CgeToD3(PlayerFeet);
+  Height := PlayerBodyHeight;
+  for M in FMoveables do
+  begin
+    if M.Brush.Hidden or (M.Brush.Scene = nil) or (M = FGrabbed) or
+       (FindBinding(M.Brush.Scene) <> nil) then
+      Continue;
+    { PUSHFL_ONLYMOVEABLE: not the moveable items }
+    IsItem := False;
+    for It in FItems do
+      if It.Moveable = M then
+      begin
+        IsItem := True;
+        Break;
+      end;
+    if IsItem then
+      Continue;
+    C := M.Center;
+    H := M.WorldHalfSize;
+    { beside the body's height }
+    if (C.Z - H.Z >= Feet.Z + Height) or (C.Z + H.Z <= Feet.Z + 1) then
+      Continue;
+    { PUSHFL_NOGROUNDENTITIES: stood on }
+    if (C.Z + H.Z <= Feet.Z + 18) and (Abs(C.X - Feet.X) < H.X + HalfWidth) and
+       (Abs(C.Y - Feet.Y) < H.Y + HalfWidth) then
+      Continue;
+    if (Abs(C.X - Feet.X) >= H.X + Reach) or (Abs(C.Y - Feet.Y) >= H.Y + Reach) then
+      Continue;
+    { ahead of the walk }
+    if (C.X - Feet.X) * Dir.X + (C.Y - Feet.Y) * Dir.Y <= 0 then
+      Continue;
+    { it goes along with the player (idPush moves it by the pusher's
+      move) up to what is in its way, plus the impulse: mass * 10 * (the
+      direction, z + 1); given its speed it would roll over the floor's
+      friction and tip }
+    Extent := Abs(Dir.X) * H.X + Abs(Dir.Y) * H.Y;
+    Carry := Move.Length;
+    WasPickable := M.Brush.Scene.Pickable;
+    M.Brush.Scene.Pickable := False;
+    try
+      if MapRay(D3ToCge(C), D3ToCge(Dir), Carry + Extent + 1, HitDist) then
+        Carry := Max(0, Min(Carry, HitDist - Extent - 0.5));
+    finally
+      M.Brush.Scene.Pickable := WasPickable;
+    end;
+    if Carry > 0 then
+      M.Brush.Scene.Translation := M.Brush.Scene.Translation + D3ToCge(Dir * Carry);
+    Along := M.Velocity.X * Dir.X + M.Velocity.Y * Dir.Y;
+    if Along < 10 then
+      M.Velocity := M.Velocity + Dir * (10 - Along);
+    if M.Velocity.Z < 10 then
+      M.Velocity.Z := 10;
+    M.AtRest := False;
+    M.Settling := False;
+    Result := Result + M.Mass;
+    if FTime >= M.PushLogTime then
+    begin
+      M.PushLogTime := FTime + 3;
+      WritelnLog('Doom3World', 'Player pushes %s (mass %.0f, %.0f units a second)',
+        [M.Brush.Entity.Name, M.Mass, Speed]);
+    end;
+  end;
 end;
 
 function TD3Game.PushMoveable(const AName: String; const Velocity, Spin: TVector3): Boolean;
