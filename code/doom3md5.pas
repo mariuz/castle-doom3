@@ -23,6 +23,13 @@ type
     Orientation: TQuaternion;
   end;
   TD3JointArray = array of TD3Joint;
+  { a joint's parent-relative place, without its name: the poses an anim
+    switch blends from }
+  TD3JointPlace = record
+    Position: TVector3;
+    Orientation: TQuaternion;
+  end;
+  TD3JointPlaceArray = array of TD3JointPlace;
 
   { A joint's transformation as rows of a 3 x 4 matrix (rotation and
     position), for skinning many vertexes. }
@@ -204,6 +211,13 @@ type
     FTorsoLoop: Boolean;
     FTorsoName: String;
     FTorsoPose: TD3JointArray;
+    { idAnimBlend's cross-fade: the last sampled parent-relative pose
+      (FHasLastLocal: up to date), and per channel the pose a switch blends
+      from, for how long (seconds left of total) }
+    FLastLocal: TD3JointPlaceArray;
+    FHasLastLocal: Boolean;
+    FBlendFrom, FTorsoBlendFrom: TD3JointPlaceArray;
+    FBlendLeft, FBlendTotal, FTorsoBlendLeft, FTorsoBlendTotal: Single;
     FLoop: Boolean;
     { the playing anims' synced files ("<anim>#1", "#2": nil none) and
       their weights (idAnimBlend::SetSyncedAnimWeight; X the first file) }
@@ -225,6 +239,8 @@ type
     { the material each MeshShapes' appearance shows (a skin to an invisible
       material only hides the shape, keeping its appearance) }
     FAppearanceMaterials: array of String;
+    procedure StartBlend(var From: TD3JointPlaceArray; var Left, Total: Single; const Seconds: Single);
+    procedure ApplyBlend(const From: TD3JointPlaceArray; const Left, Total: Single; const Torso: Boolean);
     procedure SetShown(const Value: Boolean);
     procedure SetSyncWeights(const Value: TVector3);
     procedure LoadSynced(const Resolved: String; var Sync: array of TD3Md5Anim);
@@ -304,7 +320,10 @@ type
     destructor Destroy; override;
     { Start an animation by name (from the model decl) or path. False when
       it doesn't exist. }
-    function PlayAnim(const AnimName: String; const Loop: Boolean = True): Boolean;
+    { BlendSeconds: cross-fade from the pose it had over that long (Doom 3's
+      blend frames, 24 a second; idAnimBlend::PlayAnim). }
+    function PlayAnim(const AnimName: String; const Loop: Boolean = True;
+      const BlendSeconds: Single = 0): Boolean;
     { idRenderModelOverlay::CreateOverlay: a decal material over the mesh
       triangles in a Size wide box around Center facing Normal (the scene's
       coordinates, the current pose); it moves with the mesh. The number of
@@ -324,7 +343,10 @@ type
     procedure SetTorsoChannel(const Spec: String);
     { An anim on the torso channel ('' stops it: the body's anim plays
       there again). False if there's no such anim or channel. }
-    function PlayTorsoAnim(const AnimName: String; const Loop: Boolean = True): Boolean;
+    function PlayTorsoAnim(const AnimName: String; const Loop: Boolean = True;
+      const BlendSeconds: Single = 0): Boolean;
+    { seconds of a cross-fade left on the body's channel (tests) }
+    function BlendLeft: Single;
     function TorsoAnimFinished: Boolean;
     property TorsoAnim: String read FTorsoName;
     { The weights of an anim's synced files (the decl lists several:
@@ -994,6 +1016,8 @@ var
   { env CD3_LAZY_POSES=0: hidden models sample all their joints every
     frame (before 2026-11-19); -1 until read }
   LazyPoses: Integer = -1;
+  { env CD3_ANIM_BLEND=0: no cross-fades; -1 until read }
+  AnimBlendOn: Integer = -1;
 
 procedure TD3Md5Anim.PoseAt(const Time: Single; const Loop: Boolean; var Pose: TD3JointArray);
 var
@@ -2172,7 +2196,8 @@ begin
   Result := Length(FTorsoMask) > 0;
 end;
 
-function TD3Md5Instance.PlayTorsoAnim(const AnimName: String; const Loop: Boolean): Boolean;
+function TD3Md5Instance.PlayTorsoAnim(const AnimName: String; const Loop: Boolean;
+  const BlendSeconds: Single): Boolean;
 var
   Path, Resolved: String;
   A: TD3Md5Anim;
@@ -2193,6 +2218,7 @@ begin
   A := Md5Cache.Anim(Path);
   if (A = nil) or (Length(A.Hierarchy) <> Length(FModel.Joints)) then
     Exit;
+  StartBlend(FTorsoBlendFrom, FTorsoBlendLeft, FTorsoBlendTotal, BlendSeconds);
   FTorsoAnimData := A;
   FTorsoTime := 0;
   FTorsoLoop := Loop;
@@ -2399,7 +2425,8 @@ begin
   end;
 end;
 
-function TD3Md5Instance.PlayAnim(const AnimName: String; const Loop: Boolean): Boolean;
+function TD3Md5Instance.PlayAnim(const AnimName: String; const Loop: Boolean;
+  const BlendSeconds: Single): Boolean;
 var
   Path, Resolved: String;
   A: TD3Md5Anim;
@@ -2414,6 +2441,7 @@ begin
   A := Md5Cache.Anim(Path);
   if (A = nil) or (Length(A.Hierarchy) <> Length(FModel.Joints)) then
     Exit(False);
+  StartBlend(FBlendFrom, FBlendLeft, FBlendTotal, BlendSeconds);
   FAnim := A;
   FAnimTime := 0;
   FLoop := Loop;
@@ -2601,6 +2629,10 @@ begin
   end;
   OldTime := FAnimTime;
   FAnimTime := FAnimTime + SecondsPassed;
+  if FBlendLeft > 0 then
+    FBlendLeft := Max(0, FBlendLeft - SecondsPassed);
+  if FTorsoBlendLeft > 0 then
+    FTorsoBlendLeft := Max(0, FTorsoBlendLeft - SecondsPassed);
   if Assigned(OnFrameCommand) and (FrameCommands <> nil) then
     FireFrameCommands(OldTime, FAnimTime);
   if PoseLocked then
@@ -2623,6 +2655,8 @@ begin
     { out of sight: only the root, the joints when asked (EnsurePose) }
     Root := FAnim.RootAt(FAnimTime, FLoop);
     FPoseStale := True;
+    { its last pose is old by now: switches meanwhile don't blend }
+    FHasLastLocal := False;
   end;
   { the origin's move since the last update (across a cycle's wrap: to
     the last frame, then from the first) }
@@ -2734,10 +2768,60 @@ begin
   end;
 end;
 
+function TD3Md5Instance.BlendLeft: Single;
+begin
+  Result := FBlendLeft;
+end;
+
+procedure TD3Md5Instance.StartBlend(var From: TD3JointPlaceArray; var Left, Total: Single;
+  const Seconds: Single);
+begin
+  { from the pose last sampled (with a blend going on, the blended one);
+    none known (never sampled, or out of sight since): no blend; env
+    CD3_ANIM_BLEND=0: never (anims switch at once, before 2026-12-11) }
+  if AnimBlendOn < 0 then
+    AnimBlendOn := Ord(GetEnvironmentVariable('CD3_ANIM_BLEND') <> '0');
+  if (Seconds <= 0) or (AnimBlendOn = 0) or not FHasLastLocal or (Length(FLastLocal) <> Length(FModel.Joints)) then
+  begin
+    Left := 0;
+    Exit;
+  end;
+  From := Copy(FLastLocal);
+  Left := Seconds;
+  Total := Seconds;
+end;
+
+procedure TD3Md5Instance.ApplyBlend(const From: TD3JointPlaceArray; const Left, Total: Single;
+  const Torso: Boolean);
+var
+  I: Integer;
+  W: Single;
+  TorsoOn: Boolean;
+begin
+  if (Left <= 0) or (Total <= 0) or (Length(From) <> Length(FPose)) then
+    Exit;
+  { the old pose's weight falls from 1 to 0 }
+  W := EnsureRange(Left / Total, 0, 1);
+  TorsoOn := (FTorsoAnimData <> nil) and (Length(FTorsoMask) = Length(FPose));
+  for I := 0 to High(FPose) do
+  begin
+    { each channel's own joints: the torso's, or the body's others }
+    if TorsoOn and (FTorsoMask[I] <> Torso) then
+      Continue;
+    if not TorsoOn and Torso then
+      Continue;
+    { the root's place is the anim's move (its origin delta): not blended }
+    if I > 0 then
+      FPose[I].Position := FPose[I].Position + (From[I].Position - FPose[I].Position) * W;
+    FPose[I].Orientation := QuatNlerp(FPose[I].Orientation, From[I].Orientation, W);
+  end;
+end;
+
 procedure TD3Md5Instance.SamplePose;
 var
   I: Integer;
 begin
+  { parent-relative joints (like idAnimBlend), blended, then composed }
   if (FTorsoAnimData <> nil) and (Length(FTorsoMask) = Length(FModel.Joints)) then
   begin
     { the torso channel's joints from its own anim, the rest from the
@@ -2752,14 +2836,18 @@ begin
         FPose[I].Position := FTorsoPose[I].Position;
         FPose[I].Orientation := FTorsoPose[I].Orientation;
       end;
-    ComposePose(FPose);
   end else
-  if SyncActive(FAnimSync) then
-  begin
     LocalSyncedPose(FAnim, FAnimSync, FAnimTime, FLoop, FPose);
-    ComposePose(FPose);
-  end else
-    FAnim.PoseAt(FAnimTime, FLoop, FPose);
+  ApplyBlend(FBlendFrom, FBlendLeft, FBlendTotal, False);
+  ApplyBlend(FTorsoBlendFrom, FTorsoBlendLeft, FTorsoBlendTotal, True);
+  SetLength(FLastLocal, Length(FPose));
+  for I := 0 to High(FPose) do
+  begin
+    FLastLocal[I].Position := FPose[I].Position;
+    FLastLocal[I].Orientation := FPose[I].Orientation;
+  end;
+  FHasLastLocal := True;
+  ComposePose(FPose);
 end;
 
 procedure TD3Md5Instance.EnsurePose;

@@ -486,6 +486,10 @@ type
     AnimName: String;
     AnimStart, AnimLength: Single;
     AnimLoop: Boolean;
+    { idAnimState::animBlendFrames: set by animState / setBlendFrames,
+      taken by the next playAnim / playCycle (AnimBlend: the playing
+      anim's, frames at 24 a second) }
+    BlendFrames, AnimBlend: Single;
   end;
 
   { An idAI entity running its script object (TD3Game.SpawnActors). }
@@ -6112,12 +6116,18 @@ var
   end;
 
   procedure PlayViewAnim(const Loop: Boolean);
+  var
+    Blend: Single;
   begin
     W.AnimDoneTime := 0;
     if W.View = nil then
       Exit;
     Anim := W.View.ResolveAnim(ArgStr(1));
-    if (Anim = '') or not W.View.PlayAnim(Anim, Loop) then
+    { idWeapon::Event_PlayAnim: cross-faded over the blend frames set
+      (weaponState, setBlendFrames: 24 a second, FRAME2MS), used once }
+    Blend := W.BlendFrames / 24;
+    W.BlendFrames := 0;
+    if (Anim = '') or not W.View.PlayAnim(Anim, Loop, Blend) then
     begin
       Unsupported(Format('weapon anim %s of %s', [ArgStr(1), W.DefName]));
       Exit;
@@ -10768,6 +10778,8 @@ begin
   C.AnimLoop := Loop;
   C.AnimLength := 0;
   C.AnimName := '';
+  C.AnimBlend := C.BlendFrames;
+  C.BlendFrames := 0;
   if Instance = nil then
     Exit;
   { name1, name2... chosen now, so its length is the one played }
@@ -10776,7 +10788,7 @@ begin
   { the head plays its channel at once; the body's anim is chosen in
     UpdateActors from the torso and legs channels }
   if Round(Channel) = 3 then
-    Instance.PlayAnim(C.AnimName, Loop);
+    Instance.PlayAnim(C.AnimName, Loop, C.AnimBlend / 24);
 end;
 
 function TD3Game.ActorEvent(const A: TD3Actor; const Thread: TD3ScriptThread; const N: String;
@@ -10852,6 +10864,9 @@ begin
         C.PendingFunction := A.Obj.Typ.FindMethodToRun(D3ValueToString(Args[1]));
         C.PendingName := D3ValueToString(Args[1]);
         C.HasPending := True;
+        { idActor::SetAnimState: the new state's first anim blends in }
+        if Length(Args) > 2 then
+          C.BlendFrames := ArgF(2);
         if Thread = C.Thread then
           Thread.Yield;
       end;
@@ -11204,7 +11219,7 @@ begin
     'disablePain', 'enablePain',
     'animTurn', 'becomeSolid', 'becomeNonSolid',
     'kickObstacles', 'preventPain', 'overrideAnim',
-    'setBlendFrames', 'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
+    'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
     'setSmokeVisibility', 'markUsed', 'muzzleFlash':
       ;
     { attacks (idAI's events); projectiles are no entities here: the
@@ -11287,7 +11302,8 @@ begin
         EventResult := D3FloatValue(0);
     'canHitEnemyFromJoint':
       EventResult := D3FloatValue(Ord(A.HasEnemy and ActorCanSeePlayer(A, False)));
-    'getBlendFrames': EventResult := D3FloatValue(0);
+    'setBlendFrames': ActorChannel(A, ArgF(0)).BlendFrames := ArgF(1);
+    'getBlendFrames': EventResult := D3FloatValue(ActorChannel(A, ArgF(0)).BlendFrames);
     { movement types and flying (idAI) }
     'setMoveType':
       begin
@@ -11654,7 +11670,7 @@ begin
     if (Body.AnimName <> '') and (BodyKey <> A.BodyKey) then
     begin
       A.BodyKey := BodyKey;
-      A.Model.Instance.PlayAnim(Body.AnimName, Body.AnimLoop);
+      A.Model.Instance.PlayAnim(Body.AnimName, Body.AnimLoop, Body.AnimBlend / 24);
     end;
 
     { AI_PAIN lasts the frame of the hit }
