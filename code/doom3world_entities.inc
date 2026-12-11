@@ -327,6 +327,7 @@ procedure TD3Game.SpawnPlat(const B: TD3BrushEntity);
 var
   E: TD3MapEntity;
   M: TD3Mover;
+  MoverAnchor: TD3SoundAnchor;
   Box: TBox3D;
   Height, Shrink: Single;
   BoxMin, BoxMax: TVector3;
@@ -377,9 +378,10 @@ begin
   M.SoundClose := SoundFromShader(E.Value('snd_close'));
   if (M.SoundOpen <> nil) or (M.SoundClose <> nil) then
   begin
-    M.Sounds := TCastleSoundSource.Create(B.Scene);
+    MoverAnchor := NewSoundAnchor(B.Scene, TVector3.Zero, B.Entity.Name);
+    M.Sounds := TCastleSoundSource.Create(MoverAnchor);
     M.Sounds.Spatial := True;
-    B.Scene.AddBehavior(M.Sounds);
+    MoverAnchor.AddBehavior(M.Sounds);
   end;
   FMovers.Add(M);
   WritelnLog('Doom3World', 'Plat %s: %.0f units up in %.1f s', [E.Name, Height, Height / Max(1, M.Speed)]);
