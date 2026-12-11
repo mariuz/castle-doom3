@@ -107,6 +107,12 @@ type
       last move (a jump from elsewhere, a teleport, forgets the velocity) }
     FMomentumVel, FMomentumEye: TVector3;
     FMomentumOn, FMomentumHas: Boolean;
+    { Doom 3's jump (UpdatePlayerJump): the speed up while rising (Doom 3
+      units a second, 0 otherwise), the jump key held since the last jump
+      (PMF_JUMP_HELD), a jump asked for by a bot or a demo script, and the
+      time since the top (no new jump before the fall is over) }
+    FJumpVel, FJumpApexTime: Single;
+    FJumpHeld, FJumpRequest, FJumpAfterApex, FJumpFell: Boolean;
     { the jump's height (JumpMaxHeight times PreferredHeight, which
       crouching changes) }
     FBaseJump: Single;
@@ -562,6 +568,14 @@ type
       pm_airaccelerate 1), friction slows it (pm_friction 6, pm_stopspeed
       100), instead of CGE's walk at once; console pm_momentum 0 off }
     procedure UpdatePlayerMomentum(const SecondsPassed: Single);
+    { Doom 3's jump (idPhysics_Player::CheckJump): up at
+      sqrt( 2 * pm_jumpheight 48 * gravity 1066 ), about 320 units a second,
+      slowing by the gravity to the top 0.3 s later, then the fall; CGE's
+      own jump (the whole height in 1/8 s at one speed) is off. Off with
+      the momentum (pm_momentum 0) }
+    procedure UpdatePlayerJump(const SecondsPassed: Single);
+    { the bots' and demo scripts' jump: Doom 3's, or the navigation's key }
+    function RequestJump: Boolean;
     { knockback moves the camera (with collisions) }
     procedure ApplyKnockback(const SecondsPassed: Single);
     procedure CreateDoubleVision;
@@ -2993,6 +3007,85 @@ type
     climb height check and OnMoveAllowed }
   TWalkNavigationMove = class(TCastleWalkNavigation);
 
+function TViewPlay.RequestJump: Boolean;
+begin
+  if FMomentumOn then
+  begin
+    FJumpRequest := True;
+    Exit(True);
+  end;
+  { TCastleWalkNavigation.Jump is strict private: its key }
+  Result := (WalkNavigation.Input_Jump.Key1 <> keyNone) and
+    WalkNavigation.Press(InputKey(TVector2.Zero, WalkNavigation.Input_Jump.Key1, '', []));
+end;
+
+procedure TViewPlay.UpdatePlayerJump(const SecondsPassed: Single);
+const
+  JumpHeight = 48;
+  Gravity = 1066;
+var
+  KeyDown, Wanted: Boolean;
+  T, Rise: Single;
+  NewPos: TVector3;
+begin
+  if not FMomentumOn or FNoclip or FInCinematic or FGame.PlayerDead or
+     FGame.PlayerOnLadder or (SecondsPassed <= 0) then
+  begin
+    if not FMomentumOn then
+      Exit; // UpdateCrouch set CGE's jump height
+    FJumpVel := 0;
+    FJumpRequest := False;
+    FJumpAfterApex := False;
+    Exit;
+  end;
+  WalkNavigation.JumpMaxHeight := 0;
+  KeyDown := not Console.Exists and WalkNavigation.Input_Jump.IsPressed(Container);
+  Wanted := FJumpRequest or (KeyDown and not FJumpHeld);
+  FJumpRequest := False;
+  FJumpHeld := KeyDown;
+  { after the top: on the ground again once the fall is over (or there was
+    none: the top was a ledge) }
+  if FJumpAfterApex then
+  begin
+    FJumpApexTime := FJumpApexTime + SecondsPassed;
+    if WalkNavigation.Falling then
+      FJumpFell := True
+    else
+    if FJumpFell or (FJumpApexTime > 0.25) then
+      FJumpAfterApex := False;
+  end;
+  if (FJumpVel <= 0) and Wanted and not FJumpAfterApex and not WalkNavigation.Falling and
+     not FGame.Crouched and (FGame.InfluenceLevel <> 2) and not FGame.KnockbackAirborne then
+  begin
+    FJumpVel := Sqrt(2 * JumpHeight * Gravity);
+    WritelnLog('GameViewPlay', 'Jump: %.0f units a second up at %s', [FJumpVel,
+      CgeToD3(Camera.Translation).ToString]);
+  end;
+  if FJumpVel <= 0 then
+    Exit;
+  WalkNavigation.Gravity := False;
+  { the rise of this frame, to the top at most }
+  T := Min(SecondsPassed, FJumpVel / Gravity);
+  Rise := FJumpVel * T - 0.5 * Gravity * Sqr(T);
+  FJumpVel := FJumpVel - Gravity * SecondsPassed;
+  if Map.World.WorldMoveAllowed(Camera.Translation, Camera.Translation + Vector3(0, Rise, 0),
+    NewPos, True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False) then
+  begin
+    { a ceiling ends the rise }
+    if NewPos.Y - Camera.Translation.Y < Rise - 0.01 then
+      FJumpVel := 0;
+    Camera.Translation := NewPos;
+  end else
+    FJumpVel := 0;
+  if FJumpVel <= 0 then
+  begin
+    FJumpVel := 0;
+    FJumpAfterApex := True;
+    FJumpFell := False;
+    FJumpApexTime := 0;
+  end;
+end;
+
 procedure TViewPlay.UpdatePlayerMomentum(const SecondsPassed: Single);
 const
   { idPhysics_Player: pm_accelerate, pm_airaccelerate, pm_friction,
@@ -3010,7 +3103,8 @@ begin
   { only the player's own walking: not flying, climbing, in a cinematic,
     dead, or with the console's keys }
   if not FMomentumOn or FNoclip or FInCinematic or FGame.PlayerDead or
-     FGame.PlayerOnLadder or not WalkNavigation.Gravity or (SecondsPassed <= 0) then
+     FGame.PlayerOnLadder or (not WalkNavigation.Gravity and (FJumpVel <= 0)) or
+     (SecondsPassed <= 0) then
   begin
     WalkNavigation.MoveHorizontalSpeed := 1;
     FMomentumVel := TVector3.Zero;
@@ -3054,7 +3148,8 @@ begin
       WishSpeed := WishSpeed * WalkNavigation.RunMultiplier;
   end;
 
-  OnGround := not WalkNavigation.IsJumping and not WalkNavigation.Falling;
+  OnGround := not WalkNavigation.IsJumping and not WalkNavigation.Falling and
+    (FJumpVel <= 0);
   { Doom 3's physics frames (60 a second): the same slide and start at any
     frame rate (CI's 3 FPS frames would stop it dead in one) }
   Slices := Max(1, Ceil(SecondsPassed * 60 - 0.001));
@@ -7439,9 +7534,7 @@ begin
        (Sqr(P.X - Feet.X) + Sqr(P.Y - Feet.Y) < Sqr(96)) then
     begin
       FWalkJumpAt := FWalkStuck;
-      { TCastleWalkNavigation.Jump is strict private: its key }
-      if (WalkNavigation.Input_Jump.Key1 <> keyNone) and
-         WalkNavigation.Press(InputKey(TVector2.Zero, WalkNavigation.Input_Jump.Key1, '', [])) then
+      if RequestJump then
         WritelnLog('GameViewPlay', 'Walk: jumping %.0f up at %s', [P.Z - Feet.Z, Feet.ToString]);
     end;
     { blocked on the flat: a vent or a low pipe, crouch (the game stands up
@@ -8162,9 +8255,8 @@ begin
         Container.Pressed.KeyDown(FDemoHeld[I], '');
       { GO:x y seconds jump: a jump as the keys go down (the navigation jumps
         on the key's press, like the route bot's) }
-      if (Length(Parts) > 3) and SameText(Parts[3], 'jump') and
-         (WalkNavigation.Input_Jump.Key1 <> keyNone) then
-        WalkNavigation.Press(InputKey(TVector2.Zero, WalkNavigation.Input_Jump.Key1, '', []));
+      if (Length(Parts) > 3) and SameText(Parts[3], 'jump') then
+        RequestJump;
       { this frame's time passed before the keys went down }
       Exit;
     end;
@@ -8626,7 +8718,7 @@ begin
     end;
   end;
   FGame.PlayerViewDir := Camera.Direction;
-  FGame.PlayerJumping := WalkNavigation.IsJumping;
+  FGame.PlayerJumping := WalkNavigation.IsJumping or (FJumpVel > 0);
   FGame.PlayerFlying := FNoclip;
   { berserk runs faster (idPlayer::PowerUpModifier( SPEED )); running
     is as fast as the stamina lets it (idPlayer::AdjustSpeed) }
@@ -8652,8 +8744,9 @@ begin
   end;
   UpdateCrouch(SecondsPassed);
   { thrown up by a knockback: its own arc, no navigation gravity }
-  WalkNavigation.Gravity := not FNoclip and not FGame.KnockbackAirborne;
+  WalkNavigation.Gravity := not FNoclip and not FGame.KnockbackAirborne and (FJumpVel <= 0);
   UpdateLadder(SecondsPassed);
+  UpdatePlayerJump(SecondsPassed);
   UpdatePlayerMomentum(SecondsPassed);
   UpdateFallSpeed(SecondsPassed);
   ApplyKnockback(SecondsPassed);
