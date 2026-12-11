@@ -317,6 +317,11 @@ type
       FadeTo over FadeTime seconds from FadeStart }
     FadeFrom, FadeTo, FadeStart, FadeTime: Single;
     Faded: Boolean;
+    { where it is, and where UpdateSoundOcclusion last put its transform
+      (heard through a portal, it plays from that portal's direction); the
+      portal it is heard through, -1 for none }
+    Home, Placed: TVector3;
+    HeardPortal: Integer;
     function FadeFactor(const Time: Single): Single;
     destructor Destroy; override;
   end;
@@ -1078,6 +1083,9 @@ type
       it), for FSoundDistListener at game time FSoundDistTime; the portals
       of each area }
     FSoundPortalDist: array of Single;
+    { the listener's area's portal each portal's shortest way starts with }
+    FSoundPortalFirst: array of Integer;
+    FSoundPortalLogged: Integer;
     FAreaPortals: array of array of Integer;
     FSoundDistListener: TVector3;
     FSoundDistTime: Single;
@@ -1493,8 +1501,9 @@ type
     { idMover::Event_PartBlocked: movers with "damage" crush the monsters
       they move into (delta1's reactor ring, alphalabs1's hydrocon) }
     procedure UpdateMoverCrush;
+    procedure PlaceSpeaker(const S: TD3Speaker);
     procedure OccludeSoundSource(const Source: TCastleSoundSource; const MaxDistance: Single;
-      const Sound: TCastleSound = nil);
+      const Sound: TCastleSound = nil; const Speaker: TD3Speaker = nil);
     procedure UpdateSoundOcclusion;
     procedure SpawnMover(const B: TD3BrushEntity);
     procedure SpawnElevator(const B: TD3BrushEntity);
@@ -1747,7 +1756,11 @@ type
     { idSoundWorldLocal::ResolveOrigin: how far a sound at Source travels
       to the listener through the portals (a closed one adds 150), the
       straight distance in one area, MaxSingle when it can't get there }
-    function SoundPathDistance(const Source, Listener: TVector3): Single;
+    function SoundPathDistance(const Source, Listener: TVector3): Single; overload;
+    { FirstPortal: the listener's area's portal the sound comes through
+      (idSoundWorldLocal::ResolveOrigin's spatializedOrigin is on it), -1
+      in the listener's area or unheard }
+    function SoundPathDistance(const Source, Listener: TVector3; out FirstPortal: Integer): Single; overload;
     procedure UpdateSoundPortalDistances(const Listener: TVector3);
     { idAnimatedEntity::AddLocalDamageEffect: the wound's blood particles
       (smoke_wound_flesh) and a blood splat decal behind it (mtr_splat_flesh*);
@@ -2637,6 +2650,11 @@ var
   { sounds go quieter by their path through the portals (console
     s_occlusion) }
   SoundOcclusion: Boolean = True;
+  { a speaker heard through a portal plays from that portal's direction,
+    as far away as its way through the portals (idSoundWorldLocal::
+    ResolveOrigin; env CD3_SOUND_PORTAL_DIRECTION=0: from where it is,
+    through the wall, only quieter) }
+  SoundPortalDirection: Integer = -1;
 
 implementation
 
@@ -3246,6 +3264,7 @@ begin
   FPreparedViews.Clear;
   FreeAndNil(FPreparedViewsHolder);
   FSoundDistValid := False;
+  FSoundPortalLogged := 0;
   FAreaPortals := nil;
   FreeAndNil(FAas);
   FLocations := nil;
@@ -3898,8 +3917,12 @@ begin
   FSoundDistTime := FTime;
   FSoundDistValid := True;
   SetLength(FSoundPortalDist, Portals.PortalCount);
+  SetLength(FSoundPortalFirst, Portals.PortalCount);
   for P := 0 to High(FSoundPortalDist) do
+  begin
     FSoundPortalDist[P] := MaxSingle;
+    FSoundPortalFirst[P] := -1;
+  end;
   if Length(FAreaPortals) <> Portals.AreaCount then
   begin
     SetLength(FAreaPortals, Portals.AreaCount);
@@ -3917,7 +3940,10 @@ begin
   if (ListenerArea < 0) or (ListenerArea >= Length(FAreaPortals)) then
     Exit;
   for P in FAreaPortals[ListenerArea] do
+  begin
     FSoundPortalDist[P] := (Portals.PortalCenter(P) - Listener).Length + DoorAdd(P);
+    FSoundPortalFirst[P] := P;
+  end;
   SetLength(Done, Portals.PortalCount);
   for P := 0 to High(Done) do
     Done[P] := False;
@@ -3941,7 +3967,10 @@ begin
         begin
           D := FSoundPortalDist[Best] + (Portals.PortalCenter(Q) - Portals.PortalCenter(Best)).Length + DoorAdd(Q);
           if D < FSoundPortalDist[Q] then
+          begin
             FSoundPortalDist[Q] := D;
+            FSoundPortalFirst[Q] := FSoundPortalFirst[Best];
+          end;
         end;
     end;
   until False;
@@ -3949,9 +3978,17 @@ end;
 
 function TD3Game.SoundPathDistance(const Source, Listener: TVector3): Single;
 var
+  FirstPortal: Integer;
+begin
+  Result := SoundPathDistance(Source, Listener, FirstPortal);
+end;
+
+function TD3Game.SoundPathDistance(const Source, Listener: TVector3; out FirstPortal: Integer): Single;
+var
   SrcArea, ListenerArea, P: Integer;
   D: Single;
 begin
+  FirstPortal := -1;
   Result := (Source - Listener).Length;
   if FMap.Portals = nil then
     Exit;
@@ -3971,12 +4008,64 @@ begin
       begin
         D := (Source - FMap.Portals.PortalCenter(P)).Length + FSoundPortalDist[P];
         if D < Result then
+        begin
           Result := D;
+          FirstPortal := FSoundPortalFirst[P];
+        end;
       end;
 end;
 
+procedure TD3Game.PlaceSpeaker(const S: TD3Speaker);
+var
+  Path, Near: Single;
+  First: Integer;
+  ToPortal, ToHome, Dir, Target: TVector3;
+begin
+  if SoundPortalDirection < 0 then
+    SoundPortalDirection := Ord(GetEnvironmentVariable('CD3_SOUND_PORTAL_DIRECTION') <> '0');
+  if (S.Transform = nil) or (S.Source = nil) or not S.Source.Spatial then
+    Exit;
+  { moved by something else (a binding): that is where it is now }
+  if not TVector3.PerfectlyEquals(S.Transform.Translation, S.Placed) then
+    S.Home := S.Transform.Translation;
+  Target := S.Home;
+  First := -1;
+  if SoundPortalDirection = 1 then
+  begin
+    Path := SoundPathDistance(S.Home, FPlayerEye, First);
+    if (First >= 0) and (Path < MaxSingle / 2) then
+    begin
+      ToPortal := FMap.Portals.PortalCenter(First) - FPlayerEye;
+      ToHome := S.Home - FPlayerEye;
+      { in the doorway the portal's direction means little: towards the
+        speaker itself within 64 of the portal }
+      Near := EnsureRange(ToPortal.Length / 64, 0, 1);
+      if ToPortal.Length > 0.01 then
+        ToPortal := ToPortal.Normalize;
+      if ToHome.Length > 0.01 then
+        ToHome := ToHome.Normalize;
+      Dir := ToHome * (1 - Near) + ToPortal * Near;
+      if Dir.Length > 0.01 then
+        Target := FPlayerEye + Dir.Normalize * Path
+      else
+        First := -1;
+    end else
+      First := -1;
+  end;
+  if (First >= 0) and (S.HeardPortal <> First) and (FSoundPortalLogged < 5) and
+     (S.Source.Sound <> nil) then
+  begin
+    Inc(FSoundPortalLogged);
+    WritelnLog('Doom3World', 'Sound: %s is heard through portal %d (%.0f units by the portals, %.0f straight)',
+      [S.Entity.Name, First, (Target - FPlayerEye).Length, (S.Home - FPlayerEye).Length]);
+  end;
+  S.HeardPortal := First;
+  S.Transform.Translation := Target;
+  S.Placed := Target;
+end;
+
 procedure TD3Game.OccludeSoundSource(const Source: TCastleSoundSource; const MaxDistance: Single;
-  const Sound: TCastleSound);
+  const Sound: TCastleSound; const Speaker: TD3Speaker);
 var
   Pos: TVector3;
   Direct, Path, Near: Single;
@@ -3986,7 +4075,10 @@ begin
     Exit;
   { the volume by the path through the portals instead of the straight
     line (Doom 3 plays it from the portal it comes through) }
-  Pos := Source.Parent.WorldTranslation;
+  if Speaker <> nil then
+    Pos := Speaker.Home
+  else
+    Pos := Source.Parent.WorldTranslation;
   Direct := Max(1, (Pos - FPlayerEye).Length);
   Path := SoundPathDistance(Pos, FPlayerEye);
   if Path >= MaxSingle / 2 then
@@ -4007,6 +4099,11 @@ begin
     else
       Source.Volume := EnsureRange(1 - (Path - Near) / (MaxDistance - Near), 0, 1);
   end else
+  if (Speaker <> nil) and (Speaker.HeardPortal >= 0) then
+    { placed as far away as its way through the portals: the sound
+      engine's own falloff }
+    Source.Volume := 1
+  else
     Source.Volume := EnsureRange(Direct / Max(Direct, Path), 0, 1);
 end;
 
@@ -4029,10 +4126,13 @@ begin
     if S.Global then
       { no falloff }
     else
-    if S.Sound <> nil then
-      OccludeSoundSource(S.Source, S.Sound.MaxDistance, S.Sound)
-    else
-      OccludeSoundSource(S.Source, 0);
+    begin
+      PlaceSpeaker(S);
+      if S.Sound <> nil then
+        OccludeSoundSource(S.Source, S.Sound.MaxDistance, S.Sound, S)
+      else
+        OccludeSoundSource(S.Source, 0, nil, S);
+    end;
     { fadeSound }
     if (S.Source <> nil) and S.Faded then
       S.Source.Volume := S.Source.Volume * S.FadeFactor(FTime);
@@ -4547,6 +4647,9 @@ begin
   S.Transform := TCastleTransform.Create(nil);
   S.Transform.Name := 'Speaker_' + IntToStr(FSpeakers.Count);
   S.Transform.Translation := D3ToCge(E.Origin);
+  S.Home := S.Transform.Translation;
+  S.Placed := S.Home;
+  S.HeardPortal := -1;
   S.Source := TCastleSoundSource.Create(S.Transform);
   S.Global := E.BoolValue('s_global');
   { a stereo file has no position in OpenAL (Doom 3 doesn't pan it
@@ -14676,7 +14779,7 @@ begin
       S.DemonicOff := True;
       S.Transform.Exists := False;
     end;
-    PlaySoundAt(S.Entity.Value('snd_demonic'), S.Transform.WorldTranslation);
+    PlaySoundAt(S.Entity.Value('snd_demonic'), S.Home);
   end else
   begin
     S.DemonicOff := False;
