@@ -4447,6 +4447,7 @@ var
   A, Flyer, Thrower: TD3Actor;
   M: TD3Monster;
   Mov: TD3Moveable;
+  StartRotation: TVector4;
   I, Health: Integer;
   Eye, Pos, Waypoint, Start: TVector3;
   Route: TD3Route;
@@ -4521,14 +4522,29 @@ begin
     { a moveable lies still until something moves it, then falls, bounces
       and rests on the floor }
     CheckEquals(3, Game.Moveables.Count, 'three moveables (moveable_test_barrel, spawnclass idMoveable, and the two exploding barrels)');
-    if Game.Moveables.Count <> 1 then
+    if Game.Moveables.Count <> 3 then
       Exit;
     Mov := Game.Moveables[0];
     Start := Mov.Origin;
+    StartRotation := Mov.Brush.Scene.Rotation;
     Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
     for I := 1 to 5 do
       Step(0.1);
     Check(Mov.AtRest and TVector3.Equals(Start, Mov.Origin, 0.01), 'the barrel lies still');
+    { the player walks into it: it goes along by the step and wakes
+      (idPush::ClipTranslationalPush); walking away pushes nothing }
+    Eye := D3ToCge(Start + Vector3(-30, 0, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    Step(0.02);
+    CheckNear(0, Game.PlayerPushMoveables(D3ToCge(Vector3(-5, 0, 0)), 1 / 60), 'walking away from the barrel pushes nothing', 0.01);
+    CheckNear(Mov.Mass, Game.PlayerPushMoveables(D3ToCge(Vector3(5, 0, 0)), 1 / 60), 'walking into the barrel pushes its mass', 0.01);
+    CheckNear(Start.X + 5, Mov.Origin.X, 'the barrel goes along by the step', 0.01);
+    Check(not Mov.AtRest, 'the pushed barrel is awake');
+    Eye := D3ToCge(Vector3(420, -250, 0)) + Vector3(0, PlayerEyeHeight, 0);
+    for I := 1 to 20 do
+      Step(0.05);
+    Check(Mov.AtRest, 'the pushed barrel rests again');
+    CheckNear(Start.Z, Mov.Origin.Z, 'upright on the floor', 1);
+    Start := Mov.Origin;
     Mov.Velocity := Vector3(0, 0, 400);
     Mov.AtRest := False;
     MaxZ := 0;
@@ -4572,6 +4588,10 @@ begin
     { the same throw with 1 s frames (software rendering in CI): the step's
       gravity mustn't bend it under the player }
     Mov.Brush.Scene.Translation := D3ToCge(Start);
+    { upright again (the last throw can leave it on its side) }
+    Mov.Brush.Scene.Rotation := StartRotation;
+    Mov.AngVel := TVector3.Zero;
+    Mov.Settling := False;
     Step(1.5);
     Health := Game.Health;
     Game.ThrowMoveable(Mov, Vector3(420 - Start.X, -250 - Start.Y, 0).Normalize * 700 + Vector3(0, 0, 150));
