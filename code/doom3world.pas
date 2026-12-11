@@ -271,6 +271,9 @@ type
       a frame: swinging behind one, or across an area's edge where the
       route's next point flips, it goes a unit nearer, then a unit back. }
     AvoidOffUntil, AvoidWindowStart, AvoidWindowDistance, AvoidWindowSteps: Single;
+    { the moveable its last step pressed into (MOVE_STATUS_BLOCKED_BY_OBJECT,
+      getObstacle; it kicks it), nil without one }
+    BlockedBy: TObject;
     { a flying monster killed in the air falls (FallSpeed, units per
       second, CGE down) before it sinks }
     Falling: Boolean;
@@ -2472,6 +2475,10 @@ type
     { console setorigin: a moveable, monster or character put there (Doom 3
       world, its feet / origin) }
     function SetEntityOrigin(const AName: String; const P: TVector3): Boolean;
+    { idAI::KickObstacles on one moveable: from a monster at From (Doom 3
+      world), away from it, a little up and to a random side, Force units a
+      second (the impulse is the force times the mass) }
+    procedure KickMoveable(const M: TD3Moveable; const From: TVector3; const Force: Single);
     { idGameLocal::RadiusPush on the moveables (CGE world position) }
     procedure PushMoveablesInRadius(const Position: TVector3; const Radius, Push: Single);
     { Throw a moveable at Velocity (Doom 3), its damage on for 2.5 s
@@ -7940,6 +7947,8 @@ type
     Name: String;
     Center: TVector3;
     Radius: Single;
+    { a moveable (kicked when pressed into), nil for monsters and characters }
+    Moveable: TD3Moveable;
   end;
 var
   Obstacles: array of TObstacle;
@@ -7948,7 +7957,8 @@ var
   I, Nearest: Integer;
   ToC, Steer, Next, N: TVector3;
 
-  procedure Add(const AName: String; const C: TVector3; const Rad, Bottom, Top: Single);
+  procedure Add(const AName: String; const C: TVector3; const Rad, Bottom, Top: Single;
+    const AMoveable: TD3Moveable = nil);
   begin
     { only what stands within its height and near enough to matter }
     if (Top < Feet.Z + 4) or (Bottom > Feet.Z + H) then
@@ -7960,6 +7970,7 @@ var
     Obstacles[Count].Name := AName;
     Obstacles[Count].Center := Vector3(C.X, C.Y, 0);
     Obstacles[Count].Radius := Rad;
+    Obstacles[Count].Moveable := AMoveable;
     Inc(Count);
   end;
 
@@ -7985,6 +7996,7 @@ var
   P, HS, Pos: TVector3;
 begin
   Result := Dir * Step;
+  Mover.BlockedBy := nil;
   if AvoidObstaclesOn < 0 then
     AvoidObstaclesOn := Ord(GetEnvironmentVariable('CD3_AVOID_OBSTACLES') <> '0');
   if (AvoidObstaclesOn = 0) or (Step <= 0) then
@@ -8019,7 +8031,7 @@ begin
       P := M.Center;
       HS := M.WorldHalfSize;
       { the box's footprint as a circle a little inside its corners }
-      Add(M.Brush.Entity.Name, P, Max(HS.X, HS.Y), P.Z - HS.Z, P.Z + HS.Z);
+      Add(M.Brush.Entity.Name, P, Max(HS.X, HS.Y), P.Z - HS.Z, P.Z + HS.Z, M);
     end;
   { jammed: a second of steps got it less than a quarter of their length
     nearer its goal (the obstacles' or the walls' doing) }
@@ -8114,8 +8126,42 @@ begin
     N := N.Normalize;
     Into := TVector3.DotProduct(Result, N);
     if Into < 0 then
+    begin
       Result := Result - N * Into;
+      { pressed into a moveable: idAI::AnimMove kicks it (kick_force 60,
+        each of Doom 3's 60 frames a second) }
+      if (Obstacles[I].Moveable <> nil) and (Into < -0.25 * Step) then
+      begin
+        Mover.BlockedBy := Obstacles[I].Moveable;
+        KickMoveable(Obstacles[I].Moveable, Feet, 60 * Max(1, Ceil(SecondsPassed * 60 - 0.001)));
+        if System.Pos('|kick:' + Obstacles[I].Name + '|', Mover.AvoidLogged) = 0 then
+        begin
+          if Mover.AvoidLogged = '' then
+            Mover.AvoidLogged := '|';
+          Mover.AvoidLogged := Mover.AvoidLogged + 'kick:' + Obstacles[I].Name + '|';
+          WritelnLog('Doom3World', '%s kicks %s out of its way', [Mover.Model.Entity.Name, Obstacles[I].Name]);
+        end;
+      end;
+    end;
   end;
+end;
+
+procedure TD3Game.KickMoveable(const M: TD3Moveable; const From: TVector3; const Force: Single);
+var
+  Delta, Perpendicular: TVector3;
+begin
+  if (M = nil) or M.Brush.Hidden or (M.Brush.Scene = nil) then
+    Exit;
+  Delta := M.Origin - From;
+  if Delta.Length < 0.01 then
+    Exit;
+  Delta := Delta.Normalize;
+  Perpendicular := Vector3(-Delta.Y, Delta.X, 0);
+  Delta.Z := Delta.Z + 0.5;
+  Delta := Delta + Perpendicular * ((Random * 2 - 1) * 0.5);
+  M.Velocity := M.Velocity + Delta * Force;
+  M.AtRest := False;
+  M.Settling := False;
 end;
 
 function TD3Game.SetEntityOrigin(const AName: String; const P: TVector3): Boolean;
@@ -11050,7 +11096,7 @@ var
   Targets: array of Integer;
   Ignored: Integer;
   Node: TD3CombatNode;
-  Mov: TD3Moveable;
+  Mov, Kicked: TD3Moveable;
   Eye, Other3, Dir: TVector3;
   J: Integer;
 
@@ -11376,7 +11422,12 @@ begin
           end;
         end;
       end;
-    'getObstacle', 'closestEnemyToPoint':
+    'getObstacle':
+      if (A.Monster <> nil) and (A.Monster.BlockedBy <> nil) then
+        EventResult := D3EntityValue(EntityHandle(TD3Moveable(A.Monster.BlockedBy).Brush.Entity))
+      else
+        EventResult := D3EntityValue(0);
+    'closestEnemyToPoint':
       EventResult := D3EntityValue(0);
     'canBecomeSolid': EventResult := D3FloatValue(1);
     'getTurnDelta': EventResult := D3FloatValue(NormalizeYaw(A.IdealYaw - A.Yaw));
@@ -11410,7 +11461,25 @@ begin
       end;
     'moveToPosition': MoveTo(Args[0].V);
     'stopMove', 'moveToCover': MoveDone;
-    'moveStatus': EventResult := D3FloatValue(Ord(A.Moving)); // MOVE_STATUS_DONE, MOVE_STATUS_MOVING
+    'moveStatus':
+      { MOVE_STATUS_DONE, MOVE_STATUS_MOVING, MOVE_STATUS_BLOCKED_BY_OBJECT
+        (6: pressed into a moveable: the scripts kick it). Blocked by a
+        monster (8) stays moving: the scripts' wait for a clear path would
+        stop it, and AvoidObstacles gets it past (or through) }
+      if A.Moving and (A.Monster <> nil) and (A.Monster.BlockedBy <> nil) then
+        EventResult := D3FloatValue(6)
+      else
+        EventResult := D3FloatValue(Ord(A.Moving));
+    'kickObstacles':
+      { idAI::Event_KickObstacles( kickEnt, force ): that moveable, or
+        $null_entity: the one in its way }
+      begin
+        Kicked := MoveableOf(HandleEntity(Args[0].E));
+        if (Kicked = nil) and (A.Monster <> nil) and (A.Monster.BlockedBy <> nil) then
+          Kicked := TD3Moveable(A.Monster.BlockedBy);
+        if Kicked <> nil then
+          KickMoveable(Kicked, CgeToD3(A.Model.Holder.Translation), D3ValueToFloat(Args[1]));
+      end;
     'saveMove':
       begin
         A.SavedGoal := A.Goal;
@@ -11462,7 +11531,7 @@ begin
     'setBoneMod', 'allowMovement',
     'disablePain', 'enablePain',
     'animTurn', 'becomeSolid', 'becomeNonSolid',
-    'kickObstacles', 'preventPain', 'overrideAnim',
+    'preventPain', 'overrideAnim',
     'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
     'setSmokeVisibility', 'markUsed', 'muzzleFlash':
       ;
