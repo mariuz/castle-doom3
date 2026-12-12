@@ -842,6 +842,11 @@ begin
     '      ' + Res + ' = vec3(0.0);' + LineEnding;
 end;
 
+const
+  { Doom 3's interaction programs multiply the highlight by the light's
+    angle to the surface too, like the diffuse part }
+  SpecularCosine = ' * max(dot(normal_eye, light_dir), 0.0)';
+
 function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
   const Uniforms: Boolean; const NoSpecular: Boolean = False;
   const Atlas: Boolean = False): String;
@@ -858,7 +863,7 @@ begin
         'uniform float d3_light_spec_' + N + ';' + LineEnding +
         'void PLUG_light_specular_scale(inout float specular_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
         '{' + LineEnding +
-        '  specular_scale *= d3_light_spec_' + N + ';' + LineEnding +
+        '  specular_scale *= d3_light_spec_' + N + SpecularCosine + ';' + LineEnding +
         '}' + LineEnding
     else
     if NoSpecular then
@@ -866,6 +871,12 @@ begin
         'void PLUG_light_specular_scale(inout float specular_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
         '{' + LineEnding +
         '  specular_scale = 0.0;' + LineEnding +
+        '}' + LineEnding
+    else
+      Spec :=
+        'void PLUG_light_specular_scale(inout float specular_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
+        '{' + LineEnding +
+        '  specular_scale *= 1.0' + SpecularCosine + ';' + LineEnding +
         '}' + LineEnding;
   end;
   if Uniforms then

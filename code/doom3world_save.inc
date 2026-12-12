@@ -683,6 +683,7 @@ var
   El: TD3Elevator;
   Sp: TD3Speaker;
   Info: TD3LightInfo;
+  SpawnParms: TD3EntityParms;
 
   procedure Add(const Fields: array of String);
   var
@@ -825,6 +826,21 @@ begin
     { where things are }
     for B in FMap.Brushes do
       Add(['xb', B.Entity.Name, SaveVec(B.Scene.Translation), SaveRot(B.Scene.Rotation)]);
+    { shader parameters changed since the spawn (a door's lock lamps, a
+      script's setShaderParm, setColor) }
+    for B in FMap.Brushes do
+      if B.Parms <> nil then
+      begin
+        SpawnParms := TD3EntityParms.Create;
+        try
+          SpawnParms.FromKeys(B.Entity.Pairs);
+          for C := 0 to 11 do
+            if Abs(SpawnParms.Parms[C] - B.Parms.Parms[C]) > 0.0001 then
+              Add(['parm', B.Entity.Name, IntToStr(C), SaveFloat(B.Parms.Parms[C])]);
+        finally
+          SpawnParms.Free;
+        end;
+      end;
     for ME in FMap.Models do
       Add(['xm', ME.Entity.Name, SaveVec(ME.Holder.Translation), SaveRot(ME.Holder.Rotation)]);
     { the script lights: on, color, fade, where (they are no brush or
@@ -848,7 +864,8 @@ begin
           SaveText(T.Joint), IntToStr(Ord(T.Oriented))]);
     for Mov in FMovers do
       Add(['door', Mov.Brush.Entity.Name, IntToStr(Ord(Mov.State)), SaveFloat(Mov.Progress), SaveFloat(Mov.Timer),
-        IntToStr(Ord(Mov.Running)), SaveFloat(Mov.Angle), SaveFloat(Mov.Time)]);
+        IntToStr(Ord(Mov.Running)), SaveFloat(Mov.Angle), SaveFloat(Mov.Time),
+        SaveFloat(Mov.ActivateAt)]);
     for HandlePair in FScriptMovers do
     begin
       SM := HandlePair.Value;
@@ -1211,6 +1228,8 @@ begin
               B.Scene.Rotation := LoadRot(Field(3));
             end;
           end;
+        'parm':
+          SetEntityParm(FindEntity(Name), FieldInt(2), LoadFloat(Field(3)));
         'xm':
           begin
             ME := FMap.FindModelEntity(Name);
@@ -1230,6 +1249,8 @@ begin
               Mov.Running := FieldInt(5) <> 0;
               Mov.Angle := LoadFloat(Field(6));
               Mov.Time := LoadFloat(Field(7));
+              if Field(8) <> '' then
+                Mov.ActivateAt := LoadFloat(Field(8));
             end;
         'smover':
           begin

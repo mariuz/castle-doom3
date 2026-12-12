@@ -16,6 +16,11 @@ uses
   CastleVectors, CastleLog,
   Doom3Lexer, Doom3Expressions;
 
+const
+  { The diffuse image of a lit material without one (TD3Material.DiffuseImage):
+    black, drawn without a texture. }
+  D3BlackImage = '_black';
+
 type
   TD3DeclType = (dtMaterial, dtEntityDef, dtModel, dtSkin, dtSound, dtTable, dtAF, dtParticle, dtFx,
     dtPda, dtEmail, dtAudio, dtVideo, dtOther);
@@ -51,6 +56,15 @@ type
     MaskImage: String;
   end;
   PD3ExtraStage = ^TD3ExtraStage;
+
+  { A stage with an alpha test that changes ("if parm7 ... alphaTest 0.05 +
+    0.3 * (time - parm7)"): one that draws no color (blend gl_zero, gl_one)
+    lets its image decide where the surface is, an Edge draws the burning
+    edge. Both expressions are owned; Condition nil: always. }
+  TD3BurnStage = record
+    AlphaTest, Condition: TD3Expr;
+    Edge: Boolean;
+  end;
 
   { A parsed material (only what this port renders). Image fields hold image
     programs, e.g. "textures/a_d.tga" or
@@ -129,15 +143,10 @@ type
       minute) }
     SkyColorExpr: array [0..2] of TD3Expr;
     SkyRotateSpeed: Single;
-    { Plain stages after the first one (glows over lit walls...) }
+    { Plain stages after the first one (glows over lit walls, a lamp's red
+      and green stages of one image; a light shader's stages each add a
+      light: lights/rotate turns its image twice, LightStage) }
     ExtraStages: array of TD3ExtraStage;
-    { Plain stages after the first one with the first one's image (not
-      drawn on surfaces; a light shader's stages each add a light:
-      lights/rotate turns its image twice, lights/spot01_dblbright doubles) }
-    RepeatStages: array of TD3ExtraStage;
-    { the later stages in the material's order: an ExtraStages index, or
-      -1 - a RepeatStages index (a light shader's stages: LightStage) }
-    LightStageOrder: array of Integer;
     { the burn-away stage (a monster skin's "if parm7 ... alphaTest 0.05 +
       0.3 * (time - parm7)"): its map (the dissolve image) and alpha test
       expression (owned); '' / nil without one }
@@ -147,6 +156,9 @@ type
       skin where it has just burnt away); '' / nil without one }
     BurnEdgeImage: String;
     BurnEdgeAlphaTest: TD3Expr;
+    { all such stages with that map, for the map's entities (erebus3's
+      puzzle floor burns away by parm7 and comes back by parm8) }
+    BurnStages: array of TD3BurnStage;
     { The first heat haze stage (program heatHaze*.vfp, reading
       _currentRender): the distortion normal map (fragmentMap 1, '' when
       there is no such stage), the mask (fragmentMap 2 of the WithMask
@@ -239,6 +251,9 @@ type
     { Plain stages drawn over the base appearance: for lit materials the
       first plain stage and the extra ones, otherwise the extra ones. }
     function OverlayCount: Integer;
+    { The alpha below which BurnImage hides the surface (Edge: its burning
+      edge): the stages whose "if" holds; -1 nothing is hidden, 1000 all. }
+    function BurnCutoff(const Ctx: TD3ExprContext; const Edge: Boolean): Single;
     destructor Destroy; override;
     { The stage color for an entity's parameters at a time. }
     function EvalStageColor(const Ctx: TD3ExprContext): TVector4;
@@ -397,6 +412,9 @@ var
     own image weighed by the mask }
   OldMaskStages: Boolean;
 
+{ Is the named material drawn from both sides ("twoSided")? }
+function TwoSidedMaterial(const Name: String): Boolean;
+
 implementation
 
 uses
@@ -498,25 +516,42 @@ begin
     Inc(Result);
 end;
 
+function TD3Material.BurnCutoff(const Ctx: TD3ExprContext; const Edge: Boolean): Single;
+var
+  I: Integer;
+begin
+  if Edge then
+    Result := 1000
+  else
+    Result := -1;
+  for I := 0 to High(BurnStages) do
+    if (BurnStages[I].Edge = Edge) and
+       ((BurnStages[I].Condition = nil) or (BurnStages[I].Condition.Eval(Ctx) <> 0)) then
+    begin
+      { shown where any of the stages that are on passes }
+      if Result < 0 then
+        Result := 1000;
+      Result := Min(Result, Max(0, BurnStages[I].AlphaTest.Eval(Ctx)));
+    end;
+end;
+
 destructor TD3Material.Destroy;
 var
   I, J: Integer;
 begin
   FreeAndNil(BurnAlphaTest);
   FreeAndNil(BurnEdgeAlphaTest);
+  for I := 0 to High(BurnStages) do
+  begin
+    FreeAndNil(BurnStages[I].AlphaTest);
+    FreeAndNil(BurnStages[I].Condition);
+  end;
   for I := 0 to High(ExtraStages) do
   begin
     FreeAndNil(ExtraStages[I].Condition);
     for J := 0 to 3 do
       FreeAndNil(ExtraStages[I].ColorExpr[J]);
     FreeTexOps(ExtraStages[I].TexOps);
-  end;
-  for I := 0 to High(RepeatStages) do
-  begin
-    FreeAndNil(RepeatStages[I].Condition);
-    for J := 0 to 3 do
-      FreeAndNil(RepeatStages[I].ColorExpr[J]);
-    FreeTexOps(RepeatStages[I].TexOps);
   end;
   for I := 0 to 3 do
   begin
@@ -653,24 +688,18 @@ end;
 
 function TD3Material.LightStageCount: Integer;
 begin
-  if (StageImage <> '') or (Length(LightStageOrder) > 0) then
-    Result := 1 + Length(LightStageOrder)
+  if (StageImage <> '') or (Length(ExtraStages) > 0) then
+    Result := 1 + Length(ExtraStages)
   else
     Result := 0;
 end;
 
 function TD3Material.LightStage(const K: Integer): PD3ExtraStage;
-var
-  J: Integer;
 begin
-  Result := nil;
-  if (K < 1) or (K > Length(LightStageOrder)) then
-    Exit;
-  J := LightStageOrder[K - 1];
-  if J >= 0 then
-    Result := @ExtraStages[J]
+  if (K < 1) or (K > Length(ExtraStages)) then
+    Result := nil
   else
-    Result := @RepeatStages[-1 - J];
+    Result := @ExtraStages[K - 1];
 end;
 
 function TD3Material.LightStageImage(const K: Integer): String;
@@ -1119,6 +1148,12 @@ begin
     Exit(bmOpaque);
   end;
   if (Src = 'gl_one') and (Dst = 'gl_zero') then Exit(bmOpaque);
+  { what "blend none" stands for: draws no color }
+  if (Src = 'gl_zero') and (Dst = 'gl_one') then
+  begin
+    Special := 'none';
+    Exit(bmOpaque);
+  end;
   if (Src = 'gl_one') and (Dst = 'gl_one') then Exit(bmAdd);
   if (Src = 'gl_src_alpha') and (Dst = 'gl_one') then Exit(bmAdd);
   if (Src = 'gl_src_alpha') and (Dst = 'gl_one_minus_src_alpha') then Exit(bmBlend);
@@ -1234,11 +1269,14 @@ var
   StageVertexParms: array [0..1] of String;
   StageAlphaTest: Single;
   StageAlphaTestExpr: TD3Expr;
+  StageAlphaTestText, StageCondText: String;
   Regs: array [0..3] of TD3Expr;
   StageCond: TD3Expr;
   Parts: TStringArray;
   I: Integer;
   StageOps: TD3TexOps;
+  { the first bump map stage's texture transformation }
+  BumpOps: TD3TexOps;
 
   procedure AddOp(const Kind: TD3TexOpKind; const Text: String; const TwoArgs: Boolean);
   var
@@ -1313,6 +1351,8 @@ begin
         HasBlend := False;
         StageAlphaTest := -1;
         StageAlphaTestExpr := nil;
+        StageAlphaTestText := '';
+        StageCondText := '';
         StageVC := False;
         StageMaskColor := False;
         StageInvVC := False;
@@ -1447,7 +1487,8 @@ begin
           begin
             { a number, or an expression of time and parms (burn-away) }
             FreeAndNil(StageAlphaTestExpr);
-            StageAlphaTestExpr := ParseD3ExpressionString(Lexer.RestOfLine, @Table);
+            StageAlphaTestText := Lexer.RestOfLine;
+            StageAlphaTestExpr := ParseD3ExpressionString(StageAlphaTestText, @Table);
             if (StageAlphaTestExpr <> nil) and StageAlphaTestExpr.IsConstant then
             begin
               StageAlphaTest := StageAlphaTestExpr.Eval(Default(TD3ExprContext));
@@ -1458,7 +1499,8 @@ begin
           if L = 'if' then
           begin
             FreeAndNil(StageCond);
-            StageCond := ParseD3ExpressionString(Lexer.RestOfLine, @Table);
+            StageCondText := Lexer.RestOfLine;
+            StageCond := ParseD3ExpressionString(StageCondText, @Table);
           end else
           if L = 'bumpyenvironment' then
           begin
@@ -1647,8 +1689,7 @@ begin
            HasStageColor and (StageMap <> '') and
            { built-in images aren't drawn, but for the x-ray view's (_scratch2) }
            ((Copy(StageMap, 1, 1) <> '_') or SameText(StageMap, '_scratch2') or
-            (SameText(StageMap, '_white') and not HasBlend)) and
-           (StageMap <> Result.StageImage) then
+            SameText(StageMap, '_quadratic') or (SameText(StageMap, '_white') and not HasBlend)) then
         begin
           SetLength(Result.ExtraStages, Length(Result.ExtraStages) + 1);
           Result.ExtraStages[High(Result.ExtraStages)].Image := StageMap;
@@ -1670,40 +1711,13 @@ begin
           Result.ExtraStages[High(Result.ExtraStages)].InverseVertexColor := StageInvVC;
           Result.ExtraStages[High(Result.ExtraStages)].ZeroClamp := StageZeroClampFlag;
           Result.ExtraStages[High(Result.ExtraStages)].MaskImage := StageMask;
-          SetLength(Result.LightStageOrder, Length(Result.LightStageOrder) + 1);
-          Result.LightStageOrder[High(Result.LightStageOrder)] := High(Result.ExtraStages);
-        end else
-        { a later stage with the first one's image (light shaders) }
-        if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
-           (Special <> 'specularmap') and (Special <> 'none') and not StageSpecial and
-           HasStageColor and (StageMap <> '') and (StageMap = Result.StageImage) then
-        begin
-          SetLength(Result.RepeatStages, Length(Result.RepeatStages) + 1);
-          Result.RepeatStages[High(Result.RepeatStages)].Image := StageMap;
-          if HasBlend then
-            Result.RepeatStages[High(Result.RepeatStages)].Blend := StageBlendMode
-          else
-            Result.RepeatStages[High(Result.RepeatStages)].Blend := bmOpaque;
-          Result.RepeatStages[High(Result.RepeatStages)].AlphaTest := StageAlphaTest;
-          for I := 0 to 3 do
-          begin
-            Result.RepeatStages[High(Result.RepeatStages)].ColorExpr[I] := Regs[I];
-            Regs[I] := nil;
-          end;
-          Result.RepeatStages[High(Result.RepeatStages)].TexOps := StageOps;
-          StageOps := nil;
-          Result.RepeatStages[High(Result.RepeatStages)].Condition := StageCond;
-          StageCond := nil;
-          Result.RepeatStages[High(Result.RepeatStages)].ZeroClamp := StageZeroClampFlag;
-          SetLength(Result.LightStageOrder, Length(Result.LightStageOrder) + 1);
-          Result.LightStageOrder[High(Result.LightStageOrder)] := -1 - High(Result.RepeatStages);
         end;
         { keep the color registers of the first plain stage (not a
           maskcolor stage's: it draws nothing, the stage it weighs is the
           one drawn) }
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
-           (Special <> 'specularmap') and not StageSpecial and not HasStageColor and
-           not StageMaskColor then
+           (Special <> 'specularmap') and (Special <> 'none') and not StageSpecial and
+           not HasStageColor and not StageMaskColor then
         begin
           HasStageColor := True;
           for I := 0 to 3 do
@@ -1748,7 +1762,34 @@ begin
           Result.DiffuseVertexColor := StageVC;
           Result.DiffuseInverseVertexColor := StageInvVC;
         end;
+        { a bump map after a set of lighting stages without a diffuse map
+          (a scrolling lava gloss under the rock: le_hell_post's caves):
+          the next set is the surface, its own bumps and shine light it }
+        if (Special = 'bumpmap') and (Result.BumpImage <> '') and (Result.DiffuseImage = '') and
+           (Result.SpecularImage <> '') then
+        begin
+          Result.BumpImage := '';
+          Result.SpecularImage := '';
+          FreeTexOps(BumpOps);
+          BumpOps := nil;
+        end;
+        if (Special = 'bumpmap') and (Result.BumpImage = '') and (BumpOps = nil) then
+        begin
+          BumpOps := StageOps;
+          StageOps := nil;
+        end;
         FreeTexOps(StageOps);
+        if (StageAlphaTestExpr <> nil) and (StageMap <> '') and
+           ((Result.BurnImage = '') or (Result.BurnImage = StageMap)) then
+        begin
+          SetLength(Result.BurnStages, Length(Result.BurnStages) + 1);
+          Result.BurnStages[High(Result.BurnStages)].AlphaTest :=
+            ParseD3ExpressionString(StageAlphaTestText, @Table);
+          if StageCondText <> '' then
+            Result.BurnStages[High(Result.BurnStages)].Condition :=
+              ParseD3ExpressionString(StageCondText, @Table);
+          Result.BurnStages[High(Result.BurnStages)].Edge := Special <> 'none';
+        end;
         { the first stage with an alpha test that changes (with time and
           parm7): the burn-away }
         if (StageAlphaTestExpr <> nil) and (Result.BurnAlphaTest = nil) and (StageMap <> '') then
@@ -1787,9 +1828,11 @@ begin
             Result.SpecularImage := StageMap;
         end else
         { "map _white" without a blend: the stage's color, opaque (drawn
-          without a texture; other built-in images aren't drawn) }
+          without a texture) and "map _quadratic" (the lamps' flares: the
+          flare's shader makes it); other built-in images aren't drawn }
         if (Special <> 'none') and (StageMap <> '') and (Result.StageImage = '') and
-           ((Copy(StageMap, 1, 1) <> '_') or (SameText(StageMap, '_white') and not HasBlend)) then
+           ((Copy(StageMap, 1, 1) <> '_') or SameText(StageMap, '_quadratic') or
+            (SameText(StageMap, '_white') and not HasBlend)) then
         begin
           Result.StageImage := StageMap;
           Result.StageBlend := StageBlendMode;
@@ -1943,12 +1986,23 @@ begin
       if (L = 'description') or (L = 'renderbump') then
         Lexer.SkipLine;
     end;
+    { light interactions without a diffuse map, and stages that aren't lit
+      (hell's lava: bump, specular, "blend add"): Doom 3 fills the depth
+      buffer with black, what is behind doesn't show through }
+    if (Result.DiffuseImage = '') and (Result.StageImage <> '') and
+       (Result.InteractionStageCount > 0) and not Result.Translucent then
+    begin
+      Result.DiffuseImage := D3BlackImage;
+      Result.DiffuseTexOps := BumpOps;
+      BumpOps := nil;
+    end;
   finally
     Lexer.Free;
     for I := 0 to 3 do
       FreeAndNil(Regs[I]);
     FreeAndNil(StageCond);
     FreeTexOps(StageOps);
+    FreeTexOps(BumpOps);
   end;
 end;
 
@@ -2283,6 +2337,11 @@ begin
   finally
     Lexer.Free;
   end;
+end;
+
+function TwoSidedMaterial(const Name: String): Boolean;
+begin
+  Result := (Decls <> nil) and Decls.Material(Name).TwoSided;
 end;
 
 initialization

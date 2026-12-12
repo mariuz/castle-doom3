@@ -24,8 +24,9 @@ type
     Material: String;
     Vertexes: array of TD3ProcVertex;
     Indexes: array of Int32;
-    { vertex colors (one per vertex) or none: the .proc has none, a
-      func_beam's quad has its shader parameters' color }
+    { vertex colors (one per vertex) or none: the .proc has none, Doom 3
+      BFG's .bproc whatever its tools left there (its vertexColor stages are
+      drawn with them), a func_beam's quad its shader parameters' color }
     Colors: array of TVector4;
   end;
 
@@ -109,7 +110,7 @@ implementation
 
 uses
   CastleLog,
-  Doom3Files, Doom3Bfg;
+  Doom3Files, Doom3Bfg, Doom3Decls;
 
 { TD3ProcModel }
 
@@ -373,6 +374,8 @@ begin
           M := nil;
           for I := 0 to High(Brm.Surfaces) do
           begin
+            if TwoSidedMaterial(Brm.Surfaces[I].Material) then
+              DropBackSides(Brm.Surfaces[I]);
             N := Length(Brm.Surfaces[I].Verts);
             if (N = 0) or (Length(Brm.Surfaces[I].Indexes) = 0) then
               Continue;
@@ -393,6 +396,12 @@ begin
               S.Vertexes[J].ST := Brm.Surfaces[I].Verts[J].ST;
               S.Vertexes[J].Normal := Brm.Surfaces[I].Verts[J].Normal;
             end;
+            { the vertex colors of the file: what was in the map compiler's
+              memory, but Doom 3 BFG draws "vertexColor" stages with them }
+            SetLength(S.Colors, Length(S.Vertexes));
+            for J := 0 to High(S.Vertexes) do
+              S.Colors[J] := Vector4(Brm.Surfaces[I].Verts[J].Color[0] / 255, Brm.Surfaces[I].Verts[J].Color[1] / 255,
+                Brm.Surfaces[I].Verts[J].Color[2] / 255, Brm.Surfaces[I].Verts[J].Color[3] / 255);
             N := Length(Brm.Surfaces[I].Indexes);
             SetLength(S.Indexes, N);
             for J := 0 to N - 1 do

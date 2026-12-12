@@ -137,7 +137,16 @@ type
       FLive: Integer;
       FSeed: Cardinal;
       FEnabled: Boolean;
+      { a surface's triangles (SetSurface): 3 corners each, their areas
+        added up, the triangles that emit in the per triangle mode }
+      FCorners: array of TVector3;
+      FAreas: array of Single;
+      FPerTriangle: Boolean;
+      FEmitting: Integer;
     procedure BuildScene;
+    function StageCount(const S: TD3ParticleStage): Integer;
+    procedure SurfacePlace(const Stage, Index, Cycle, StageParticles: Integer; out POrigin: TVector3;
+      out PAxis: TD3Axis);
     procedure SetEnabled(const Value: Boolean);
   public
     { Doom 3 coordinates. }
@@ -162,6 +171,15 @@ type
     { Rebuild the particles for this game time, seen along ViewAxis
       (the camera's Doom 3 axis). }
     procedure Update(const Time: Single; const ViewAxis: TD3Axis);
+    { Emit from a surface (Doom 3's R_ParticleDeform): Corners are its
+      triangles (3 each, clockwise front faces, Doom 3 coordinates).
+      "deform particle": the stages' counts are particles per 64 x 64
+      units of it, at random places on it; "deform particle2"
+      (PerTriangle): every triangle emits them all. The particles stay on
+      their place of the surface when MoveSurface moves it.
+      Returns the number of particles (0: too small to emit any). }
+    function SetSurface(const Corners: array of TVector3; const PerTriangle: Boolean): Integer;
+    procedure MoveSurface(const Corners: array of TVector3);
     { Nothing left to show (and no more to come). }
     function Finished(const Time: Single): Boolean;
     { Forget where the particles were spawned (restarting an emitter). }
@@ -892,6 +910,11 @@ begin
       FStages[I].SpawnCycle[J] := -1;
 end;
 
+const
+  { the most particles of a surface's stage (Doom 3 has no limit; its data
+    stays below it but for a few big lava pools) }
+  MaxSurfaceParticles = 2000;
+
 destructor TD3ParticleEmitter.Destroy;
 var
   I: Integer;
@@ -963,8 +986,126 @@ begin
   FScene.CastShadows := False;
 end;
 
+function TD3ParticleEmitter.StageCount(const S: TD3ParticleStage): Integer;
+begin
+  Result := S.Count;
+  if FCorners <> nil then
+  begin
+    if FPerTriangle then
+      Result := S.Count * FEmitting
+    else
+      Result := Min(MaxSurfaceParticles, Trunc(S.Count * FAreas[High(FAreas)] / 4096));
+  end;
+end;
+
+function TD3ParticleEmitter.SetSurface(const Corners: array of TVector3; const PerTriangle: Boolean): Integer;
+var
+  I, J, N, MostCount: Integer;
+  Area: Single;
+begin
+  SetLength(FCorners, (Length(Corners) div 3) * 3);
+  MoveSurface(Corners);
+  SetLength(FAreas, Length(FCorners) div 3);
+  Area := 0;
+  for I := 0 to High(FAreas) do
+  begin
+    Area := Area + TVector3.CrossProduct(FCorners[I * 3 + 1] - FCorners[I * 3],
+      FCorners[I * 3 + 2] - FCorners[I * 3]).Length / 2;
+    FAreas[I] := Area;
+  end;
+  FPerTriangle := PerTriangle;
+  MostCount := 1;
+  for I := 0 to FDecl.Stages.Count - 1 do
+    MostCount := Max(MostCount, FDecl.Stages[I].Count);
+  FEmitting := Min(Length(FAreas), Max(1, MaxSurfaceParticles div MostCount));
+  Result := 0;
+  if FAreas = nil then
+    Exit;
+  for I := 0 to FDecl.Stages.Count - 1 do
+  begin
+    N := StageCount(FDecl.Stages[I]);
+    Inc(Result, N);
+    SetLength(FStages[I].SpawnCycle, N);
+    SetLength(FStages[I].SpawnOrigin, N);
+    SetLength(FStages[I].SpawnAxis, N);
+    for J := 0 to N - 1 do
+      FStages[I].SpawnCycle[J] := -1;
+  end;
+end;
+
+procedure TD3ParticleEmitter.MoveSurface(const Corners: array of TVector3);
+var
+  I: Integer;
+  N: TVector3;
+begin
+  for I := 0 to Min(High(FCorners), High(Corners)) do
+    FCorners[I] := Corners[I];
+  if Length(FCorners) < 3 then
+    Exit;
+  { what portal visibility asks: a little in front of the surface }
+  N := TVector3.CrossProduct(FCorners[2] - FCorners[0], FCorners[1] - FCorners[0]);
+  Origin := (FCorners[0] + FCorners[1] + FCorners[2]) / 3;
+  if not N.IsZero then
+    Origin := Origin + N.Normalize * 2;
+end;
+
+{ Where on the surface a particle is: the same triangle and place in it
+  for its whole life (the randoms come from its index and cycle). }
+procedure TD3ParticleEmitter.SurfacePlace(const Stage, Index, Cycle, StageParticles: Integer;
+  out POrigin: TVector3; out PAxis: TD3Axis);
+var
+  R: TParticleRandom;
+  T, Lo, Hi: Integer;
+  Wanted, F1, F2, F3, Sum: Single;
+  N, Fwd, Lft: TVector3;
+  K: Integer;
+begin
+  R.Seed(FSeed + Cardinal(Stage) * 977 + 777, Cardinal(Index), Cardinal(Cycle));
+  if FPerTriangle then
+    { spread when not all of them emit }
+    T := Integer(Int64(Index div StageParticles) * Length(FAreas) div FEmitting)
+  else
+  begin
+    Wanted := R.Next * FAreas[High(FAreas)];
+    Lo := 0;
+    Hi := High(FAreas);
+    while Lo < Hi do
+    begin
+      T := (Lo + Hi) div 2;
+      if FAreas[T] < Wanted then
+        Lo := T + 1
+      else
+        Hi := T;
+    end;
+    T := Lo;
+  end;
+  F1 := R.Next;
+  F2 := R.Next;
+  F3 := R.Next;
+  Sum := F1 + F2 + F3 + 0.0001;
+  POrigin := (FCorners[T * 3] * F1 + FCorners[T * 3 + 1] * F2 + FCorners[T * 3 + 2] * F3) / Sum;
+  { the triangle's normal is the system's up (z) }
+  N := TVector3.CrossProduct(FCorners[T * 3 + 2] - FCorners[T * 3], FCorners[T * 3 + 1] - FCorners[T * 3]);
+  if N.IsZero then
+    N := Vector3(0, 0, 1)
+  else
+    N := N.Normalize;
+  if Abs(N.Z) < 0.9 then
+    Fwd := TVector3.CrossProduct(N, Vector3(0, 0, 1)).Normalize
+  else
+    Fwd := TVector3.CrossProduct(N, Vector3(0, 1, 0)).Normalize;
+  Lft := TVector3.CrossProduct(N, Fwd);
+  for K := 0 to 2 do
+  begin
+    PAxis.Data[0, K] := Fwd.Data[K];
+    PAxis.Data[1, K] := Lft.Data[K];
+    PAxis.Data[2, K] := N.Data[K];
+  end;
+end;
+
 procedure TD3ParticleEmitter.Update(const Time: Single; const ViewAxis: TD3Axis);
 var
+  Particles, Bunch: Integer;
   I, Index, PCycle, EffCycles, Trail, NumTrails, IntFrame, K: Integer;
   S: TD3ParticleStage;
   St: ^TStageState;
@@ -1022,11 +1163,16 @@ begin
     EffCycles := S.Cycles;
     if OneShot and (EffCycles = 0) then
       EffCycles := 1;
-    if (StageAge >= 0) and (S.Count > 0) then
+    Particles := StageCount(S);
+    { the particles one bunch is spread over (all, or a triangle's) }
+    Bunch := Particles;
+    if FPerTriangle then
+      Bunch := S.Count;
+    if (StageAge >= 0) and (Particles > 0) then
     begin
-      for Index := 0 to S.Count - 1 do
+      for Index := 0 to Particles - 1 do
         begin
-          BunchOffset := S.Time * S.Bunching * Index / S.Count;
+          BunchOffset := S.Time * S.Bunching * (Index mod Bunch) / Bunch;
           PAge := StageAge - BunchOffset;
           PCycle := Floor(PAge / S.CycleTime);
           if PCycle < 0 then
@@ -1048,6 +1194,8 @@ begin
           end;
           SpawnOrigin := St^.SpawnOrigin[Index];
           SpawnAxis := St^.SpawnAxis[Index];
+          if FCorners <> nil then
+            SurfacePlace(I, Index, PCycle, Bunch, SpawnOrigin, SpawnAxis);
           R.Seed(FSeed + Cardinal(I) * 977, Cardinal(Index), Cardinal(PCycle));
 
           { color }
@@ -1058,7 +1206,7 @@ begin
             Fade := Fade * ((1 - Frac) / S.FadeOut);
           if S.FadeIndex > 0 then
           begin
-            IndexFrac := (S.Count - Index) / S.Count;
+            IndexFrac := (Bunch - Index mod Bunch) / Bunch;
             if IndexFrac < S.FadeIndex then
               Fade := Fade * (IndexFrac / S.FadeIndex);
           end;

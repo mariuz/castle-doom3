@@ -144,7 +144,7 @@ grep -qE "Debug view: lights [0-9]+, triggers 8, collision polygons [1-9][0-9]*,
 run_test stages testmap "W:1,O:notarget,G:640 -150 0,A:90,P:45,W:0.4,S,G:740 -200 96,A:-45,W:0.3,S,W:1,S,Q"
 grep -q 'Sky "textures/test/sky"' test_output/stages.log || { echo "::error::the skybox should be set up"; exit 1; }
 cmp -s test_output/stages_2.png test_output/stages_3.png && { echo "::error::the terminal screen should scroll"; exit 1; } || true
-grep -q "Material stages: 2 overlays, 2 sprites, 4 glass surfaces" test_output/stages.log || { echo "::error::overlay stages, sprites and glass should be built"; exit 1; }
+grep -q "Material stages: 2 overlays, 1 sprites, 4 glass surfaces, 1 flares" test_output/stages.log || { echo "::error::overlay stages, sprites and glass should be built"; exit 1; }
 grep -q "X-ray: 1 stages (xrayRenderMap windows and _scratch2 panes), 1 entities with an x-ray skin" test_output/stages.log || { echo "::error::the x-ray window and its entity's x-ray copy should be built"; exit 1; }
 grep -q "Lights of a spectrum (only for surfaces of that spectrum; left out): 1" test_output/stages.log || { echo "::error::the light of a spectrum should be left out"; exit 1; }
 grep -q "Special stages: 2 heat haze glass surfaces, 2 reflections" test_output/stages.log || { echo "::error::the heat haze pane and the cube map reflections should be built"; exit 1; }

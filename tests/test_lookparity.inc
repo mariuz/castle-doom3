@@ -311,31 +311,464 @@ begin
   end;
 end;
 
-{ Fog goes over whole triangles: the ones that touch its box. }
-procedure TestFogSplit;
+{ Fog goes over whole triangles: the ones that touch its box. The fog
+  lights are lights to the game: off they are black, they fade and move. }
+procedure TestFogLights;
 var
   Points: TVector3List;
-  Indexes, InIndexes, OutIndexes: TInt32List;
+  Indexes: TInt32List;
+  Masks: TD3IntArray;
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Game: TD3Game;
+  Fog, Off, I, Both: Integer;
+
+  { the uniforms the effects under Map have for the fog at Top }
+  function Uniform(const Node: TX3DNode; const Name: String): TX3DField;
+  begin
+    Result := Node.Field(Name);
+  end;
+
+  procedure CountEffects(const Scene: TCastleScene);
+  var
+    Shapes: TShapeList;
+    S: TShape;
+    K: Integer;
+    Effect: TX3DNode;
+  begin
+    if Scene = nil then
+      Exit;
+    Shapes := Scene.Shapes.TraverseList(False);
+    for S in Shapes do
+    begin
+      if S.State.Effects <> nil then
+        for K := 0 to S.State.Effects.Count - 1 do
+        begin
+          Effect := S.State.Effects[K];
+          if Uniform(Effect, 'd3_fog_color_1') <> nil then
+            Inc(Both);
+        end;
+      if (S.Node <> nil) and (S.Node.Appearance <> nil) then
+        for K := 0 to S.Node.Appearance.FdEffects.Count - 1 do
+          if Uniform(S.Node.Appearance.FdEffects[K], 'd3_fog_color_1') <> nil then
+            Inc(Both);
+    end;
+  end;
+
 begin
   Points := TVector3List.Create;
   Indexes := TInt32List.Create;
-  InIndexes := TInt32List.Create;
-  OutIndexes := TInt32List.Create;
   try
     { one inside, one that reaches out of the box, one outside }
     Points.AddRange([Vector3(1, 1, 1), Vector3(2, 1, 1), Vector3(1, 2, 1),
       Vector3(5, 5, 5), Vector3(50, 5, 5), Vector3(5, 50, 5),
       Vector3(20, 0, 0), Vector3(30, 0, 0), Vector3(20, 9, 0)]);
     Indexes.AddRange([0, 1, 2, 6, 7, 8, 3, 4, 5]);
-    D3SplitAtBox(Points, Indexes, Box3D(Vector3(0, 0, 0), Vector3(10, 10, 10)), InIndexes, OutIndexes);
-    CheckEquals(6, InIndexes.Count, 'the triangles that touch the fog''s box');
-    CheckEquals(3, OutIndexes.Count, 'the triangle outside it');
-    CheckEquals(3, InIndexes[3], 'the one that reaches out is whole');
-    CheckEquals(6, OutIndexes[0], 'the one outside');
+    Masks := D3TriangleBoxes(Points, Indexes, [Box3D(Vector3(0, 0, 0), Vector3(10, 10, 10)),
+      Box3D(Vector3(4, 0, 0), Vector3(25, 20, 20))]);
+    CheckEquals(3, Length(Masks), 'a mask a triangle');
+    CheckEquals(1, Masks[0], 'the triangle inside touches the first fog');
+    CheckEquals(2, Masks[1], 'the one outside only the second');
+    CheckEquals(3, Masks[2], 'the one that reaches out both');
   finally
     FreeAndNil(Points);
     FreeAndNil(Indexes);
-    FreeAndNil(InIndexes);
-    FreeAndNil(OutIndexes);
   end;
+
+  World := TCastleRootTransform.Create(nil);
+  Game := nil;
+  try
+    Map := TDoom3Map.Create(World);
+    World.Add(Map);
+    Check(Map.LoadMap('testmap'), 'load testmap for its fog lights');
+    Game := TD3Game.Create(Map);
+    Game.Spawn;
+    Fog := Map.FindLight('fog_1');
+    Off := Map.FindLight('fog_2');
+    Check((Fog >= 0) and (Off >= 0), 'the fog lights are lights');
+    if (Fog < 0) or (Off < 0) then
+      Exit;
+    Check((Map.Light(Fog).Fog >= 0) and (Map.Light(Map.FindLight('light_1')).Fog < 0), 'known as fog');
+    Both := 0;
+    for I := 0 to Map.AreaCount - 1 do
+      CountEffects(Map.AreaScene(I));
+    Check(Both > 0, 'the floor is in both fogs');
+    CheckNear(0.6, Map.Light(Fog).Color.Y, 'a fog''s color');
+    CheckNear(0, Map.Light(Off).Color.Y, 'a fog that is off is black');
+    CheckNear(0, Map.LightStrengthAt(Fog, Map.Light(Fog).Location), 'it lights nothing');
+    Check(not Map.Light(Off).StartOn, 'start_off');
+    Game.Activate(Game.FindEntity('fog_2'));
+    Game.Update(0.05, D3ToCge(Vector3(420, -250, 68)));
+    CheckNear(0.3, Map.Light(Off).Color.Y, 'switched on it has its color');
+
+    { target_fadeentity fades color and distance }
+    Game.Activate(Game.FindEntity('target_fadefog_1'));
+    for I := 1 to 10 do
+      Game.Update(0.05, D3ToCge(Vector3(420, -250, 68)));
+    Check((Map.Light(Fog).Parms.Parms[3] > 500) and (Map.Light(Fog).Parms.Parms[3] < 4900),
+      'half a second into the fade the fog is thinner');
+    for I := 1 to 15 do
+      Game.Update(0.05, D3ToCge(Vector3(420, -250, 68)));
+    CheckNear(5000, Map.Light(Fog).Parms.Parms[3], 'then at the target''s distance');
+    CheckNear(0.2, Map.Light(Fog).Color.Y, 'and color');
+  finally
+    FreeAndNil(Game);
+    FreeAndNil(World);
+  end;
+end;
+
+{ Surfaces that burn away, stages that draw nothing, two lighting sets. }
+procedure TestBurnStages;
+var
+  M: TD3Material;
+  Ctx: TD3ExprContext;
+begin
+  M := Decls.ParseMaterial('test/inline_burn',
+    '{ blend diffusemap' + LineEnding + 'map d.tga' + LineEnding + '}' + LineEnding +
+    '{' + LineEnding + 'if ( parm7 == 0 )' + LineEnding + 'blend gl_zero, gl_one' + LineEnding +
+    'map noise.tga' + LineEnding + '}' + LineEnding +
+    '{' + LineEnding + 'if ( parm7 )' + LineEnding + 'blend gl_zero, gl_one' + LineEnding +
+    'map noise.tga' + LineEnding + 'alphaTest 0.05 + 0.3 * ( time - parm7 )' + LineEnding + '}' + LineEnding +
+    '{' + LineEnding + 'if ( parm7 )' + LineEnding + 'blend add' + LineEnding +
+    'map noise.tga' + LineEnding + 'alphaTest 0.3 * ( time - parm7 )' + LineEnding + '}');
+  try
+    Check(Length(M.BurnStages) > 0, 'a surface that burns away');
+    CheckEquals('d.tga', M.DiffuseImage, 'is drawn by its diffuse map');
+    Ctx := DefaultExprContext;
+    Ctx.Time := 12;
+    Ctx.Parms[7] := 10;
+    CheckNear(0.65, M.BurnCutoff(Ctx, False), 'two seconds later up to 0.65 is gone');
+    CheckNear(0.6, M.BurnCutoff(Ctx, True), 'and the edge glows from 0.6');
+  finally M.Free end;
+
+  M := Decls.ParseMaterial('test/inline_lavarock',
+    '{ blend bumpmap map gloss_local.tga }' + LineEnding +
+    '{ blend specularmap map gloss_s.tga }' + LineEnding +
+    '{ blend bumpmap map rock_local.tga }' + LineEnding +
+    '{ blend diffusemap map rock_d.tga }' + LineEnding +
+    '{ blend specularmap map rock_s.tga }');
+  try
+    CheckEquals('rock_local.tga', M.BumpImage, 'the set with the diffuse map is the surface');
+    CheckEquals('rock_s.tga', M.SpecularImage, 'its highlights too');
+  finally M.Free end;
+end;
+
+{ deform particle: over the whole surface by its area, deform particle2:
+  the system at every triangle. }
+procedure TestSurfaceParticles;
+var
+  Decl: TD3ParticleDecl;
+  Emitter: TD3ParticleEmitter;
+  { a 128 x 128 floor: 4 units of 4096 }
+  Floor: array [0..5] of TVector3;
+  Count, Each: Integer;
+begin
+  Floor[0] := Vector3(0, 0, 0);
+  Floor[1] := Vector3(0, 128, 0);
+  Floor[2] := Vector3(128, 128, 0);
+  Floor[3] := Floor[0];
+  Floor[4] := Floor[2];
+  Floor[5] := Vector3(128, 0, 0);
+  Decl := ParticleDecl('test_steam');
+  Check(Decl <> nil, 'test_steam');
+  if Decl = nil then
+    Exit;
+  Each := Decl.Stages[0].Count + Decl.Stages[1].Count;
+  Emitter := TD3ParticleEmitter.Create(Decl, 0);
+  try
+    Count := Emitter.SetSurface(Floor, False);
+    CheckEquals(4 * Each, Count, 'the count for every 4096 square units');
+  finally FreeAndNil(Emitter) end;
+  Emitter := TD3ParticleEmitter.Create(Decl, 0);
+  try
+    Count := Emitter.SetSurface(Floor, True);
+    CheckEquals(2 * Each, Count, 'the count for every triangle');
+  finally FreeAndNil(Emitter) end;
+  Floor[2] := Vector3(8, 8, 0);
+  Floor[1] := Vector3(0, 8, 0);
+  Floor[4] := Floor[2];
+  Floor[5] := Vector3(8, 0, 0);
+  Emitter := TD3ParticleEmitter.Create(Decl, 0);
+  try
+    CheckEquals(0, Emitter.SetSurface(Floor, False), 'a surface too small for one');
+  finally FreeAndNil(Emitter) end;
+end;
+
+{ 2026-12-12: the lamps' flares, lit materials without a diffuse or bump
+  map, two sided surfaces, a LWO surface's color. }
+{ A LWO2 model of one triangle whose surface "textures/test/metal" has the
+  color (0.5, 0.25, 1) and no vertex colors. }
+function ColoredLwo: TMemoryStream;
+
+  function U2(const V: Integer): AnsiString;
+  begin
+    Result := Chr(V shr 8) + Chr(V and 255);
+  end;
+
+  function U4(const V: Cardinal): AnsiString;
+  begin
+    Result := U2(V shr 16) + U2(V and $FFFF);
+  end;
+
+  function F4(const V: Single): AnsiString;
+  begin
+    Result := U4(PCardinal(@V)^);
+  end;
+
+  function Chunk(const Id, Data: AnsiString): AnsiString;
+  begin
+    Result := Id + U4(Length(Data)) + Data;
+    if Odd(Length(Data)) then
+      Result := Result + #0;
+  end;
+
+var
+  Surface, Body: AnsiString;
+begin
+  Surface := 'textures/test/metal' + #0; { 20 bytes }
+  Body := 'LWO2' + Chunk('TAGS', Surface) +
+    Chunk('PNTS', F4(0) + F4(0) + F4(0) + F4(1) + F4(0) + F4(0) + F4(0) + F4(1) + F4(0)) +
+    Chunk('POLS', 'FACE' + U2(3) + U2(0) + U2(1) + U2(2)) +
+    Chunk('PTAG', 'SURF' + U2(0) + U2(0)) +
+    Chunk('SURF', Surface + #0#0 + 'COLR' + U2(14) + F4(0.5) + F4(0.25) + F4(1) + U2(0));
+  Body := 'FORM' + U4(Length(Body)) + Body;
+  Result := TMemoryStream.Create;
+  Result.WriteBuffer(Body[1], Length(Body));
+  Result.Position := 0;
+end;
+
+procedure TestFlaresAndLitStages;
+const
+  { a quad in the y = 0 plane, clockwise seen from above (Doom 3's front) }
+  Points: array [0..3] of TVector3 = (
+    (X: 0; Y: 0; Z: 0), (X: 8; Y: 0; Z: 0), (X: 8; Y: 0; Z: 2), (X: 0; Y: 0; Z: 2));
+  Indexes: array [0..5] of Int32 = (0, 2, 1, 0, 3, 2);
+  Strip: array [0..5] of Int32 = (0, 2, 1, 0, 2, 1);
+var
+  Corners: TD3Vector3Array;
+  Normal: TVector3;
+  Shape: TShapeNode;
+  M: TD3Material;
+  Geometry: TIndexedTriangleSetNode;
+  I: Integer;
+  Area: Single;
+  Model: TD3StaticModel;
+  Stream: TMemoryStream;
+begin
+  Check(D3QuadWinding(Points, Indexes, Corners, Normal), 'two triangles are one quad');
+  CheckEquals(4, Length(Corners), 'the quad has four corners');
+  CheckNear(1, Abs(Normal.Y), 'its normal is the y axis');
+  { the corners go around: the sum of the cross products is twice the area,
+    and turns like the triangles }
+  Area := 0;
+  if Length(Corners) = 4 then
+    for I := 0 to 3 do
+      Area := Area + TVector3.CrossProduct(Corners[(I + 1) mod 4], Corners[I]).Y;
+  CheckNear(32, Area * Normal.Y, 'the corners are in order, turning like the triangles');
+  Check(not D3QuadWinding(Points, Strip, Corners, Normal), 'the same triangle twice is no quad');
+  Check(not D3QuadWinding(Points, [0, 2, 1], Corners, Normal), 'one triangle is no quad');
+
+  Check(D3QuadWinding(Points, Indexes, Corners, Normal), 'the quad again');
+  Shape := FlareShapeNode(Corners, Normal, 'textures/test/flare2', nil);
+  try
+    Geometry := Shape.Geometry as TIndexedTriangleSetNode;
+    CheckEquals(54, Geometry.FdIndex.Count, 'a flare has 18 triangles');
+    CheckEquals(16, (Geometry.Coord as TCoordinateNode).FdPoint.Count, 'of 16 vertexes');
+    CheckEquals(4, Geometry.FdAttrib.Count, 'and four vertex attributes');
+    Check(Shape.Collision = scNone, 'nothing collides with it');
+    Check(not Shape.Appearance.ShadowCaster, 'it casts no shadow');
+    { flare2's size is 24 }
+    CheckNear(8 + 2 * 25, Shape.BBox.Size.X, 'its box has room for the border');
+  finally
+    Shape.Free;
+  end;
+
+  { the lamps' _quadratic image: the flare's shader makes it }
+  M := Decls.ParseMaterial('test/inline_flare', 'deform flare 16' + LineEnding +
+    '{ blend add map _quadratic colored vertexColor }');
+  CheckEquals('_quadratic', M.StageImage, 'a flare stage with _quadratic is drawn');
+  M.Free;
+
+  { hell's lava: lit by its specular map only, over black }
+  M := Decls.ParseMaterial('test/inline_lava',
+    '{ blend bumpmap map l_local.tga scale 2, 2' + LineEnding + '}' + LineEnding +
+    '{ blend specularmap map l_s.tga }' + LineEnding +
+    '{ blend add map l_fx.tga }');
+  CheckEquals(D3BlackImage, M.DiffuseImage, 'a lit material without a diffuse map is black');
+  CheckEquals('l_fx.tga', M.StageImage, 'its glow is an overlay');
+  CheckEquals(1, M.OverlayCount, 'one overlay');
+  CheckEquals(1, Length(M.DiffuseTexOps), 'with the bump map''s texture matrix');
+  M.Free;
+  M := Decls.ParseMaterial('test/inline_lava2', 'translucent' + LineEnding +
+    '{ blend bumpmap map l_local.tga }' + LineEnding + '{ blend add map l_fx.tga }');
+  CheckEquals('', M.DiffuseImage, 'a translucent one shows what is behind it');
+  M.Free;
+
+  { a LWO surface's own color is its vertex color }
+  Stream := ColoredLwo;
+  Model := TD3StaticModel.Create;
+  try
+    Check(Model.LoadLwo(Stream), 'the colored model loads');
+    CheckEquals(1, Model.Surfaces.Count, 'with one surface');
+    if Model.Surfaces.Count = 1 then
+    begin
+      CheckEquals(3, Length(Model.Surfaces[0].Colors), 'its vertexes have colors');
+      if Length(Model.Surfaces[0].Colors) = 3 then
+        Check(TVector4.Equals(Model.Surfaces[0].Colors[0], Vector4(0.5, 0.25, 1, 1), 0.01),
+          'the surface''s color');
+    end;
+  finally
+    Model.Free;
+    Stream.Free;
+  end;
+
+  CheckNear(0, DefaultSpecular, 'no highlights without a specular map');
+end;
+
+{ Doom 3 BFG's two sided surfaces have a turned copy of themselves
+  (R_CreateBackSides): taken away when loading. }
+procedure TestDropBackSides;
+var
+  S, Other: TBfgSurface;
+  I: Integer;
+begin
+  S := Default(TBfgSurface);
+  SetLength(S.Verts, 8);
+  for I := 0 to 7 do
+  begin
+    S.Verts[I] := Default(TBfgVertex);
+    S.Verts[I].Position := Vector3(I mod 4, Sqr(I mod 4), 5);
+    S.Verts[I].Normal := Vector3(0, 0, 1 - 2 * (I div 4));
+  end;
+  { the triangles in another order than the tools made them }
+  S.Indexes := [0, 1, 2, 4, 6, 5, 0, 2, 3, 4, 7, 6];
+  Other := S;
+  Check(DropBackSides(S), 'a turned copy is found');
+  CheckEquals(4, Length(S.Verts), 'half of the vertexes stay');
+  CheckEquals(6, Length(S.Indexes), 'half of the triangles stay');
+  if Length(S.Indexes) = 6 then
+    Check((S.Indexes[0] = 0) and (S.Indexes[2] = 2) and (S.Indexes[5] = 3), 'the front ones');
+  Check(not DropBackSides(S), 'nothing more to take away');
+
+  { two sheets that aren't copies of each other }
+  SetLength(Other.Verts, 8);
+  Other.Verts[6].Position := Vector3(9, 9, 9);
+  Check(not DropBackSides(Other), 'another shape stays whole');
+  CheckEquals(8, Length(Other.Verts), 'with all its vertexes');
+end;
+
+{ Surfaces that too many lights reach are split, and lights that closed
+  doors cut off from the view are out. }
+procedure TestCrowdedSurfacesAndClosedLights;
+var
+  World: TCastleRootTransform;
+  Map: TDoom3Map;
+  Camera: TCastleCamera;
+  I, Whole, Triangles, SavedLimit, Near, Far: Integer;
+
+  procedure Load(out Shapes, Tris: Integer);
+  var
+    A: Integer;
+  begin
+    Check(Map.LoadMap('testmap'), 'load testmap for crowded surfaces');
+    Shapes := 0;
+    Tris := 0;
+    for A := 0 to Map.AreaCount - 1 do
+    begin
+      Shapes := Shapes + Map.AreaScene(A).Shapes.TraverseList(False).Count;
+      Tris := Tris + Map.AreaScene(A).TrianglesCount;
+    end;
+  end;
+
+var
+  WholeTriangles: Integer;
+begin
+  World := TCastleRootTransform.Create(nil);
+  SavedLimit := D3CrowdedLights;
+  try
+    Map := TDoom3Map.Create(World);
+    World.Add(Map);
+    Camera := TCastleCamera.Create(World);
+    World.Add(Camera);
+    Map.SpawnModels := False;
+    Load(Whole, WholeTriangles);
+    D3CrowdedLights := 2;
+    Load(I, Triangles);
+    Check(I > Whole, 'surfaces with over 2 lights are split');
+    CheckEquals(WholeTriangles, Triangles, 'into the same triangles');
+    D3CrowdedLights := SavedLimit;
+    Load(I, Triangles);
+    CheckEquals(Whole, I, 'nothing to split with the usual limit');
+
+    { room A, its door shut; light_1 is there, light_2 in room B }
+    Camera.ProjectionMatrix := PerspectiveProjectionMatrixDeg(60, 1, 1, 10000);
+    Camera.SetView(D3ToCge(Vector3(-160, -160, 40)), Vector3(1, 0, 0), Vector3(0, 1, 0));
+    Near := -1;
+    Far := -1;
+    for I := 0 to Map.LightCount - 1 do
+      if (Map.Light(I).Node.Intensity > 0) and not Map.Light(I).NoShadows then
+      begin
+        if (Near < 0) and (Map.Light(I).CenterArea = 0) then
+          Near := I;
+        if (Far < 0) and (Map.Light(I).CenterArea = 1) then
+          Far := I;
+      end;
+    Check((Near >= 0) and (Far >= 0), 'a light in each room');
+    if (Near >= 0) and (Far >= 0) then
+    begin
+      Map.UpdateVisibility(Camera);
+      Check(not Map.Light(Far).ClosedOff, 'the door is open: the far room''s light is on');
+      for I := 0 to High(Map.Portals.PortalClosed) do
+        Map.Portals.PortalClosed[I] := True;
+      Map.UpdateVisibility(Camera);
+      Check(Map.Light(Far).ClosedOff, 'the door is shut: it is out');
+      CheckNear(0, Map.Light(Far).Node.Intensity, 'at intensity 0');
+      Check(Map.Light(Far).Node.IsOn, 'but still in the shaders');
+      CheckNear(0, Map.LightStrengthAt(Far, Map.Light(Far).Location), 'it lights nothing');
+      Check(Map.Light(Near).Node.Intensity > 0, 'the near light stays');
+      for I := 0 to High(Map.Portals.PortalClosed) do
+        Map.Portals.PortalClosed[I] := False;
+      Map.UpdateVisibility(Camera);
+      Check(Map.Light(Far).Node.Intensity > 0, 'the door opens: it shines again');
+    end;
+  finally
+    D3CrowdedLights := SavedLimit;
+    FreeAndNil(World);
+  end;
+end;
+
+{ md5 models: vertexes on a texture's seam share their normal, and mirrored
+  triangles get the opposite bitangent. }
+procedure TestMd5MirroredMesh;
+const
+  { a fold of two quads along y, the second one's texture mirrored }
+  Model = 'MD5Version 10 commandline "" numJoints 1 numMeshes 1' + LineEnding +
+    'joints { "origin" -1 ( 0 0 0 ) ( 0 0 0 ) }' + LineEnding +
+    'mesh { shader "textures/test/metal" numverts 4' + LineEnding +
+    'vert 0 ( 0 0 ) 0 1' + LineEnding + 'vert 1 ( 1 0 ) 1 1' + LineEnding +
+    'vert 2 ( 0 1 ) 2 1' + LineEnding + 'vert 3 ( 0 0.1 ) 3 1' + LineEnding +
+    'numtris 2 tri 0 0 1 2 tri 1 1 3 2' + LineEnding +
+    'numweights 4' + LineEnding +
+    'weight 0 0 1 ( 0 0 0 )' + LineEnding + 'weight 1 0 1 ( 10 0 0 )' + LineEnding +
+    'weight 2 0 1 ( 10 10 0 )' + LineEnding + 'weight 3 0 1 ( 10 0 10 )' + LineEnding + '}';
+var
+  M: TD3Md5Model;
+  Mesh: TD3Md5Mesh;
+  I, Shared: Integer;
+begin
+  M := TD3Md5Model.Create;
+  try
+    Check(M.LoadFromText(Model), 'a mirrored md5 mesh loads');
+    Mesh := M.Meshes[0];
+    CheckEquals(6, Length(Mesh.Verts), 'the two vertexes both sides use are doubled');
+    CheckEquals(Length(Mesh.Verts), Length(Mesh.FirstAt), 'every vertex knows the first at its place');
+    Shared := 0;
+    for I := 0 to High(Mesh.FirstAt) do
+      if Mesh.FirstAt[I] <> I then
+        Inc(Shared);
+    CheckEquals(2, Shared, 'the doubles share their normals');
+    for I := 0 to 2 do
+      Check((Mesh.Tris[I] <> Mesh.Tris[3]) and (Mesh.Tris[I] <> Mesh.Tris[4]) and
+        (Mesh.Tris[I] <> Mesh.Tris[5]), 'the triangles have no vertex in common');
+  finally FreeAndNil(M) end;
 end;

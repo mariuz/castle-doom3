@@ -120,6 +120,7 @@ Doom 3 pushes the engine harder than most games: hundreds of lights per map, tho
 - shader programs: per-light data in a shared light effect (**K**), the shadowed pass sharing the lit pass's programs and preparing shapes with the scene's lights (**T**), lights sorted by their shader code and unused programs kept (**U**), effects with uniforms sharing a program when they opt in (**AD**);
 - modern rendering: several environment probes and irradiance volumes (**P**, `r_envProbes`), temporal anti-aliasing (**Q**, `r_taa`).
 - sound: a low-pass filter on every sound (**AJ**, `SoundEngine.LowPass`: the envirosuit's muffled sound).
+- rendering: the tangents of mirrored textures (**AK**: bumps lit from the right side).
 
 ---
 

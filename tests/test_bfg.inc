@@ -645,6 +645,23 @@ begin
       Check((R1 < 170) and (B1 > 90), 'the second end point is gray');
     end;
     FreeAndNil(Dds);
+    { its own texels, for the shader to decode (BfgYCoCgDecodeCode) }
+    W.Position := 0;
+    Dds := BfgCompressedDds(W, nil, False, True);
+    Check(Dds <> nil, 'a YCoCg .bimage is taken as it is for the shader');
+    if Dds <> nil then
+    begin
+      B := Dds.Memory;
+      CheckEquals(128 + 32, Dds.Size, 'the YCoCg DDS has the header and both levels');
+      Check(B[87] = Ord('5'), 'the YCoCg DDS is DXT5');
+      Check(CompareMem(B + 128, @YCoCg[0], 16), 'the YCoCg blocks are copied as they are');
+    end;
+    FreeAndNil(Dds);
+    W.Clear;
+    WriteBfgImage2(W, 7, 0, Dxt1, Dxt1);
+    W.Position := 0;
+    Dds := BfgCompressedDds(W, nil, False, True);
+    Check(Dds = nil, 'a DXT1 image is not YCoCg');
 
     W.Clear;
     WriteBfgImage(W, 7, 0, 4, 4, Dxt1);

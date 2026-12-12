@@ -343,6 +343,11 @@ var
   PointColors: array of TVector4;
   PointHasColor: array of Boolean;
   AnyColor: Boolean;
+  { the surfaces' own colors, by the index of their tag }
+  SurfColors: array of TVector4;
+  SubId, SurfName: String;
+  SubEnd: Integer;
+  SurfColor: TVector4;
   Polys: array of TPolygon;
   VmapType, PolsType, PtagType: String;
   UV: TVector2;
@@ -473,6 +478,38 @@ begin
             end;
           end;
       end else
+      { a surface's own color: Doom 3's vertex color where the model has
+        none (often 0.78 grey) }
+      if ChunkId = 'SURF' then
+      begin
+        SurfName := R.S0;
+        R.S0; { source }
+        while R.Pos + 6 <= ChunkEnd do
+        begin
+          SubId := TEncoding.ANSI.GetString(R.Data, R.Pos, 4);
+          Inc(R.Pos, 4);
+          Count := R.U2;
+          SubEnd := R.Pos + Count + (Count and 1);
+          if (SubId = 'COLR') and (Count >= 12) then
+          begin
+            Color.X := R.F4;
+            Color.Y := R.F4;
+            Color.Z := R.F4;
+            Color.W := 1;
+            for I := 0 to Tags.Count - 1 do
+              if Tags[I] = SurfName then
+              begin
+                while Length(SurfColors) <= I do
+                begin
+                  SetLength(SurfColors, Length(SurfColors) + 1);
+                  SurfColors[High(SurfColors)] := Vector4(1, 1, 1, 1);
+                end;
+                SurfColors[I] := Color;
+              end;
+          end;
+          R.Pos := SubEnd;
+        end;
+      end else
       if ChunkId = 'POLS' then
       begin
         PolsType := TEncoding.ANSI.GetString(R.Data, R.Pos, 4);
@@ -510,6 +547,10 @@ begin
       R.Limit := Length(R.Data);
     end;
 
+    for I := 0 to High(SurfColors) do
+      if not TVector4.PerfectlyEquals(SurfColors[I], Vector4(1, 1, 1, 1)) then
+        AnyColor := True;
+
     { polygons -> triangle fans per surface, reversed: counter-clockwise
       from the front }
     for I := 0 to High(Polys) do
@@ -520,6 +561,12 @@ begin
       Base := Length(Surf.Positions);
       SetLength(Surf.Positions, Base + Length(Polys[I].Verts));
       SetLength(Surf.TexCoords, Base + Length(Polys[I].Verts));
+      if Polys[I].Tag <= High(SurfColors) then
+        SurfColor := SurfColors[Polys[I].Tag]
+      else
+        SurfColor := Vector4(1, 1, 1, 1);
+      { surfaces with the same material are one: the colors of a model with
+        any are all kept }
       if AnyColor then
         SetLength(Surf.Colors, Base + Length(Polys[I].Verts));
       for J := 0 to High(Polys[I].Verts) do
@@ -543,7 +590,7 @@ begin
           if PointHasColor[V] then
             Surf.Colors[Base + J] := PointColors[V]
           else
-            Surf.Colors[Base + J] := Vector4(1, 1, 1, 1);
+            Surf.Colors[Base + J] := SurfColor;
         end;
       end;
       K := Length(Surf.Indexes);
@@ -1559,6 +1606,8 @@ var
   Tube, Inverse: Boolean;
   Islands: TD3EyeIslands;
   EyeIndexes: TInt32List;
+  Corners: TD3Vector3Array;
+  FlareNormal: TVector3;
 
   { A shape of the surface's triangles (sharing coordinates, normals and
     texture coordinates) with an appearance; a "deform tube" surface's
@@ -1624,6 +1673,18 @@ begin
     SetLength(Coords, Length(S.Positions));
     for I := 0 to High(S.Positions) do
       Coords[I] := D3ToCge(S.Positions[I]);
+    { a lamp's flare; Doom 3 draws none when the surface isn't one quad
+      (our triangles are reversed, counter-clockwise: back to Doom 3's) }
+    if M.Deform = 'flare' then
+    begin
+      SetLength(Indexes, Length(S.Indexes));
+      for I := 0 to High(Indexes) do
+        Indexes[I] := S.Indexes[High(Indexes) - I];
+      if D3QuadWinding(Coords, Indexes, Corners, FlareNormal) then
+        Result.AddChildren(ConditionalShapeNode(FlareShapeNode(Corners, FlareNormal, MaterialName, Parms),
+          BaseStageCondition(M), Parms));
+      Continue;
+    end;
     UVs := Copy(S.TexCoords);
     Indexes := S.Indexes;
     Tube := M.Deform = 'tube';
@@ -1752,8 +1813,8 @@ begin
 end;
 
 { The render model's surfaces are as Doom 3 draws them: clockwise from the
-  front, t down. The vertex colors count when they differ (models without
-  any have one value everywhere). }
+  front, t down. The vertex colors count when they aren't white (a LWO model
+  without any has its surfaces' colors). }
 function TD3StaticModel.LoadBinary(const Stream: TStream): Boolean;
 var
   R: TBfgReader;
@@ -1772,6 +1833,8 @@ begin
   end;
   for I := 0 to High(Brm.Surfaces) do
   begin
+    if TwoSidedMaterial(Brm.Surfaces[I].Material) then
+      DropBackSides(Brm.Surfaces[I]);
     N := Length(Brm.Surfaces[I].Verts);
     if (N = 0) or (Length(Brm.Surfaces[I].Indexes) < 3) then
       Continue;
@@ -1785,7 +1848,7 @@ begin
     begin
       Surf.Positions[J] := Brm.Surfaces[I].Verts[J].Position;
       Surf.TexCoords[J] := Vector2(Brm.Surfaces[I].Verts[J].ST.X, 1 - Brm.Surfaces[I].Verts[J].ST.Y);
-      if (J > 0) and (PCardinal(@Brm.Surfaces[I].Verts[J].Color[0])^ <> PCardinal(@Brm.Surfaces[I].Verts[0].Color[0])^) then
+      if PCardinal(@Brm.Surfaces[I].Verts[J].Color[0])^ <> $FFFFFFFF then
         Colored := True;
     end;
     if Colored then

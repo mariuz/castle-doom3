@@ -159,6 +159,16 @@ var
   { slow images read from, and written to, Doom3Images' disk cache }
   ProfileDiskCacheReads, ProfileDiskCacheWrites: Integer;
 
+var
+  { Classic mode (command line --classic, env CD3_CLASSIC=1, console
+    classic, the title menu's button, data.cfg's classic=1): Doom 3 BFG's
+    data with the 2004 game's look (dhewm3's): its light scale and its
+    field of view (g_fov 90 on a 4:3 screen). Off, BFG data looks like
+    Doom 3 BFG (Chocolate DOOM-3-BFG's): lights 1.5 times as strong
+    (r_lightScale 3 against 2) and g_fov 80 on a 16:9 screen. The 2004
+    data always has the classic look. }
+  D3ClassicMode: Boolean = False;
+
 implementation
 
 uses
