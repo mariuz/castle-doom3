@@ -399,7 +399,7 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(66, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(68, Decls.DeclCount(dtMaterial), 'material count');
   CheckEquals(88, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
@@ -3751,6 +3751,10 @@ begin
       Exit;
     Light5On := Map.Light(Light5).StartOn;
     CheckNear(0, Map.Light(I).Parms.Parms[7], 'light_break_1 not broken at the start');
+    { idLight::Event_SetSoundHandles: the light it targets has its sound }
+    Map.SetLightSound(Light5, -1);
+    Game.Update(0.1, Away);
+    CheckNear(Map.Light(I).Parms.Sound, Map.Light(Light5).Parms.Sound, 'a lamp''s sound drives the light it targets');
     Check((Decls.SoundShader('test_breakable') <> nil) and
       (Decls.SoundShader('test_breakable').AltSound = 'test_door'), 'a sound shader''s altSound');
     Game.Activate(Map.Light(I).Entity);
@@ -11121,6 +11125,8 @@ begin
   TestFlaresAndLitStages;
   TestDropBackSides;
   TestMd5MirroredMesh;
+  TestGuiMaterialStages;
+  TestGuiModelWindow;
   TestCrowdedSurfacesAndClosedLights;
   TestPowerups;
   TestMountedFlashlight;

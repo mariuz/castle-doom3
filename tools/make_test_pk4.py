@@ -2314,7 +2314,9 @@ def map_text():
          'shaderParm3': '64'},
         {'classname': 'light', 'name': 'fog_2', 'origin': '560 -330 30',
          'light_radius': '80 80 60', 'texture': 'fogs/test_fog', '_color': '0.4 0.3 0.2',
-         'shaderParm3': '4000', 'start_off': '1'},
+         'shaderParm3': '4000', 'start_off': '1',
+         # upside down: the fog comes in through its bottom
+         'rotation': '-1 0 0 0 1 0 0 0 -1'},
         {'classname': 'target_fadeentity', 'name': 'target_fadefog_1',
          'origin': '-200 -180 180', 'target': 'fog_1', 'fadetime': '1',
          '_color': '0.1 0.2 0.3', 'shaderParm3': '5000'},
@@ -2537,6 +2539,37 @@ textures/test/decal_hole
 	{
 		blend blend
 		map textures/test/decal_hole.tga
+	}
+}
+
+/* GUI windows' materials (the unit tests): every stage is drawn, the second
+   scrolls and is added */
+gui/test/two_stages
+{
+	{
+		blend blend
+		map textures/test/floor_d.tga
+		colored
+	}
+	{
+		blend add
+		zeroClamp
+		map textures/test/doorlights.tga
+		translate time * 0.5, 0
+		rgb 0.5
+	}
+}
+
+/* a stage weighed by the alpha a "maskcolor" stage wrote */
+gui/test/masked
+{
+	{
+		maskcolor
+		map textures/test/decal_hole.tga
+	}
+	{
+		blend gl_dst_alpha, gl_one
+		map textures/test/floor_d.tga
 	}
 }
 

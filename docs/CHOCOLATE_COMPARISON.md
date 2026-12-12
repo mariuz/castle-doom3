@@ -325,6 +325,65 @@ Not differences of this port: le_enpro2's views 5 and 14 (a cutscene in the refe
 | site3 | 15 | 21.6 | 22.1 | 8% | 13 | 1.9 | 13 | 1 |
 | **all** | 720 | | | 10% | 471 | 1.9 | 637 | 107 |
 
+## After lights, stages, doors and panels (2026-12-12)
+
+Shot again (`chocolate_fix16`) at the same views: median luma difference 10% -> 7%, views within 15% of the luma 471 -> 508, median image difference 1.9 -> 1.4, views under an image difference of 5 637 -> 663 of 720.
+
+| Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| admin | 14 | 25.2 | 26.2 | 4% | 13 | 1.3 | 13 | 0 |
+| alphalabs1 | 15 | 15.5 | 13.9 | 7% | 10 | 1.0 | 14 | 3 |
+| alphalabs2 | 12 | 20.5 | 11.2 | 9% | 7 | 1.4 | 11 | 3 |
+| alphalabs3 | 8 | 19.7 | 17.8 | 7% | 8 | 1.2 | 8 | 3 |
+| alphalabs4 | 21 | 22.5 | 22.3 | 5% | 18 | 1.0 | 19 | 1 |
+| caverns1 | 19 | 24.5 | 21.0 | 8% | 14 | 1.4 | 19 | 4 |
+| caverns2 | 8 | 12.2 | 13.0 | 14% | 4 | 0.9 | 7 | 2 |
+| comm1 | 19 | 16.7 | 14.7 | 22% | 6 | 1.8 | 16 | 1 |
+| commoutside | 26 | 17.4 | 16.9 | 6% | 19 | 2.0 | 25 | 4 |
+| cpu | 13 | 14.7 | 9.1 | 8% | 7 | 1.8 | 11 | 2 |
+| cpuboss | 13 | 28.7 | 24.5 | 7% | 8 | 2.4 | 11 | 3 |
+| delta1 | 26 | 18.6 | 17.9 | 5% | 17 | 1.8 | 25 | 2 |
+| delta2a | 14 | 18.9 | 21.2 | 10% | 10 | 1.9 | 13 | 2 |
+| delta2b | 17 | 16.2 | 15.2 | 7% | 12 | 1.0 | 17 | 3 |
+| delta3 | 16 | 25.6 | 25.4 | 3% | 14 | 1.2 | 15 | 1 |
+| delta4 | 2 | 13.6 | 15.2 | 5% | 2 | 0.9 | 2 | 1 |
+| delta5 | 4 | 14.7 | 14.4 | 3% | 3 | 1.4 | 4 | 3 |
+| deltax | 3 | 18.5 | 20.6 | 27% | 0 | 5.5 | 1 | 4 |
+| enpro | 17 | 19.9 | 19.7 | 4% | 16 | 1.0 | 15 | 1 |
+| erebus1 | 6 | 4.9 | 4.7 | 4% | 6 | 0.3 | 6 | 4 |
+| erebus2 | 13 | 5.0 | 6.6 | 11% | 8 | 0.6 | 13 | 0 |
+| erebus3 | 12 | 26.0 | 25.9 | 6% | 10 | 1.8 | 11 | 4 |
+| erebus4 | 10 | 35.9 | 34.6 | 9% | 7 | 2.9 | 8 | 1 |
+| erebus5 | 17 | 27.8 | 23.7 | 14% | 10 | 2.1 | 15 | 2 |
+| erebus6 | 11 | 16.8 | 12.1 | 10% | 7 | 1.2 | 11 | 3 |
+| hell1 | 30 | 10.9 | 11.3 | 5% | 25 | 0.6 | 29 | 5 |
+| hell | 19 | 13.6 | 12.8 | 12% | 11 | 1.4 | 19 | 2 |
+| hellhole | 6 | 13.2 | 17.6 | 16% | 3 | 1.0 | 5 | 5 |
+| le_enpro1 | 22 | 22.9 | 19.4 | 21% | 9 | 2.0 | 15 | 0 |
+| le_enpro2 | 18 | 8.8 | 12.4 | 6% | 12 | 1.2 | 16 | 0 |
+| le_exis1 | 11 | 32.1 | 31.9 | 5% | 10 | 1.5 | 11 | 0 |
+| le_exis2 | 12 | 25.8 | 26.4 | 4% | 10 | 1.8 | 12 | 1 |
+| le_hell | 24 | 16.7 | 16.9 | 4% | 22 | 0.8 | 24 | 7 |
+| le_hell_post | 20 | 20.3 | 24.3 | 6% | 13 | 1.6 | 19 | 4 |
+| le_underground2 | 19 | 17.4 | 16.7 | 4% | 18 | 0.8 | 19 | 0 |
+| le_underground | 10 | 16.9 | 15.8 | 8% | 8 | 1.8 | 9 | 1 |
+| mars_city1 | 5 | 30.4 | 27.2 | 14% | 3 | 3.5 | 4 | 2 |
+| mars_city2 | 14 | 33.8 | 32.8 | 5% | 12 | 2.2 | 13 | 2 |
+| mc_underground | 22 | 21.7 | 18.9 | 4% | 16 | 1.9 | 19 | 1 |
+| monorail | 26 | 16.8 | 16.8 | 5% | 21 | 0.6 | 24 | 9 |
+| phobos1 | 22 | 14.4 | 17.2 | 15% | 11 | 1.7 | 20 | 1 |
+| phobos2 | 19 | 27.6 | 28.2 | 10% | 14 | 1.7 | 18 | 2 |
+| phobos3 | 21 | 22.6 | 15.4 | 13% | 14 | 2.0 | 17 | 2 |
+| phobos4 | 11 | 4.4 | 6.1 | 14% | 6 | 0.9 | 11 | 0 |
+| recycling1 | 20 | 20.2 | 19.4 | 11% | 15 | 1.1 | 18 | 3 |
+| recycling2 | 18 | 14.9 | 13.2 | 16% | 9 | 1.1 | 17 | 2 |
+| site3 | 15 | 22.8 | 22.1 | 12% | 10 | 1.6 | 14 | 1 |
+| **all** | 720 | | | 7% | 508 | 1.4 | 663 | 107 |
+
+What changed: mirrored bumps, md5 seams, crowded surfaces, lights behind closed doors, Doom 3 BFG's YCoCg diffuse maps and highlights, fog lights as lights, lamps' flares, every material stage, doors' keys and lamps, the panels' animated materials. Found by this run and fixed after it: a fog light turned upside down (phobos3's light_52651, views 7 and 11; also erebus1 and erebus2 have one) fades in over its bottom.
+
+Not differences of this port, shot several times to make sure: admin's 1, comm1's 5, enpro's 1 (a burst of steam), mars_city2's 11, phobos1's 15 and 17, phobos2's 2 (`lights/square_strobe`: one frame in twelve), caverns1's 22 (a swinging lamp) flicker or move and match in another moment. hellhole's 6 is an eye outside the level (the reference shows what the last view left in its frame buffer, dhewm3 black). mars_city1's 5: the script's intro switches the room's lights on, the reference was taken before. le_enpro1's 11 to 13 are white flashes in the reference, recycling1's 9 steam.
+
 ## What differs
 
 - **The view's state**: our route takes its screenshots mid-game (doors it opened, lights a trigger switched, a damage tint, monsters), Chocolate DOOM-3-BFG a fresh load seconds after the map starts. Most of the image differences over 5 are views where something else is open, on or alive. Comparing fresh loads (our port at Chocolate DOOM-3-BFG's views, `setviewpos`, eye height minus 68) removes most of it.

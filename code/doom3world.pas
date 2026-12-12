@@ -355,6 +355,9 @@ type
     from the fight), only its time }
   TD3LightSound = record
     Light: Integer;
+    { the light whose sound it is: Light itself, or the lamp that targets it
+      (LinkLightSounds) }
+    Source: Integer;
     { the sound's peak amplitude per 1/60 s (SoundEnvelope) }
     Envelope: TBytes;
     Looping: Boolean;
@@ -1524,6 +1527,10 @@ type
       var EventResult: TD3Value): Boolean;
     procedure UpdateScriptLights;
     procedure SpawnLightSound(const E: TD3MapEntity);
+    { idLight::Event_SetSoundHandles: a light with a sound that plays gives it
+      to the lights it targets (a lamp's model with its buzz and the light of
+      the room: admin's office) }
+    procedure LinkLightSounds;
     procedure BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
     { idMover::Event_PartBlocked: movers with "damage" crush the monsters
       they move into (delta1's reactor ring, alphalabs1's hydrocon) }
@@ -3600,12 +3607,54 @@ begin
   I := Length(FLightSounds);
   SetLength(FLightSounds, I + 1);
   FLightSounds[I].Light := N;
+  FLightSounds[I].Source := N;
   FLightSounds[I].Envelope := SoundEnvelope(Snd.Url);
   FLightSounds[I].Looping := (Shader <> nil) and (Shader.Looping or E.BoolValue('s_looping'));
   FLightSounds[I].StartTime := FTime;
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
     FLightSounds[I].StartTime := 1E9;
+end;
+
+procedure TD3Game.LinkLightSounds;
+var
+  I, K, N, Own, Count, Linked: Integer;
+  E, Target: TD3MapEntity;
+  Snd: TD3LightSound;
+begin
+  Linked := 0;
+  Count := Length(FLightSounds);
+  for I := 0 to Count - 1 do
+  begin
+    Snd := FLightSounds[I];
+    { one waiting for a trigger has no sound emitter yet }
+    if (Snd.Source <> Snd.Light) or (Snd.StartTime > FTime) then
+      Continue;
+    E := FMap.Light(Snd.Light).Entity;
+    if E = nil then
+      Continue;
+    for Target in TargetsOf(E) do
+    begin
+      N := FMap.FindLight(Target.Name);
+      if (N < 0) or (N = Snd.Light) then
+        Continue;
+      { instead of the target's own }
+      Own := -1;
+      for K := 0 to High(FLightSounds) do
+        if FLightSounds[K].Light = N then
+          Own := K;
+      if Own < 0 then
+      begin
+        Own := Length(FLightSounds);
+        SetLength(FLightSounds, Own + 1);
+      end;
+      FLightSounds[Own] := Snd;
+      FLightSounds[Own].Light := N;
+      Inc(Linked);
+    end;
+  end;
+  if Linked > 0 then
+    WritelnLog('Doom3World', 'Lights with the sound of the lamp that targets them: %d', [Linked]);
 end;
 
 type
@@ -3712,7 +3761,7 @@ begin
   if (not Restoring) and (AltName <> '') then
     PlaySoundAt(AltName, D3ToCge(EntityOriginNow(E)));
   for K := 0 to High(FLightSounds) do
-    if FLightSounds[K].Light = I then
+    if (FLightSounds[K].Light = I) or ((I >= 0) and (FLightSounds[K].Source = I)) then
     begin
       if Snd <> nil then
       begin
@@ -9060,6 +9109,7 @@ begin
       else
         SpawnMisc(E);
     end;
+  LinkLightSounds;
   SpawnEmitters;
   SpawnParticleDeforms;
   SpawnFuncPortals;

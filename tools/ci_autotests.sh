@@ -131,8 +131,9 @@ grep "Screenshot" test_output/shadows.log | sed -n 2p | grep -q "shadows none" |
 # several lights casting shadow volumes (CGE change A, TCastleViewport.ShadowVolumesMaxLights); the default is four (one until 2026-12-09, roadmap item 2)
 grep -q "Shadow casters: 20 brushes" test_output/shadows.log || { echo "::error::the .cm brushes should cast shadows"; exit 1; }
 grep -q 'Prelight shadow volume "_prelight_light_1": 20 triangles' test_output/shadows.log || { echo "::error::the precomputed shadow volume of light_1 should cast"; exit 1; }
-run_test shadowlights testmap "W:1,O:notarget,G:-160 -160 0,A:45,W:0.4,S,O:r_shadowLights 3,W:0.4,S,O:r_useDepthBounds 0,W:0.2,S,O:r_useDepthBounds 1,O:r_shadowLights 1,W:0.2,S,Q"
-grep "Screenshot" test_output/shadowlights.log | sed -n 1p | grep -qE "shadows light_1 [a-z_0-9]+ [a-z_0-9]+ [a-z_0-9]+\)" || { echo "::error::by default four lights should cast shadows (r_shadowLights 4)"; exit 1; }
+# (at the open door: shut, it keeps the lights of the room behind it out)
+run_test shadowlights testmap "W:1,O:notarget,G:200 0 0,A:0,W:2.5,S,G:-160 -160 0,A:45,O:r_shadowLights 3,W:0.4,S,O:r_useDepthBounds 0,W:0.2,S,O:r_useDepthBounds 1,O:r_shadowLights 1,W:0.2,S,Q"
+grep "Screenshot" test_output/shadowlights.log | sed -n 1p | grep -qE "shadows( [a-z_0-9]+){4}\)" || { echo "::error::by default four lights should cast shadows (r_shadowLights 4)"; exit 1; }
 grep "Screenshot" test_output/shadowlights.log | sed -n 2p | grep -qE "shadows light_1 [a-z_0-9]+ [a-z_0-9]+\)" || { echo "::error::r_shadowLights 3 should make three lights cast shadows"; exit 1; }
 grep "Screenshot" test_output/shadowlights.log | sed -n 4p | grep -qE "shadows light_1\)" || { echo "::error::r_shadowLights 1 should leave one shadow light"; exit 1; }
 # the precomputed shadow volumes cast with several lights, each for its light (CGE change S); the depth bounds test per light is switchable

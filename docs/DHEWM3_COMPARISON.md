@@ -100,3 +100,21 @@ The five maps without the global ambient light (`CD3_GLOBAL_AMBIENT=0`, before t
 - Lit places are now near dhewm3's brightness (`mars_city2`'s median luma 8.9 -> 18.2, dhewm3 21.0; `delta3`'s first corridor 25.4 -> 45.5, dhewm3 57.4): the soft outer parts of the lights were what the analytic shapes missed.
 - With the default global ambient the median luma difference grows (63% -> 75%): places dhewm3 draws black still get the gray, and lights now reach further into them.
 - Where it is brighter than dhewm3 now: big lights that Doom 3's shadows keep out of rooms behind walls (`game/comm1`'s airlock is lit by the outdoor light `light_outdoor_area2_1`, whose image `lights/asstemp2a` is an even noise, not a disc): here only one light casts shadows. Flickering lights make some views differ from run to run (`mc_underground` view 4: luma 35.6, 18.3, 31.5 in three tours).
+
+## Eight maps again (2026-12-12)
+
+`tools/tour_maps.ps1 -Maps ... -OutDir tour_look2` with env `CD3_GLOBAL_AMBIENT=0`, against the references of `dhewm3_ref3`:
+
+| Map | Views | Luma here | Luma dhewm3 | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| admin | 10 | 10.8 | 12.8 | 22% | 4 | 2.6 | 7 | 0 |
+| alphalabs1 | 10 | 4.3 | 3.5 | 5% | 8 | 0.8 | 10 | 0 |
+| alphalabs3 | 8 | 7.8 | 7.0 | 13% | 6 | 1.1 | 7 | 2 |
+| delta1 | 9 | 9.1 | 9.1 | 4% | 8 | 1.3 | 9 | 1 |
+| enpro | 10 | 10.1 | 7.8 | 23% | 3 | 1.1 | 10 | 0 |
+| hell1 | 10 | 8.2 | 8.2 | 4% | 9 | 0.5 | 10 | 0 |
+| mars_city2 | 10 | 20.4 | 21.0 | 11% | 6 | 1.9 | 10 | 0 |
+| recycling1 | 9 | 4.4 | 8.4 | 34% | 1 | 1.9 | 9 | 1 |
+| **all** | 76 | | | 12% | 45 | 1.3 | 72 | 4 |
+
+Found here and fixed after it: lights driven by the sound of the lamp that targets them (admin's views 8 and 9 were black) and the fog at the eye (recycling1's views: 7.0 against 7.0, 6.7 against 6.9, 9.0 against 8.8, 13.4 against 13.3, 9.2 against 9.4 of luma after it). The rest are doors that are open here at the player's start, flickering lamps and a box that fell differently (enpro's view 5).

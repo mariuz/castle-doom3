@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Computer panels, the title menu and the PDA are drawn by the graphics card** (`Doom3GuiGL`, console `g_guiGpu 0|1`, env `CD3_GUI_GPU=0` the software painter): the panels near the player move every frame instead of 25 times a second, at 512 x 512 from close up, and cost a millisecond instead of tens (in front of alphalabs1's health station: 60 FPS against 24; the title menu 0.8 ms a frame against 68).
+- **Panels' materials are Doom 3's**: every stage of a window's background is drawn with its own blend, scroll, color and edge (health stations' rings, heart traces weighed by a mask, scan lines, static, scrolling grids; only the first stage showed, standing still), `matscalex` / `matscaley` repeat the image, a negative width or height mirrors it in its place, a window whose `matcolor` has no alpha draws nothing.
+- **Flickering lamps light their rooms**: a lamp with a buzzing sound gives it to the light it targets, so both flicker together (admin's offices were black).
+- **Fog starts at the eye** as in Doom 3 (5% of its color, its fog image's filtering): recycling1's and recycling2's halls have their gray haze.
+- **Fog lights turned upside down** come in from below (phobos3's silo, erebus1, erebus2): the fog was at its full strength over the whole box.
+- **Mars turns behind the title menu** of the 2004 game and Resurrection of Evil (`renderDef`, `Doom3GuiModel`): the model, its light and the camera's flight are the menu's.
 - **Bumps on mirrored textures are lit from the right side**: where a texture is mirrored (a third to a half of the maps' triangles, one half of most characters) the normal maps' up and down were swapped. The engine calculates the tangents' W now (CGE change AK: it was always 1), and so do the md5 models, which get a second vertex where mirrored and plain triangles meet (R_DuplicateMirroredVertexes).
 - **Characters have no seams in the light**: md5 vertexes at the same place, which a texture's seam made, share their normal like Doom 3's `dupVerts` (`TD3Md5Mesh.FirstAt`).
 - **Walls in rooms with many lights are lit**: a surface is drawn with at most 24 lights, and a wall of one material around a big room is one surface that more of them reach: the parts of the lights left out were black (alphalabs3's storage rooms, mc_underground: 167 such surfaces). An area's surfaces that over 20 lights reach are split into pieces that fewer do (`TDoom3Map.SplitCrowdedSurfaces`; log `Surfaces with over 20 lights: N, split into N`; env `CD3_SPLIT_CROWDED=0`).

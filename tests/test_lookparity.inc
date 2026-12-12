@@ -321,7 +321,7 @@ var
   World: TCastleRootTransform;
   Map: TDoom3Map;
   Game: TD3Game;
-  Fog, Off, I, Both: Integer;
+  Fog, Off, I, Both, Turned: Integer;
 
   { the uniforms the effects under Map have for the fog at Top }
   function Uniform(const Node: TX3DNode; const Name: String): TX3DField;
@@ -346,7 +346,12 @@ var
         begin
           Effect := S.State.Effects[K];
           if Uniform(Effect, 'd3_fog_color_1') <> nil then
+          begin
             Inc(Both);
+            if ((Uniform(Effect, 'd3_fog_up_0') as TSFFloat).Value > 0) and
+               ((Uniform(Effect, 'd3_fog_up_1') as TSFFloat).Value < 0) then
+              Inc(Turned);
+          end;
         end;
       if (S.Node <> nil) and (S.Node.Appearance <> nil) then
         for K := 0 to S.Node.Appearance.FdEffects.Count - 1 do
@@ -390,9 +395,11 @@ begin
       Exit;
     Check((Map.Light(Fog).Fog >= 0) and (Map.Light(Map.FindLight('light_1')).Fog < 0), 'known as fog');
     Both := 0;
+    Turned := 0;
     for I := 0 to Map.AreaCount - 1 do
       CountEffects(Map.AreaScene(I));
     Check(Both > 0, 'the floor is in both fogs');
+    CheckEquals(Both, Turned, 'the fog light turned upside down comes in from below');
     CheckNear(0.6, Map.Light(Fog).Color.Y, 'a fog''s color');
     CheckNear(0, Map.Light(Off).Color.Y, 'a fog that is off is black');
     CheckNear(0, Map.LightStrengthAt(Fog, Map.Light(Fog).Location), 'it lights nothing');
@@ -771,4 +778,114 @@ begin
       Check((Mesh.Tris[I] <> Mesh.Tris[3]) and (Mesh.Tris[I] <> Mesh.Tris[4]) and
         (Mesh.Tris[I] <> Mesh.Tris[5]), 'the triangles have no vertex in common');
   finally FreeAndNil(M) end;
+end;
+
+{ A GUI window's material: every stage, its own blend, wrap and matrix,
+  mirrored rectangles, masks (recorded for the GPU and painted) }
+procedure TestGuiMaterialStages;
+var
+  Gui: TD3Gui;
+  Quads: TGuiQuadList;
+  Img: TRGBAlphaImage;
+  U0: Single;
+  Hole: TVector4Byte;
+begin
+  Gui := TD3Gui.Create;
+  Quads := TGuiQuadList.Create;
+  try
+    Check(Gui.LoadFromText('windowDef Desktop { rect 0, 0, 640, 480 backcolor 0, 0, 0, 0 ' +
+      'windowDef Two { rect 100, 100, 200, 100 background "gui/test/two_stages" matcolor 1, 0, 0, 0.5 matscalex 2 } ' +
+      'windowDef Mirrored { rect 400, 100, -100, 100 background "textures/test/decal_hole" } ' +
+      'windowDef Hidden { rect 0, 300, 100, 100 background "gui/test/two_stages" matcolor 1, 1, 1, 0 } }'),
+      'GUI with stage materials');
+    Gui.Activate(0);
+    Gui.Update(0);
+    RecordGuiQuads(Gui, 640, 480, Quads);
+    CheckEquals(3, Quads.Count, 'two stages, the mirrored one, nothing without the matcolor''s alpha');
+    if Quads.Count = 3 then
+    begin
+      Check(Quads.Quads[0].Blend = gbAlpha, 'the first stage blends');
+      Check(Quads.Quads[0].Wrap = gwRepeat, 'its image repeats');
+      Check((Quads.Quads[0].Color.X = 1) and (Quads.Quads[0].Color.Y = 0), 'a "colored" stage has the matcolor');
+      Check(Abs(Abs(Quads.Quads[0].UV[1].X - Quads.Quads[0].UV[0].X) - 2) < 0.001, 'matscalex repeats it twice');
+      Check(Quads.Quads[1].Blend = gbAdd, 'the second stage is added');
+      Check(Quads.Quads[1].Wrap = gwZero, 'zeroClamp: nothing outside its image');
+      Check(Abs(Quads.Quads[1].Color.Y - 0.5) < 0.01, 'a stage with its own color ignores the matcolor');
+      { Doom 3: the rectangle stays right of its corner, the image is
+        mirrored }
+      Check((Abs(Quads.Quads[2].P[0].X - 400) < 0.01) and (Abs(Quads.Quads[2].P[1].X - 500) < 0.01),
+        Format('a negative width stays right of its corner (%.1f to %.1f)', [Quads.Quads[2].P[0].X, Quads.Quads[2].P[1].X]));
+      Check(Quads.Quads[2].UV[0].X > Quads.Quads[2].UV[1].X, 'and mirrors the image');
+      Check(Gui.HasAnimated, 'a scrolling stage makes the GUI animated');
+      U0 := Quads.Quads[1].UV[0].X;
+      Gui.Dirty := False;
+      Gui.Update(500);
+      Check(Gui.Dirty, 'an animated GUI is drawn again as time goes on');
+      RecordGuiQuads(Gui, 640, 480, Quads);
+      Check(Abs(Abs(Quads.Quads[1].UV[0].X - U0) - 0.25) < 0.001, 'half a second scrolls it a quarter');
+    end;
+  finally
+    FreeAndNil(Quads);
+    FreeAndNil(Gui);
+  end;
+
+  Gui := TD3Gui.Create;
+  Quads := TGuiQuadList.Create;
+  try
+    Check(Gui.LoadFromText('windowDef Desktop { rect 0, 0, 640, 480 backcolor 0, 0, 0, 1 ' +
+      'windowDef Masked { rect 0, 0, 640, 480 background "gui/test/masked" } }'), 'GUI with a mask');
+    RecordGuiQuads(Gui, 640, 480, Quads);
+    CheckEquals(2, Quads.Count, 'the backcolor and the masked stage');
+    if Quads.Count = 2 then
+    begin
+      Check(Quads.Quads[1].Blend = gbMaskedAdd, 'gl_dst_alpha, gl_one: added, weighed by the mask');
+      Check((Quads.Quads[1].Mask <> nil) and (Quads.Quads[1].Mask <> Quads.Quads[1].Image), 'its mask is the maskcolor stage''s image');
+    end;
+    Check(not Gui.HasAnimated, 'nothing moves');
+    Img := RenderGui(Gui, nil);
+    try
+      Hole := Img.PixelPtr(0, 0)^;
+      Check((Hole.X = 0) and (Hole.Y = 0), 'painted: nothing where the mask has no alpha');
+      Hole := Img.PixelPtr(Img.Width div 2, Img.Height div 2)^;
+      Check(Hole.X + Hole.Y + Hole.Z > 0, 'painted: the stage where it has');
+    finally FreeAndNil(Img) end;
+  finally
+    FreeAndNil(Quads);
+    FreeAndNil(Gui);
+  end;
+end;
+
+{ A renderDef's model is one quad of the GUI, its picture rendered apart
+  (Doom3GuiModel) }
+procedure TestGuiModelWindow;
+var
+  Gui: TD3Gui;
+  Quads: TGuiQuadList;
+  W: TD3GuiWindow;
+begin
+  Gui := TD3Gui.Create;
+  Quads := TGuiQuadList.Create;
+  try
+    Check(Gui.LoadFromText('windowDef Desktop { rect 0, 0, 640, 480 ' +
+      'renderDef Planet { rect 100, 50, 200, 100 model "models/mapobjects/test/barrel.lwo" ' +
+      'viewOffset -128, 0, 0, 0 lightOrigin -128, 10, 150, 0 lightColor 1, 0.5, 0.25, 1 modelRotate 0, 30, 0, 0 } ' +
+      'renderDef Empty { rect 0, 0, 50, 50 } }'), 'GUI with a model');
+    RecordGuiQuads(Gui, 1280, 960, Quads);
+    CheckEquals(1, Gui.ModelWindows.Count, 'the window with a model');
+    if Gui.ModelWindows.Count = 1 then
+    begin
+      W := Gui.ModelWindows[0];
+      CheckEquals(400, W.ModelWidth, 'its picture''s width in pixels');
+      CheckEquals(200, W.ModelHeight, 'its picture''s height');
+      Check((Quads.Count > 0) and (Quads.Quads[Quads.Count - 1].Image = W.ModelImage), 'its quad');
+      Check(Gui.PropVec4(W, 'lightcolor').Y = 0.5, 'the light''s color');
+      Check(Gui.PropVec4(W, 'viewoffset').X = -128, 'the eye');
+      Check(Gui.PropVec4(W, 'modelrotate').Y = 30, 'the turn');
+    end;
+    RecordGuiQuads(Gui, 640, 480, Quads);
+    CheckEquals(1, Gui.ModelWindows.Count, 'listed once a record');
+  finally
+    FreeAndNil(Quads);
+    FreeAndNil(Gui);
+  end;
 end;

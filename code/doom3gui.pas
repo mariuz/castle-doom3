@@ -135,6 +135,10 @@ type
     TimeLine: Integer;
     { the child under the cursor (mouse enter / exit) }
     HoverChild: TD3GuiWindow;
+    { a renderDef with a model, while recorded for the GPU: the image that
+      stands for its picture (Doom3GuiModel) and the pixels it covers }
+    ModelImage: TRGBAlphaImage;
+    ModelWidth, ModelHeight: Integer;
     constructor Create;
     destructor Destroy; override;
     { Set a property from its text (the parser and the "set" command);
@@ -213,6 +217,11 @@ type
     Dirty: Boolean;
     { the last render drew a video (videomap): it changes every frame }
     HasVideo: Boolean;
+    { the renderDef windows with a model that the last record showed }
+    ModelWindows: specialize TObjectList<TD3GuiWindow>;
+    { the last render drew a material whose stages change with time (they
+      scroll, turn, flicker): Update makes it Dirty again }
+    HasAnimated: Boolean;
     Active: Boolean;
     constructor Create;
     destructor Destroy; override;
@@ -350,13 +359,26 @@ type
     the quad's color. }
   TGuiQuadKind = (gqColor, gqCoverage);
 
+  { How a quad or a material stage goes over what is drawn: by its alpha,
+    added, multiplied ("filter"), multiplied by one minus it, or instead. }
+  TGuiBlend = (gbAlpha, gbAdd, gbFilter, gbInverseFilter, gbOpaque,
+    { a gl_dst_alpha stage, weighed by the alpha of the "maskcolor" stage
+      before it (TGuiQuad.Mask) }
+    gbMaskedAlpha, gbMaskedAdd);
+
+  { An image outside 0..1: never read there (nearest pixels, the painter's
+    plain rectangles), or a material stage's (filtered): repeated, its
+    edge ("clamp"), nothing ("zeroClamp"). }
+  TGuiWrap = (gwNone, gwRepeat, gwClamp, gwZero);
+
   { One textured quad of a GUI drawn on the GPU (RecordGuiQuads). }
   TGuiQuad = record
     { nil: a plain color (white) }
     Image: TCastleImage;
     Kind: TGuiQuadKind;
-    { blend add (rgb times the color added, no alpha) }
-    Additive: Boolean;
+    { gbAdd: rgb times the color added, no alpha }
+    Blend: TGuiBlend;
+    Wrap: TGuiWrap;
     { the image changes between records (a video, a camera's view): its
       texture is loaded again }
     Volatile: Boolean;
@@ -366,6 +388,11 @@ type
     { texture coordinates (v up, CGE images' rows) }
     UV: array [0..3] of TVector2;
     Color: TVector4;
+    { gbMaskedAlpha, gbMaskedAdd: the image whose alpha weighs it (times
+      Color.W) and how it is read }
+    Mask: TCastleImage;
+    MaskWrap: TGuiWrap;
+    MaskUV: array [0..3] of TVector2;
   end;
 
   { The quads of a GUI, in drawing order (RecordGuiQuads). }
@@ -383,8 +410,10 @@ type
 { Record a GUI as textured quads at Width x Height pixels (List is cleared
   first), for drawing on the GPU (Doom3GuiGL): the same windows, clips and
   rotate / shear transforms as RenderGuiTransparent, no pixels filled.
-  The cursor isn't recorded. }
-procedure RecordGuiQuads(const Gui: TD3Gui; const Width, Height: Integer; const List: TGuiQuadList);
+  OnSurface: as RenderGui draws it on a level's surface, over black and with
+  its cursor. }
+procedure RecordGuiQuads(const Gui: TD3Gui; const Width, Height: Integer; const List: TGuiQuadList;
+  const OnSurface: Boolean = False);
 
 { The texture URL of a GUI drawn with some state, '' when the GUI file is
   missing. Rendered once per (path, state) and cached; static (no events). }
@@ -432,6 +461,13 @@ type
       static picture's, before the first). }
     RenderSize: Integer;
     RenderedSize: Integer;
+    { drawn on the GPU from now on (RecordQuads): its texture has its full
+      size; Quads waits for TViewPlay's Render when QuadsPending }
+    Quads: TGuiQuadList;
+    QuadsPending: Boolean;
+    { the next Render is stretched to this size (0: not): the first picture
+      of a texture the GPU draws into }
+    StretchTo: Integer;
     { its estimated size on screen (pixels across) and its box's radius,
       for the console's "guis" }
     ScreenPixels, BoxRadius: Single;
@@ -440,6 +476,8 @@ type
     { Redraw into a new texture version and point the nodes at it;
       False when nothing was dirty (unless Force). }
     function Render(const Force: Boolean): Boolean;
+    { Record it for drawing into its texture on the GPU (Doom3GuiGL). }
+    procedure RecordQuads;
     { the current texture URL (d3gui:/giN_vM.tga) }
     property Url: String read FUrl;
     property Key: String read FKey;
@@ -543,6 +581,7 @@ destructor TD3GuiWindow.Destroy;
 var
   I: Integer;
 begin
+  FreeAndNil(ModelImage);
   for I := 0 to High(TimeEvents) do
     FreeAndNil(TimeEvents[I].Script);
   FreeAndNil(OnAction);
@@ -1145,6 +1184,7 @@ end;
 constructor TD3Gui.Create;
 begin
   inherited Create;
+  ModelWindows := specialize TObjectList<TD3GuiWindow>.Create(False);
   FState := specialize TDictionary<String, String>.Create;
   FTransitions := specialize TList<TD3GuiTransition>.Create;
   FWindowsByName := specialize TDictionary<String, TD3GuiWindow>.Create;
@@ -1152,6 +1192,7 @@ end;
 
 destructor TD3Gui.Destroy;
 begin
+  FreeAndNil(ModelWindows);
   FreeAndNil(Desktop);
   FreeAndNil(FTransitions);
   FreeAndNil(FState);
@@ -1554,6 +1595,8 @@ end;
 
 procedure TD3Gui.Update(const TimeMs: Integer);
 begin
+  if HasAnimated and (TimeMs <> FTime) then
+    Dirty := True;
   FTime := TimeMs;
   if (Desktop = nil) or not Active then
     Exit;
@@ -2201,6 +2244,10 @@ begin
     else
     begin
       if W.FindVar(Prop, V) then
+        Exit(EvalVec(W, V, TVector4.Zero));
+      { the window's other keys (matscalex, rotate) }
+      V := W.Prop(Prop);
+      if V <> '' then
         Exit(EvalVec(W, V, TVector4.Zero));
       Result := TVector4.Zero;
     end;
@@ -2881,6 +2928,17 @@ type
     FColumns: array of Integer;
     { DrawTransformed's sums per column }
     FColumnsX, FColumnsY: array of Single;
+    { SetStageMask's alpha, per pixel of the clipped rectangle }
+    FMask: array of Byte;
+    { while recording: the mask itself }
+    FMaskImage: TRGBAlphaImage;
+    FMaskMatrix: TMatrix4;
+    FMaskWrap: TGuiWrap;
+    FMaskAlpha: Single;
+    { the texture coordinates of a rectangle's corners (image rows up) }
+    procedure StageCorners(var X0, Y0, X1, Y1: Integer; const S1, T1: Single; out U0, V0, U1, V1: Single);
+    { a pixel index on an axis of Size pixels; -1: nothing there }
+    function StagePixel(const F: Single; const Size: Integer; const Wrap: TGuiWrap): Integer;
   public
     Image: TRGBAlphaImage;
     { the window being drawn by DrawTransformed (not transformed again) }
@@ -2904,6 +2962,11 @@ type
       follow its corners) clipped to the clip, transformed }
     procedure RecordRect(X0, Y0, X1, Y1, U0, V0, U1, V1: Single; const Img: TCastleImage;
       const Kind: TGuiQuadKind; const Color: TVector4; const Additive: Boolean);
+    { the same with a material stage's blend, texture matrix (on CGE's
+      texture coordinates) and wrap }
+    procedure RecordStageRect(X0, Y0, X1, Y1, U0, V0, U1, V1: Single; const Img: TCastleImage;
+      const Kind: TGuiQuadKind; const Color: TVector4; const Blend: TGuiBlend;
+      const Matrix: TMatrix4; const Wrap: TGuiWrap);
     { DrawTransformed while recording: the window drawn with the transform
       composed into Xf (no scratch image) }
     procedure RecordTransformed(const W: TD3GuiWindow; const ParentX, ParentY: Single;
@@ -2917,6 +2980,19 @@ type
     procedure AddBytes(const X, Y: Integer; const R, G, B: Integer);
     procedure DrawImage(const R: TFloatRectangle; const Src: TCastleImage; const Tint: TVector4;
       const Additive: Boolean = False);
+    { one stage of a material: the image over the rectangle, read through
+      Matrix (S1, T1: how often it repeats, "matscalex") }
+    procedure DrawStage(const R: TFloatRectangle; const Src: TRGBAlphaImage; const Color: TVector4;
+      const Blend: TGuiBlend; const Matrix: TMatrix4; const S1, T1: Single; const Wrap: TGuiWrap);
+    { the same rectangle of a "maskcolor" stage's alpha, for the next
+      gbMaskedAlpha or gbMaskedAdd DrawStage }
+    procedure SetStageMask(const R: TFloatRectangle; const Src: TRGBAlphaImage; const Alpha: Single;
+      const Matrix: TMatrix4; const S1, T1: Single; const Wrap: TGuiWrap);
+    { a window's background material (idDeviceContext::DrawMaterial): its
+      stages at the GUI's time, tinted by the window's matcolor (parm0 to
+      parm3 of their expressions) }
+    procedure DrawMaterial(const R: TFloatRectangle; const M: TD3Material; const Tint: TVector4;
+      const ScaleS, ScaleT: Single);
     { a part (S, T .. S2, T2, Doom 3 t down) of an image, its alpha
       scaled, in a color }
     procedure DrawImagePart(const X0, Y0, DstW, DstH: Integer; const Src: TRGBAlphaImage;
@@ -2924,6 +3000,8 @@ type
     procedure DrawText(const R: TFloatRectangle; const W: TD3GuiWindow; const S: String);
     procedure DrawList(const R: TFloatRectangle; const W: TD3GuiWindow);
     procedure DrawWindow(const W: TD3GuiWindow; const ParentX, ParentY: Single);
+    { a renderDef's model (Doom3GuiModel renders it) }
+    procedure RecordModel(const W: TD3GuiWindow; const R: TFloatRectangle);
     procedure DrawSliderThumb(const W: TD3GuiWindow; const R: TFloatRectangle);
     { a window with rotate / shear: drawn into a scratch image, then mapped
       onto Image around its center (idWindow::SetupTransforms) }
@@ -2953,6 +3031,23 @@ end;
 
 procedure TGuiPainter.RecordRect(X0, Y0, X1, Y1, U0, V0, U1, V1: Single; const Img: TCastleImage;
   const Kind: TGuiQuadKind; const Color: TVector4; const Additive: Boolean);
+const
+  Blends: array [Boolean] of TGuiBlend = (gbAlpha, gbAdd);
+begin
+  RecordStageRect(X0, Y0, X1, Y1, U0, V0, U1, V1, Img, Kind, Color, Blends[Additive], TMatrix4.Identity, gwNone);
+end;
+
+{ Texture coordinates through a material stage's matrix. }
+function StageUV(const M: TMatrix4; const UV: TVector2): TVector2;
+begin
+  Result := Vector2(
+    M.Data[0, 0] * UV.X + M.Data[1, 0] * UV.Y + M.Data[3, 0],
+    M.Data[0, 1] * UV.X + M.Data[1, 1] * UV.Y + M.Data[3, 1]);
+end;
+
+procedure TGuiPainter.RecordStageRect(X0, Y0, X1, Y1, U0, V0, U1, V1: Single; const Img: TCastleImage;
+  const Kind: TGuiQuadKind; const Color: TVector4; const Blend: TGuiBlend;
+  const Matrix: TMatrix4; const Wrap: TGuiWrap);
 var
   Q: TGuiQuad;
   T: Single;
@@ -2985,7 +3080,8 @@ begin
   CV1 := V0 + (CY1 - Y0) / (Y1 - Y0) * (V1 - V0);
   Q.Image := Img;
   Q.Kind := Kind;
-  Q.Additive := Additive;
+  Q.Blend := Blend;
+  Q.Wrap := Wrap;
   Q.Volatile := VolatileImages;
   Q.Color := Color;
   Q.P[0] := Vector2(CX0, CY0);
@@ -2996,6 +3092,17 @@ begin
   Q.UV[1] := Vector2(CU1, CV0);
   Q.UV[2] := Vector2(CU1, CV1);
   Q.UV[3] := Vector2(CU0, CV1);
+  Q.Mask := nil;
+  if Blend in [gbMaskedAlpha, gbMaskedAdd] then
+  begin
+    Q.Mask := FMaskImage;
+    Q.MaskWrap := FMaskWrap;
+    for K := 0 to 3 do
+      Q.MaskUV[K] := StageUV(FMaskMatrix, Q.UV[K]);
+  end;
+  if Wrap <> gwNone then
+    for K := 0 to 3 do
+      Q.UV[K] := StageUV(Matrix, Q.UV[K]);
   for K := 0 to 3 do
     Q.P[K] := Vector2(XfA * Q.P[K].X + XfB * Q.P[K].Y + XfC, XfD * Q.P[K].X + XfE * Q.P[K].Y + XfF);
   Quads.Add(Q);
@@ -3304,6 +3411,286 @@ begin
         Inc(D);
         Inc(Col);
       end;
+  end;
+end;
+
+procedure TGuiPainter.StageCorners(var X0, Y0, X1, Y1: Integer; const S1, T1: Single; out U0, V0, U1, V1: Single);
+begin
+  { t goes down from 0 at the top, CGE's v is 1 - t; a negative size
+    mirrors the image, the rectangle stays to the right of and below its
+    corner (idDeviceContext::DrawMaterial) }
+  U0 := 0;
+  U1 := S1;
+  V0 := 1;
+  V1 := 1 - T1;
+  if X1 < X0 then
+  begin
+    X1 := X0 + (X0 - X1);
+    U0 := S1;
+    U1 := 0;
+  end;
+  if Y1 < Y0 then
+  begin
+    Y1 := Y0 + (Y0 - Y1);
+    V0 := 1 - T1;
+    V1 := 1;
+  end;
+end;
+
+function TGuiPainter.StagePixel(const F: Single; const Size: Integer; const Wrap: TGuiWrap): Integer;
+begin
+  if (F >= 0) and (F < 1) then
+    Exit(Min(Size - 1, Trunc(F * Size)));
+  case Wrap of
+    gwZero: Result := -1;
+    gwClamp: if F < 0 then Result := 0 else Result := Size - 1;
+    else Result := Min(Size - 1, Trunc((F - Floor(F)) * Size));
+  end;
+end;
+
+procedure TGuiPainter.SetStageMask(const R: TFloatRectangle; const Src: TRGBAlphaImage; const Alpha: Single;
+  const Matrix: TMatrix4; const S1, T1: Single; const Wrap: TGuiWrap);
+var
+  X0, Y0, X1, Y1, X, Y, SX, SY, CA, CX0, CX1, CY0, CY1, N: Integer;
+  U0, V0, U1, V1, U, V: Single;
+begin
+  PixelBox(R, X0, Y0, X1, Y1);
+  StageCorners(X0, Y0, X1, Y1, S1, T1, U0, V0, U1, V1);
+  if (X1 <= X0) or (Y1 <= Y0) then
+    Exit;
+  CA := ColorByte(Alpha);
+  if Quads <> nil then
+  begin
+    FMaskImage := Src;
+    FMaskMatrix := Matrix;
+    FMaskWrap := Wrap;
+    FMaskAlpha := CA / 255;
+    Exit;
+  end;
+  CX0 := Max(ClipX0, X0);
+  CX1 := Min(ClipX1, X1);
+  CY0 := Max(ClipY0, Y0);
+  CY1 := Min(ClipY1, Y1);
+  if (CX0 >= CX1) or (CY0 >= CY1) then
+    Exit;
+  if Length(FMask) < (CX1 - CX0) * (CY1 - CY0) then
+    SetLength(FMask, (CX1 - CX0) * (CY1 - CY0));
+  N := 0;
+  for Y := CY0 to CY1 - 1 do
+    for X := CX0 to CX1 - 1 do
+    begin
+      U := U0 + (X - X0 + 0.5) / (X1 - X0) * (U1 - U0);
+      V := V0 + (Y - Y0 + 0.5) / (Y1 - Y0) * (V1 - V0);
+      SX := StagePixel(Matrix.Data[0, 0] * U + Matrix.Data[1, 0] * V + Matrix.Data[3, 0], Src.Width, Wrap);
+      SY := StagePixel(Matrix.Data[0, 1] * U + Matrix.Data[1, 1] * V + Matrix.Data[3, 1], Src.Height, Wrap);
+      if (SX >= 0) and (SY >= 0) then
+        FMask[N] := (Src.PixelPtr(SX, SY)^.W * CA + 127) div 255
+      else
+        FMask[N] := 0;
+      Inc(N);
+    end;
+end;
+
+procedure TGuiPainter.DrawStage(const R: TFloatRectangle; const Src: TRGBAlphaImage; const Color: TVector4;
+  const Blend: TGuiBlend; const Matrix: TMatrix4; const S1, T1: Single; const Wrap: TGuiWrap);
+var
+  X0, Y0, X1, Y1, X, Y, CX0, CX1, CY0, CY1, SX, SY, SA, CR, CG, CB, CA, PR, PG, PB, N: Integer;
+  U0, V0, U1, V1, U, V, S, T, DS, DT: Single;
+  D, P: PVector4Byte;
+begin
+  PixelBox(R, X0, Y0, X1, Y1);
+  StageCorners(X0, Y0, X1, Y1, S1, T1, U0, V0, U1, V1);
+  if (X1 <= X0) or (Y1 <= Y0) then
+    Exit;
+  CR := ColorByte(Color.X);
+  CG := ColorByte(Color.Y);
+  CB := ColorByte(Color.Z);
+  CA := ColorByte(Color.W);
+  if ((Blend = gbAlpha) and (CA = 0)) or
+     ((Blend in [gbAdd, gbInverseFilter, gbMaskedAdd]) and (CR = 0) and (CG = 0) and (CB = 0)) then
+    Exit;
+  if Quads <> nil then
+  begin
+    RecordStageRect(X0, Y0, X1, Y1, U0, V0, U1, V1, Src, gqColor,
+      Vector4(CR / 255, CG / 255, CB / 255, IfThen(Blend in [gbMaskedAlpha, gbMaskedAdd], FMaskAlpha, CA / 255)),
+      Blend, Matrix, Wrap);
+    Exit;
+  end;
+  CX0 := Max(ClipX0, X0);
+  CX1 := Min(ClipX1, X1);
+  CY0 := Max(ClipY0, Y0);
+  CY1 := Min(ClipY1, Y1);
+  if (CX0 >= CX1) or (CY0 >= CY1) then
+    Exit;
+  DS := Matrix.Data[0, 0] * (U1 - U0) / (X1 - X0);
+  DT := Matrix.Data[0, 1] * (U1 - U0) / (X1 - X0);
+  N := 0;
+  for Y := CY0 to CY1 - 1 do
+  begin
+    U := U0 + (CX0 - X0 + 0.5) / (X1 - X0) * (U1 - U0);
+    V := V0 + (Y - Y0 + 0.5) / (Y1 - Y0) * (V1 - V0);
+    S := Matrix.Data[0, 0] * U + Matrix.Data[1, 0] * V + Matrix.Data[3, 0];
+    T := Matrix.Data[0, 1] * U + Matrix.Data[1, 1] * V + Matrix.Data[3, 1];
+    D := Image.PixelPtr(CX0, Image.Height - 1 - Y);
+    for X := CX0 to CX1 - 1 do
+    begin
+      SX := StagePixel(S, Src.Width, Wrap);
+      SY := StagePixel(T, Src.Height, Wrap);
+      if (SX >= 0) and (SY >= 0) then
+      begin
+        P := Src.PixelPtr(SX, SY);
+        PR := (P^.X * CR + 127) div 255;
+        PG := (P^.Y * CG + 127) div 255;
+        PB := (P^.Z * CB + 127) div 255;
+        case Blend of
+          gbAdd:
+            begin
+              D^.X := Min(255, D^.X + PR);
+              D^.Y := Min(255, D^.Y + PG);
+              D^.Z := Min(255, D^.Z + PB);
+            end;
+          gbFilter:
+            begin
+              D^.X := (D^.X * PR + 127) div 255;
+              D^.Y := (D^.Y * PG + 127) div 255;
+              D^.Z := (D^.Z * PB + 127) div 255;
+            end;
+          gbInverseFilter:
+            begin
+              D^.X := (D^.X * (255 - PR) + 127) div 255;
+              D^.Y := (D^.Y * (255 - PG) + 127) div 255;
+              D^.Z := (D^.Z * (255 - PB) + 127) div 255;
+            end;
+          gbOpaque:
+            BlendInto(D, PR, PG, PB, 255);
+          gbMaskedAlpha:
+            if FMask[N] > 0 then
+              BlendInto(D, PR, PG, PB, FMask[N]);
+          gbMaskedAdd:
+            begin
+              D^.X := Min(255, D^.X + PR * FMask[N] div 255);
+              D^.Y := Min(255, D^.Y + PG * FMask[N] div 255);
+              D^.Z := Min(255, D^.Z + PB * FMask[N] div 255);
+            end;
+          else
+            begin
+              SA := (P^.W * CA + 127) div 255;
+              if SA > 0 then
+                BlendInto(D, PR, PG, PB, SA);
+            end;
+        end;
+      end else
+      { outside a "zeroClamp" image: black, without alpha }
+      if Blend = gbFilter then
+      begin
+        D^.X := 0;
+        D^.Y := 0;
+        D^.Z := 0;
+      end else
+      if Blend = gbOpaque then
+        BlendInto(D, 0, 0, 0, 255);
+      S := S + DS;
+      T := T + DT;
+      Inc(D);
+      Inc(N);
+    end;
+  end;
+end;
+
+procedure TGuiPainter.DrawMaterial(const R: TFloatRectangle; const M: TD3Material; const Tint: TVector4;
+  const ScaleS, ScaleT: Single);
+const
+  Blends: array [TD3BlendMode] of TGuiBlend = (gbOpaque, gbAlpha, gbAdd, gbFilter, gbInverseFilter, gbAdd);
+var
+  K, I: Integer;
+  Ctx: TD3ExprContext;
+  C: TVector4;
+  Src, MaskSrc: TRGBAlphaImage;
+  Modulate, Plain, MaskAdds: Boolean;
+  Mask: PD3ExtraStage;
+  MaskAlpha: Single;
+  B: TGuiBlend;
+
+  function StageSource(const ImageName: String): TRGBAlphaImage;
+  var
+    F: String;
+  begin
+    Result := nil;
+    F := FindImageFile(ImageName, False);
+    if F = '' then
+      Exit;
+    try
+      Result := GuiSourceImage(F);
+    except
+      on E: Exception do
+        WritelnWarning('Doom3Gui', 'Cannot draw "%s": %s', [F, E.Message]);
+    end;
+  end;
+
+  function StageWrap(const Clamp, ZeroClamp: Boolean): TGuiWrap;
+  begin
+    if ZeroClamp then
+      Result := gwZero
+    else
+    if Clamp then
+      Result := gwClamp
+    else
+      Result := gwRepeat;
+  end;
+
+begin
+  { idWindow::DrawBackground: nothing without the matcolor's alpha }
+  if Tint.W <= 0 then
+    Exit;
+  Ctx := DefaultExprContext;
+  Ctx.Time := Gui.Time / 1000;
+  { Doom 3: the matcolor is the surface's parm0 to parm3, a stage shows it
+    only by reading them ("colored"); Doom 3 BFG: the parms are 1 and every
+    stage is multiplied by it }
+  Modulate := (D3Fs <> nil) and D3Fs.IsBfg;
+  if not Modulate then
+    for I := 0 to 3 do
+      Ctx.Parms[I] := Tint.Data[I];
+  for K := 0 to M.LightStageCount - 1 do
+  begin
+    Mask := M.LightStageMask(K, MaskAdds);
+    if M.LightStageAnimated(K) or M.LightStageMoves(K) or
+       ((Mask <> nil) and (TD3Material.TexOpsAnimated(Mask^.TexOps) or
+         ((Mask^.ColorExpr[3] <> nil) and Mask^.ColorExpr[3].UsesTime))) then
+      Gui.HasAnimated := True;
+    if not M.LightStageOn(K, Ctx) then
+      Continue;
+    Src := StageSource(M.LightStageImage(K));
+    if Src = nil then
+      Continue;
+    C := M.EvalLightStageColor(K, Ctx);
+    if Modulate then
+      C := Vector4(C.X * Tint.X, C.Y * Tint.Y, C.Z * Tint.Z, C.W * Tint.W);
+    B := Blends[M.LightStageBlend(K)];
+    if Mask <> nil then
+    begin
+      MaskSrc := StageSource(Mask^.Image);
+      if MaskSrc = nil then
+        Continue;
+      MaskAlpha := 1;
+      if Mask^.ColorExpr[3] <> nil then
+        MaskAlpha := Mask^.ColorExpr[3].Eval(Ctx);
+      if Modulate then
+        MaskAlpha := MaskAlpha * Tint.W;
+      SetStageMask(R, MaskSrc, MaskAlpha, TD3Material.TexMatrix(Mask^.TexOps, Ctx), ScaleS, ScaleT,
+        StageWrap(Mask^.Clamp, Mask^.ZeroClamp));
+      if MaskAdds then
+        B := gbMaskedAdd
+      else
+        B := gbMaskedAlpha;
+    end;
+    { the common case: the image as it is, the faster loop }
+    Plain := (Length(M.LightStageTexOps(K)) = 0) and (ScaleS = 1) and (ScaleT = 1) and (B in [gbAlpha, gbAdd]);
+    if Plain then
+      DrawImage(R, Src, C, B = gbAdd)
+    else
+      DrawStage(R, Src, C, B, TD3Material.TexMatrix(M.LightStageTexOps(K), Ctx), ScaleS, ScaleT,
+        StageWrap(M.LightStageClamp(K), M.LightStageZeroClamp(K)));
   end;
 end;
 
@@ -3876,6 +4263,28 @@ begin
   end;
 end;
 
+procedure TGuiPainter.RecordModel(const W: TD3GuiWindow; const R: TFloatRectangle);
+const
+  MaxSize = 2048;
+var
+  X0, Y0, X1, Y1: Integer;
+begin
+  if W.Prop('model') = '' then
+    Exit;
+  PixelBox(R, X0, Y0, X1, Y1);
+  if (X1 <= X0) or (Y1 <= Y0) then
+    Exit;
+  if W.ModelImage = nil then
+  begin
+    W.ModelImage := TRGBAlphaImage.Create(1, 1);
+    W.ModelImage.Clear(Vector4Byte(0, 0, 0, 0));
+  end;
+  W.ModelWidth := Min(MaxSize, X1 - X0);
+  W.ModelHeight := Min(MaxSize, Y1 - Y0);
+  Gui.ModelWindows.Add(W);
+  RecordRect(X0, Y0, X1, Y1, 0, 1, 1, 0, W.ModelImage, gqColor, Vector4(1, 1, 1, 1), False);
+end;
+
 procedure TGuiPainter.DrawSliderThumb(const W: TD3GuiWindow; const R: TFloatRectangle);
 var
   M: TD3Material;
@@ -3925,7 +4334,7 @@ var
   Video: TD3Video;
   Dyn: TRGBAlphaImage;
   C: TD3GuiWindow;
-  B: Single;
+  B, ScaleS, ScaleT: Single;
   V: TVector4;
   SaveX0, SaveY0, SaveX1, SaveY1, X0, Y0, X1, Y1: Integer;
 begin
@@ -3938,6 +4347,8 @@ begin
   V := Gui.PropVec4(W, 'rect');
   R := FloatRectangle(ParentX + V.X, ParentY + V.Y, V.Z, V.W);
   FillRect(R, Gui.PropVec4(W, 'backcolor'));
+  if (W.Kind = gkRender) and (Quads <> nil) then
+    RecordModel(W, R);
   { a background named by the GUI state ("gui::PDAVideoVid") }
   Bg := W.Background;
   if SameText(Copy(Bg, 1, 5), 'gui::') then
@@ -3988,16 +4399,32 @@ begin
   end else
   if M <> nil then
   begin
-    { a material (its diffuse / stage image) or an image }
-    ImageName := M.DiffuseImage;
+    ScaleS := 1;
+    ScaleT := 1;
+    if W.Prop('matscalex') <> '' then
+      ScaleS := Gui.PropFloat(W, 'matscalex');
+    if W.Prop('matscaley') <> '' then
+      ScaleT := Gui.PropFloat(W, 'matscaley');
     if M.StageImage <> '' then
-      ImageName := M.StageImage;
-    F := FindImageFile(ImageName, False);
+    begin
+      { negative scales mirror the rectangle (idDeviceContext::DrawMaterial) }
+      if ScaleS < 0 then
+        R.Width := -R.Width;
+      if ScaleT < 0 then
+        R.Height := -R.Height;
+      DrawMaterial(R, M, Gui.PropVec4(W, 'matcolor'), Abs(ScaleS), Abs(ScaleT));
+      R.Width := Abs(R.Width) * Sign(V.Z);
+      R.Height := Abs(R.Height) * Sign(V.W);
+      ImageName := '';
+    end else
+      { an image, or a material with only a diffuse map }
+      ImageName := M.DiffuseImage;
+    F := '';
+    if ImageName <> '' then
+      F := FindImageFile(ImageName, False);
     if F <> '' then
     try
-      { a "blend add" stage (the PDA's glow overlays) adds its colors }
-      DrawImage(R, GuiSourceImage(F), Gui.PropVec4(W, 'matcolor'),
-        (M.StageImage <> '') and (M.StageBlend = bmAdd));
+      DrawImage(R, GuiSourceImage(F), Gui.PropVec4(W, 'matcolor'));
     except
       on E: Exception do
         WritelnWarning('Doom3Gui', 'Cannot draw "%s": %s', [F, E.Message]);
@@ -4056,6 +4483,9 @@ var
   GX, GY: Single;
   MinX, MinY, MaxX, MaxY: Single;
 begin
+  { (only the cursor of data without its image) }
+  if Painter.Quads <> nil then
+    Exit;
   MinX := Points[0].X;
   MaxX := MinX;
   MinY := Points[0].Y;
@@ -4093,8 +4523,6 @@ end;
 
 procedure TGuiPainter.DrawCursor;
 const
-  { idUserInterfaceLocal::DrawCursor: 64 units in entity GUIs }
-  CursorSize = 64;
   { an arrow of the same shape as Doom 3's guicursor_arrow, in 32 units }
   Arrow: array [0..6] of TVector2 = (
     (X: 0; Y: 0), (X: 0; Y: 22), (X: 6; Y: 17), (X: 10; Y: 27), (X: 14; Y: 25), (X: 10; Y: 15), (X: 17; Y: 15));
@@ -4102,7 +4530,13 @@ var
   F: String;
   Points: array [0..6] of TVector2;
   I: Integer;
+  CursorSize: Single;
 begin
+  { idUserInterfaceLocal::DrawCursor: 64 units in entity GUIs, Doom 3
+    BFG's 56 }
+  CursorSize := 64;
+  if (D3Fs <> nil) and D3Fs.IsBfg then
+    CursorSize := 56;
   if not Gui.CursorShown or Gui.NoCursor then
     Exit;
   F := FindImageFile('ui/assets/guicursor_arrow', False);
@@ -4131,6 +4565,12 @@ procedure SetGuiDynamicImage(const AName: String; const Image: TRGBAlphaImage);
 var
   Copy_: TRGBAlphaImage;
 begin
+  { the same object: recorded quads (RecordGuiQuads) point to it }
+  if DynamicImages.TryGetValue(LowerCase(AName), Copy_) then
+  begin
+    Copy_.Assign(Image);
+    Exit;
+  end;
   Copy_ := TRGBAlphaImage.Create;
   Copy_.Assign(Image);
   DynamicImages.AddOrSetValue(LowerCase(AName), Copy_);
@@ -4219,6 +4659,7 @@ begin
     Painter.ClipX1 := Result.Width;
     Painter.ClipY1 := Result.Height;
     Gui.HasVideo := False;
+    Gui.HasAnimated := False;
     Painter.DrawWindow(Gui.Desktop, 0, 0);
     Painter.DrawCursor;
   finally
@@ -4231,14 +4672,20 @@ var
   { UnpremultiplyTable[A, C] = Min(255, C * 255 div A), for A in 1..254 }
   UnpremultiplyTable: array of array [Byte] of Byte;
 
-procedure RecordGuiQuads(const Gui: TD3Gui; const Width, Height: Integer; const List: TGuiQuadList);
+var
+  QuadGeneration: Integer;
+
+procedure RecordGuiQuads(const Gui: TD3Gui; const Width, Height: Integer; const List: TGuiQuadList;
+  const OnSurface: Boolean);
 var
   Painter: TGuiPainter;
 begin
   List.Clear;
   List.Width := Width;
   List.Height := Height;
-  Inc(List.Generation);
+  { (of all lists: they share the textures) }
+  Inc(QuadGeneration);
+  List.Generation := QuadGeneration;
   if (Gui = nil) or (Gui.Desktop = nil) or (Width <= 0) or (Height <= 0) then
     Exit;
   Painter := TGuiPainter.Create;
@@ -4256,7 +4703,13 @@ begin
     Painter.ClipX1 := Width;
     Painter.ClipY1 := Height;
     Gui.HasVideo := False;
+    Gui.HasAnimated := False;
+    Gui.ModelWindows.Clear;
+    if OnSurface then
+      Painter.RecordRect(0, 0, Width, Height, 0, 0, 1, 1, nil, gqColor, Vector4(0, 0, 0, 1), False);
     Painter.DrawWindow(Gui.Desktop, 0, 0);
+    if OnSurface then
+      Painter.DrawCursor;
   finally
     Painter.Free;
   end;
@@ -4301,6 +4754,7 @@ begin
     Painter.ClipX1 := Result.Width;
     Painter.ClipY1 := Result.Height;
     Gui.HasVideo := False;
+    Gui.HasAnimated := False;
     Painter.DrawWindow(Gui.Desktop, 0, 0);
     Painter.DrawCursor;
   finally
@@ -4498,8 +4952,18 @@ begin
   if (GuiImages <> nil) and (FVersion > 0) then
     GuiImages.Remove(FKey + '_v' + IntToStr(FVersion));
   FreeAndNil(Nodes);
+  FreeAndNil(Quads);
   FreeAndNil(Gui);
   inherited Destroy;
+end;
+
+procedure TD3GuiSurface.RecordQuads;
+begin
+  if Quads = nil then
+    Quads := TGuiQuadList.Create;
+  RecordGuiQuads(Gui, RenderedSize, RenderedSize, Quads, True);
+  QuadsPending := True;
+  Inc(Renders);
 end;
 
 function TD3GuiSurface.Render(const Force: Boolean): Boolean;
@@ -4513,6 +4977,8 @@ begin
     Img := RenderGui(Gui, nil, RenderSize, RenderSize)
   else
     Img := RenderGui(Gui, nil);
+  if StretchTo > Img.Width then
+    Img.Resize(StretchTo, StretchTo, riBilinear);
   RenderedSize := Img.Width;
   Inc(FVersion);
   GuiImages.Add(FKey + '_v' + IntToStr(FVersion), Img);

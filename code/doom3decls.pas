@@ -51,9 +51,15 @@ type
     VertexColor, InverseVertexColor: Boolean;
     { "zeroClamp": black outside its image (light stages) }
     ZeroClamp: Boolean;
+    { "clamp": its edge pixels outside its image (GUIs; else it repeats) }
+    Clamp: Boolean;
     { a gl_dst_alpha stage after a maskcolor stage: the mask image (its
       alpha weighs this stage; '' none) }
     MaskImage: String;
+    { GUIs: the stage is weighed by the alpha MaskStages[MaskStage - 1]
+      wrote (0: it isn't) and added, or blended }
+    MaskStage: Integer;
+    MaskAdds: Boolean;
   end;
   PD3ExtraStage = ^TD3ExtraStage;
 
@@ -81,6 +87,13 @@ type
     StageBlend: TD3BlendMode;
     { the first stage's mask (TD3ExtraStage.MaskImage) }
     StageMaskImage: String;
+    { the first stage's TD3ExtraStage.MaskStage and MaskAdds }
+    StageMaskStage: Integer;
+    StageMaskAdds: Boolean;
+    { the "maskcolor" stages (image, texture matrix, alpha: ColorExpr[3]),
+      which only write the alpha that gl_dst_alpha stages after them read
+      (the GUIs' heart rate monitors and static) }
+    MaskStages: array of TD3ExtraStage;
     { a videomap stage's RoQ file ('' none) and whether it loops }
     VideoMap: String;
     VideoLoop: Boolean;
@@ -134,6 +147,8 @@ type
     { the first plain stage has "zeroClamp" (or "alphaZeroClamp"): black
       outside its image (light shaders whose image rotates) }
     StageZeroClamp: Boolean;
+    { the same stage has "clamp" }
+    StageClamp: Boolean;
     { A sky: the image name of a cameraCubeMap (_forward, _back...) or
       cubeMap (_px, _nx...) stage }
     SkyCubeMap: String;
@@ -272,6 +287,14 @@ type
     function LightStageCondition(const K: Integer): TD3Expr;
     function LightStageTexOps(const K: Integer): TD3TexOps;
     function LightStageZeroClamp(const K: Integer): Boolean;
+    function LightStageClamp(const K: Integer): Boolean;
+    { stage K's blend mode }
+    function LightStageBlend(const K: Integer): TD3BlendMode;
+    { the maskcolor stage whose alpha weighs stage K (GUIs; nil: none) and
+      whether the stage is added }
+    function LightStageMask(const K: Integer; out Adds: Boolean): PD3ExtraStage;
+    { does stage K's texture matrix change with time? }
+    function LightStageMoves(const K: Integer): Boolean;
     { is stage K on (its condition), its color (nil registers are 1) }
     function LightStageOn(const K: Integer; const Ctx: TD3ExprContext): Boolean;
     function EvalLightStageColor(const K: Integer; const Ctx: TD3ExprContext): TVector4;
@@ -546,6 +569,11 @@ begin
     FreeAndNil(BurnStages[I].AlphaTest);
     FreeAndNil(BurnStages[I].Condition);
   end;
+  for I := 0 to High(MaskStages) do
+  begin
+    FreeAndNil(MaskStages[I].ColorExpr[3]);
+    FreeTexOps(MaskStages[I].TexOps);
+  end;
   for I := 0 to High(ExtraStages) do
   begin
     FreeAndNil(ExtraStages[I].Condition);
@@ -741,6 +769,54 @@ begin
     Result := StageZeroClamp
   else
     Result := (LightStage(K) <> nil) and LightStage(K)^.ZeroClamp;
+end;
+
+function TD3Material.LightStageClamp(const K: Integer): Boolean;
+begin
+  if K = 0 then
+    Result := StageClamp
+  else
+    Result := (LightStage(K) <> nil) and LightStage(K)^.Clamp;
+end;
+
+function TD3Material.LightStageBlend(const K: Integer): TD3BlendMode;
+begin
+  if (K = 0) or (LightStage(K) = nil) then
+    Result := StageBlend
+  else
+    Result := LightStage(K)^.Blend;
+end;
+
+function TD3Material.LightStageMask(const K: Integer; out Adds: Boolean): PD3ExtraStage;
+var
+  N: Integer;
+begin
+  N := 0;
+  Adds := False;
+  if K = 0 then
+  begin
+    N := StageMaskStage;
+    Adds := StageMaskAdds;
+  end else
+  if LightStage(K) <> nil then
+  begin
+    N := LightStage(K)^.MaskStage;
+    Adds := LightStage(K)^.MaskAdds;
+  end;
+  if (N >= 1) and (N <= Length(MaskStages)) then
+    Result := @MaskStages[N - 1]
+  else
+    Result := nil;
+end;
+
+function TD3Material.LightStageMoves(const K: Integer): Boolean;
+var
+  Op: TD3TexOp;
+begin
+  for Op in LightStageTexOps(K) do
+    if ((Op.A <> nil) and Op.A.UsesTime) or ((Op.B <> nil) and Op.B.UsesTime) then
+      Exit(True);
+  Result := False;
 end;
 
 function TD3Material.LightStageOn(const K: Integer; const Ctx: TD3ExprContext): Boolean;
@@ -1255,6 +1331,8 @@ var
   { the last maskcolor stage's image (its alpha is a mask) and this
     stage's blend source factor }
   MaskImage, StageBlendSrc, StageMask: String;
+  MaskedBy: Integer;
+  MaskedAdds: Boolean;
   { the last bump map stage since the last diffuse stage, and whether
     this stage is the second set's diffuse stage }
   BumpSinceDiffuse: String;
@@ -1262,7 +1340,7 @@ var
   StageBlendMode: TD3BlendMode;
   StageSpecial, HasBlend, HasStageColor, StageSkyTexGen, StageVC, StageInvVC, StageMaskColor: Boolean;
   StageCubeMap: String;
-  StageCameraCubeMap, StageReflectTexGen, StageHighQuality, StageZeroClampFlag: Boolean;
+  StageCameraCubeMap, StageReflectTexGen, StageHighQuality, StageZeroClampFlag, StageClampFlag: Boolean;
   StageMirrorW, StageMirrorH, StageRemoteW, StageRemoteH, StageXrayW, StageXrayH: Integer;
   StageProgram: String;
   StageFragmentMaps: array [0..2] of String;
@@ -1358,6 +1436,7 @@ begin
         StageInvVC := False;
         StageHighQuality := False;
         StageZeroClampFlag := False;
+        StageClampFlag := False;
         FreeAndNil(StageCond);
         for I := 0 to 3 do
           FreeAndNil(Regs[I]);
@@ -1544,6 +1623,9 @@ begin
           if (L = 'zeroclamp') or (L = 'alphazeroclamp') then
             StageZeroClampFlag := True
           else
+          if L = 'clamp' then
+            StageClampFlag := True
+          else
           if L = 'inversevertexcolor' then
             StageInvVC := True
           else
@@ -1598,6 +1680,22 @@ begin
         end;
         { a stage that writes no color draws nothing here (drawn as the
           material's image it made Mars City's windows white) }
+        MaskedBy := 0;
+        MaskedAdds := StageBlendMode = bmAdd;
+        if StageMaskColor and (StageMap <> '') then
+        begin
+          SetLength(Result.MaskStages, Length(Result.MaskStages) + 1);
+          Result.MaskStages[High(Result.MaskStages)] := Default(TD3ExtraStage);
+          Result.MaskStages[High(Result.MaskStages)].Image := StageMap;
+          Result.MaskStages[High(Result.MaskStages)].ColorExpr[3] := Regs[3];
+          Regs[3] := nil;
+          Result.MaskStages[High(Result.MaskStages)].TexOps := StageOps;
+          StageOps := nil;
+          Result.MaskStages[High(Result.MaskStages)].Clamp := StageClampFlag;
+          Result.MaskStages[High(Result.MaskStages)].ZeroClamp := StageZeroClampFlag;
+        end else
+        if StageBlendSrc = 'gl_dst_alpha' then
+          MaskedBy := Length(Result.MaskStages);
         if StageMaskColor then
         begin
           { only an alpha made from an image's brightness is a shape (the
@@ -1710,7 +1808,10 @@ begin
           Result.ExtraStages[High(Result.ExtraStages)].VertexColor := StageVC;
           Result.ExtraStages[High(Result.ExtraStages)].InverseVertexColor := StageInvVC;
           Result.ExtraStages[High(Result.ExtraStages)].ZeroClamp := StageZeroClampFlag;
+          Result.ExtraStages[High(Result.ExtraStages)].Clamp := StageClampFlag;
           Result.ExtraStages[High(Result.ExtraStages)].MaskImage := StageMask;
+          Result.ExtraStages[High(Result.ExtraStages)].MaskStage := MaskedBy;
+          Result.ExtraStages[High(Result.ExtraStages)].MaskAdds := MaskedAdds;
         end;
         { keep the color registers of the first plain stage (not a
           maskcolor stage's: it draws nothing, the stage it weighs is the
@@ -1727,6 +1828,7 @@ begin
           end;
           Result.StageTexOps := StageOps;
           Result.StageZeroClamp := StageZeroClampFlag;
+          Result.StageClamp := StageClampFlag;
           StageOps := nil;
         end;
         IsLayer2 := (Special = 'diffusemap') and not StageSpecial and
@@ -1837,6 +1939,8 @@ begin
           Result.StageImage := StageMap;
           Result.StageBlend := StageBlendMode;
           Result.StageMaskImage := StageMask;
+          Result.StageMaskStage := MaskedBy;
+          Result.StageMaskAdds := MaskedAdds;
           Result.StageCondition := StageCond;
           StageCond := nil;
           Result.StageVertexColor := StageVC;

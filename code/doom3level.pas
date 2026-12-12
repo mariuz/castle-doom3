@@ -230,7 +230,8 @@ type
       zero: not cut }
     Margin: Single;
     Color: TSFVec4f;
-    Top: TSFFloat;
+    { the plane the fog comes in through, across Up times the height }
+    Top, Up: TSFFloat;
     BoxMin, BoxMax: TSFVec3f;
   end;
 
@@ -347,6 +348,8 @@ type
       made with their uniforms and each fog light's scene of its box (the
       fog of its far faces) }
     FFogHomes, FFogBoxes: array of TBox3D;
+    { 1, -1 for a fog light turned upside down (ApplyFog) }
+    FFogUp: array of Single;
     FFogEntities: array of TD3MapEntity;
     FFogLights: array of Integer;
     FFogMoves: array of Boolean;
@@ -428,6 +431,7 @@ type
     FGuiViewPos: TVector3;
     FGuiFrustum: TFrustum;
     FGuiRenders: Integer;
+    FGuisOnGpu: Boolean;
     FLights: array of TD3LightInfo;
     FSpawnOrigin: TVector3;
     FSpawnAngle: Single;
@@ -695,6 +699,10 @@ type
     { The live GUIs of the level's surfaces (brush entities, static models,
       world surfaces), with their entity names. }
     property GuiSurfaces: specialize TObjectList<TD3GuiSurface> read FGuiSurfaces;
+    { The live GUIs are redrawn as quads for the GPU (TViewPlay sets it
+      when it can draw them, TD3GuiSurface.QuadsPending), not by the
+      software painter. }
+    property GuisOnGpu: Boolean read FGuisOnGpu write FGuisOnGpu;
     { "deform particle" surfaces of the map loaded last (TD3Game emits
       their particles) }
     function ParticleDeforms: specialize TObjectList<TD3ParticleDeform>;
@@ -1302,6 +1310,7 @@ begin
   FAreaLights := nil;
   FFogBoxes := nil;
   FFogHomes := nil;
+  FFogUp := nil;
   FFogEntities := nil;
   FFogLights := nil;
   FFogMoves := nil;
@@ -2633,11 +2642,14 @@ begin
     N := Length(FFogBoxes);
     SetLength(FFogBoxes, N + 1);
     SetLength(FFogHomes, N + 1);
+    SetLength(FFogUp, N + 1);
     SetLength(FFogEntities, N + 1);
     SetLength(FFogLights, N + 1);
     SetLength(FFogMoves, N + 1);
     FFogBoxes[N] := Box;
     FFogHomes[N] := Box;
+    { a fog light turned upside down comes in from its bottom }
+    FFogUp[N] := Iff(RotateD3(Rot, Vector3(0, 0, 1)).Z < -0.5, -1, 1);
     FFogEntities[N] := E;
     FFogLights[N] := -1;
     FFogMoves[N] := E.Value('bind') <> '';
@@ -2744,7 +2756,11 @@ begin
     if FFogUniforms[I].Fog = F then
     begin
       FFogUniforms[I].Color.Value := C;
-      FFogUniforms[I].Top.Value := Box.Data[1].Y;
+      FFogUniforms[I].Up.Value := FFogUp[F];
+      if FFogUp[F] > 0 then
+        FFogUniforms[I].Top.Value := Box.Data[1].Y
+      else
+        FFogUniforms[I].Top.Value := -Box.Data[0].Y;
       if FFogUniforms[I].Margin < 0 then
         Grow := Vector3(1e6, 1e6, 1e6)
       else
@@ -2771,10 +2787,12 @@ begin
   Result.Enabled := FFogLightsOn;
   { Doom 3's fog pass (RB_FogPass): a fogged surface is mixed with the fog's
     color by the _fog image at its depth, 1 - 0.982 ^ (255 * depth /
-    distance), times the _fogEnter image (FogFraction) at the eye's and the
+    distance) in 63 texels, read between two rows of it (R_FogImage, t 0.5):
+    5% of the fog's color right at the eye (recycling1's dark gray), times the _fogEnter image (FogFraction) at the eye's and the
     surface's height under the fog box's top plane (0.001 of the height
     a texture coordinate, 64 texels: a texel is 15.6 units), so the fog
-    fades in over 125 units under the top. The box's far faces (drawn with
+    fades in over 125 units under the top (over its bottom, for a light
+    turned upside down: phobos3's light_52651). The box's far faces (drawn with
     depth test less, not written) get the same alpha. CGE's
     castle_vertex_eye and the EyeWorldSpace library give the positions:
     the map is at the world's origin. Separate sources on desktop OpenGL,
@@ -2808,11 +2826,25 @@ begin
     '  return clamp(frac * (1.0 - deepFrac) + deepFrac, 0.0, 1.0);' + LineEnding +
     '}' + LineEnding +
     '// the fog''s share at p; fog: its color and distance (0: no fog)' + LineEnding +
-    'float d3_fog_share(vec4 fog, float top, vec3 box_min, vec3 box_max, vec3 p, float eye_y)' + LineEnding +
+    'float d3_fog_level(float d)' + LineEnding +
+    '{' + LineEnding +
+    '  return floor(255.0 * (1.0 - pow(0.982, floor(min(d / 63.0, 1.0) * 255.0 + 0.001))));' + LineEnding +
+    '}' + LineEnding +
+    'float d3_fog_texel(float k)' + LineEnding +
+    '{' + LineEnding +
+    '  if (k >= 63.0) return 1.0;' + LineEnding +
+    '  return (d3_fog_level(abs(k)) + d3_fog_level(sqrt(k * k + 1.0))) / 510.0;' + LineEnding +
+    '}' + LineEnding +
+    'float d3_fog_image(float depth)' + LineEnding +
+    '{' + LineEnding +
+    '  float u = min(64.0 * depth, 63.5) - 0.5;' + LineEnding +
+    '  return mix(d3_fog_texel(floor(u)), d3_fog_texel(floor(u) + 1.0), fract(u));' + LineEnding +
+    '}' + LineEnding +
+    'float d3_fog_share(vec4 fog, float top, float up, vec3 box_min, vec3 box_max, vec3 p, float eye_y)' + LineEnding +
     '{' + LineEnding +
     '  if (fog.w <= 0.0 || any(lessThan(p, box_min)) || any(greaterThan(p, box_max))) return 0.0;' + LineEnding +
     '  float depth = clamp(-castle_vertex_eye.z / fog.w, 0.0, 1.0);' + LineEnding +
-    '  return (1.0 - pow(0.982, 255.0 * depth)) * d3_fog_enter(eye_y - top, p.y - top);' + LineEnding +
+    '  return d3_fog_image(depth) * d3_fog_enter(up * eye_y - top, up * p.y - top);' + LineEnding +
     '}' + LineEnding;
   for I := 0 to High(Fogs) do
   begin
@@ -2825,15 +2857,18 @@ begin
     FFogUniforms[U].Margin := Margin;
     FFogUniforms[U].Color := TSFVec4f.Create(Result, True, 'd3_fog_color_' + N, TVector4.Zero);
     FFogUniforms[U].Top := TSFFloat.Create(Result, True, 'd3_fog_top_' + N, 0);
+    FFogUniforms[U].Up := TSFFloat.Create(Result, True, 'd3_fog_up_' + N, 1);
     FFogUniforms[U].BoxMin := TSFVec3f.Create(Result, True, 'd3_fog_min_' + N, TVector3.Zero);
     FFogUniforms[U].BoxMax := TSFVec3f.Create(Result, True, 'd3_fog_max_' + N, TVector3.Zero);
     Result.AddCustomField(FFogUniforms[U].Color);
     Result.AddCustomField(FFogUniforms[U].Top);
+    Result.AddCustomField(FFogUniforms[U].Up);
     Result.AddCustomField(FFogUniforms[U].BoxMin);
     Result.AddCustomField(FFogUniforms[U].BoxMax);
     Code := Code +
       'uniform vec4 d3_fog_color_' + N + ';' + LineEnding +
       'uniform float d3_fog_top_' + N + ';' + LineEnding +
+      'uniform float d3_fog_up_' + N + ';' + LineEnding +
       'uniform vec3 d3_fog_min_' + N + ';' + LineEnding +
       'uniform vec3 d3_fog_max_' + N + ';' + LineEnding;
   end;
@@ -2847,7 +2882,7 @@ begin
   begin
     N := IntToStr(I);
     Code := Code +
-      '  a = d3_fog_share(d3_fog_color_' + N + ', d3_fog_top_' + N + ', d3_fog_min_' + N + ', d3_fog_max_' + N +
+      '  a = d3_fog_share(d3_fog_color_' + N + ', d3_fog_top_' + N + ', d3_fog_up_' + N + ', d3_fog_min_' + N + ', d3_fog_max_' + N +
       ', p, eye_y);' + LineEnding;
     if OnBox then
       Code := Code +
@@ -6652,7 +6687,7 @@ const
     changing (transitions, the cursor moving): near GUIs at 25 Hz, further
     ones less often (MinInterval more every NearDistance units, up to
     MaxInterval), within RenderBudget seconds a frame }
-  MaxRenders = 4;
+  MaxRenders = 8;
   MinInterval = 0.04;
   MaxInterval = 0.5;
   NearDistance = 192;
@@ -6737,11 +6772,31 @@ begin
     if not S.Gui.Dirty then
       Continue;
     S.RenderSize := Size;
-    Interval := Max(Interval, S.RenderSeconds * CostFactor);
+    { on the GPU (TViewPlay draws the recorded quads into the full size
+      texture): cheap enough for materials that scroll and
+      turn every frame, less often far away }
+    if GuisOnGpu then
+      Interval := Interval - MinInterval
+    else
+      Interval := Max(Interval, S.RenderSeconds * CostFactor);
     if (S.Renders = 0) or (FTime - S.LastRender >= Interval) or S.Gui.CursorShown then
     begin
       RenderStart := Timer;
-      S.Render(False);
+      if GuisOnGpu then
+      begin
+        if S.RenderedSize <> GuiImageWidth then
+        begin
+          { the texture for it, with a small picture stretched over it }
+          S.RenderSize := GuiStaticSize;
+          S.StretchTo := GuiImageWidth;
+          S.Render(False);
+        end;
+        S.RecordQuads;
+      end else
+      begin
+        S.StretchTo := 0;
+        S.Render(False);
+      end;
       S.RenderSeconds := TimerSeconds(Timer, RenderStart);
       S.LastRender := FTime;
       Inc(Renders);
