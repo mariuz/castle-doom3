@@ -5329,7 +5329,20 @@ begin
   end;
   MaxHealth := 100;
   MaxArmor := 100;
-  Def := Decls.EntityDef('player_doommarine');
+  { idGameLocal::SpawnPlayer: worldspawn's def_player names the player's
+    entityDef (Doom 3 BFG's Resurrection of Evil and Lost Mission maps:
+    their own weapons and start inventory) }
+  Def := nil;
+  if (FMap <> nil) and (FMap.MapFile <> nil) and (FMap.MapFile.Entities.Count > 0) and
+     (FMap.MapFile.Entities[0].Value('def_player') <> '') then
+  begin
+    Def := Decls.EntityDef(FMap.MapFile.Entities[0].Value('def_player'));
+    if Def <> nil then
+      WritelnLog('Doom3World', 'Player def "%s" (worldspawn''s def_player)',
+        [FMap.MapFile.Entities[0].Value('def_player')]);
+  end;
+  if Def = nil then
+    Def := Decls.EntityDef('player_doommarine');
   if Def = nil then
     Def := Decls.EntityDef('player_test');
   FPlayerDef := Def;
@@ -5612,7 +5625,9 @@ begin
     end;
     if (It.Moveable <> nil) and not It.Moveable.AtRest then
       It.Box := It.BoxRel.Translate(It.Moveable.Origin);
-    if It.CanPickUp and not PlayerDead and ((It.Brush = nil) or not It.Brush.Hidden) and
+    { noclip touches no items (idPlayer::Think's TouchTriggers) }
+    if It.CanPickUp and not PlayerDead and (NoclipTouchesTriggers or not PlayerFlying) and
+       ((It.Brush = nil) or not It.Brush.Hidden) and
        It.Box.Collision(PlayerBox) then
       PickupItem(It);
   end;
@@ -10285,7 +10300,10 @@ begin
   Feet := PlayerFeet;
   for Mover in FMovers do
   begin
+    { the door's trigger isn't touched in noclip either (idPlayer's
+      TouchTriggers): doors stay shut for a flying camera, like Doom 3's }
     if (Mover.Kind = mkDoor) and not Mover.NoTouch and not Mover.Disabled and not PlayerDead and
+       (NoclipTouchesTriggers or not PlayerFlying) and
        Mover.TriggerBox.Contains(PlayerEye) and DoorRequirementMet(Mover) then
       OpenTeam(Mover);
     { monsters open doors too (idDoor's trigger touched by an actor): the
@@ -17609,6 +17627,10 @@ begin
          not BindToJoint(TransformOf(E.Name), FMap.FindModelEntity(E.Value('bind')),
            E.Value('bindToJoint'), E.BoolValue('bindOrientated', True)) then
         Bind(TransformOf(E.Name), TransformOf(E.Value('bind')));
+      { a light with a fixture model: the light goes with the model }
+      if (FMap.FindLight(E.Name) >= 0) and (TransformOf(E.Value('bind')) <> nil) then
+        AddLightBinding(FMap.FindLight(E.Name), E.Value('bind'), E.Value('bindToJoint'),
+          E.BoolValue('bindOrientated', True), TMatrix4.Identity, False);
     end;
   if Length(FLightBindings) > 0 then
     WritelnLog('Doom3World', 'Lights bound to movers: %d', [Length(FLightBindings)]);
@@ -18905,6 +18927,13 @@ begin
     Other := HandleEntity(Args[0].E);
     if Other <> nil then
     begin
+      { a map light rides with the master from now on (recycling2's lift
+        lamp, mc_underground's fly_around_light) }
+      if (FMap.FindLight(E.Name) >= 0) and (TransformOf(Other.Name) <> nil) then
+      begin
+        AddLightBinding(FMap.FindLight(E.Name), Other.Name, '', N = 'bind', TMatrix4.Identity, False);
+        WritelnLog('Doom3World', 'Light %s bound to %s', [E.Name, Other.Name]);
+      end;
       { a trigger volume rides with the master from now on }
       if (TransformOf(E.Name) = nil) and (TransformOf(Other.Name) <> nil) and
          BindTrigger(E, TransformOf(Other.Name)) then
@@ -18919,6 +18948,9 @@ begin
   begin
     if N = 'unbind' then
     begin
+      for I := High(FLightBindings) downto 0 do
+        if FLightBindings[I].Light = FMap.FindLight(E.Name) then
+          Delete(FLightBindings, I, 1);
       if TransformOf(E.Name) = nil then
         BindTrigger(E, nil);
       Unbind(TransformOf(E.Name));

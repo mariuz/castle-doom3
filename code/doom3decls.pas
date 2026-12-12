@@ -124,6 +124,11 @@ type
       cubeMap (_px, _nx...) stage }
     SkyCubeMap: String;
     SkyCameraCubeMap: Boolean;
+    { its stage's color (commoutside's is 0.75), and how fast it turns
+      around the vertical axis ("texgen wobblesky"'s third number, turns a
+      minute) }
+    SkyColorExpr: array [0..2] of TD3Expr;
+    SkyRotateSpeed: Single;
     { Plain stages after the first one (glows over lit walls...) }
     ExtraStages: array of TD3ExtraStage;
     { Plain stages after the first one with the first one's image (not
@@ -154,6 +159,9 @@ type
       the cube map name ('' when there is no such stage), its blend mode
       and color registers (nil means 1; owned). }
     ReflectCubeMap: String;
+    { the mask of a reflection stage after a maskcolor one (gl_dst_alpha,
+      gl_one: the glass materials), '' none }
+    ReflectMaskImage: String;
     ReflectBlend: TD3BlendMode;
     ReflectColorExpr: array [0..3] of TD3Expr;
     { The first "mirrorRenderMap <width> <height>" stage: the size of the
@@ -517,6 +525,8 @@ begin
     FreeAndNil(MirrorColorExpr[I]);
     FreeAndNil(XrayColorExpr[I]);
   end;
+  for I := 0 to 2 do
+    FreeAndNil(SkyColorExpr[I]);
   for I := 0 to 1 do
     FreeAndNil(HazeScroll[I]);
   for I := 0 to 3 do
@@ -1344,7 +1354,16 @@ begin
               StageSkyTexGen := True;
             if L = 'reflect' then
               StageReflectTexGen := True;
-            Lexer.SkipLine;
+            if L = 'wobblesky' then
+            begin
+              { the wobble's degrees and speed (a twentieth of a degree in
+                the retail data: not done), the turning }
+              Parts := Trim(StringReplace(Lexer.RestOfLine, #9, ' ', [rfReplaceAll])).Split([' '],
+                TStringSplitOptions.ExcludeEmpty);
+              if Length(Parts) >= 3 then
+                Result.SkyRotateSpeed := StrToFloatDef(Parts[2], 0);
+            end else
+              Lexer.SkipLine;
             StageSpecial := True;
           end else
           if (L = 'program') or (L = 'fragmentprogram') or (L = 'vertexprogram') then
@@ -1523,6 +1542,8 @@ begin
         if (StageCubeMap <> '') and StageReflectTexGen and (Result.ReflectCubeMap = '') then
         begin
           Result.ReflectCubeMap := StageCubeMap;
+          if StageBlendSrc = 'gl_dst_alpha' then
+            Result.ReflectMaskImage := MaskImage;
           if HasBlend then
             Result.ReflectBlend := StageBlendMode
           else
@@ -1615,6 +1636,11 @@ begin
         begin
           Result.SkyCubeMap := StageCubeMap;
           Result.SkyCameraCubeMap := StageCameraCubeMap;
+          for I := 0 to 2 do
+          begin
+            Result.SkyColorExpr[I] := Regs[I];
+            Regs[I] := nil;
+          end;
         end;
         if (Special <> 'diffusemap') and (Special <> 'bumpmap') and
            (Special <> 'specularmap') and (Special <> 'none') and not StageSpecial and

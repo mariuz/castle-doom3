@@ -5706,6 +5706,15 @@ void test_bind_trigger_joint() {
     $trigger_flashlight_1.bindToJoint( $test_walker_1, "body", 0 );
 }
 
+// a map light bound by a script rides too
+void test_bind_light() {
+    $light_2.bind( $lift_1 );
+}
+
+void test_unbind_light() {
+    $light_2.unbind();
+}
+
 void test_unbind_trigger() {
     $trigger_flashlight_1.unbind();
 }

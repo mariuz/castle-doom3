@@ -22,7 +22,7 @@ unit Doom3Level;
 interface
 
 uses
-  SysUtils, Classes, Generics.Collections,
+  SysUtils, Classes, CastleUtils, Generics.Collections,
   CastleVectors, CastleTransform, CastleScene, CastleClassUtils, CastleBoxes, X3DNodes,
   CastleCameras, CastleFrustum, CastleTriangles, Doom3Scene,
   Doom3Proc, Doom3MapFile, Doom3Md5, Doom3Collision, Doom3Portals, Doom3Decls, Doom3Expressions,
@@ -69,7 +69,7 @@ type
 
   TD3BrushEntity = class
     Entity: TD3MapEntity;
-    Scene: TCastleScene;
+    Scene: TD3Scene;
     { Model bounds in the entity's local Doom 3 coordinates. }
     LocalMin, LocalMax: TVector3;
     { The bounds of the clip model its "clipmodel" key names (a
@@ -79,6 +79,9 @@ type
     HasClip: Boolean;
     { Areas the entity's bounding box touches (empty: always drawn). }
     Areas: TD3IntArray;
+    { where the scene was when Areas was made (UpdateBrushAreas) }
+    AreasPos: TVector3;
+    AreasRot: TVector4;
     { "hide": not shown (nor colliding) until activated }
     Hidden: Boolean;
     { The entity's shader parameters (_color, shaderParmN), read by its
@@ -182,6 +185,8 @@ type
     OriginArea: Integer;
     { Bounding box of the light volume (Doom 3 coordinates) }
     VolumeMin, VolumeMax: TVector3;
+    { where the light was when Areas was made (SetLightPose) }
+    AreasLocation: TVector3;
     { "noshadows": never the shadow casting light }
     NoShadows: Boolean;
     { "nospecular": no highlights from this light }
@@ -262,6 +267,10 @@ type
     { shadow casting brushes (.cm) per area; the last one has brushes
       outside all areas }
     FCasterScenes: array of TCastleScene;
+    { the shadow lights' nodes with a precomputed volume now
+      (TD3WorldCasterScene.PrelitLights) }
+    FPrelitLights: TList;
+    FAreaLights: array of TD3IntArray;
     FCasterBrushCount: Integer;
     { Per light: the scene casting its precomputed shadow volume
       (shadowModel "_prelight_<light>"), built when the light first casts;
@@ -285,6 +294,7 @@ type
     FShadowMaps: Boolean;
     FShadowMapSize: Cardinal;
     FSkyMaterial: String;
+    FAreaSkies: array of String;
     FCollision: TD3CollisionFile;
     { brush entities colliding with their .cm clip model (BuildBrushEntities) }
     FClipModelBrushes: Integer;
@@ -319,8 +329,15 @@ type
     { FogShapes' state: the fog light, its effect (made for the first shape)
       and the shapes fogged }
     FFogShapeIndex: Integer;
-    FFogShapeEffect: TEffectNode;
-    FFogShapeTest: Boolean;
+    FFogShapeEffect, FFogWholeEffect: TEffectNode;
+    { where the shapes' coordinates are (entities') and the root whose
+      shapes can be split (FogShapeNode) }
+    FFogShapeOrigin: TVector3;
+    FFogShapeRot: TMatrix3;
+    FFogShapeRoot: TX3DRootNode;
+    FFogNewShapes: TX3DNodeList;
+    FFogSplitCount: Integer;
+    FFogShapeTest, FFogShapeMoved: Boolean;
     FFogShapeCount, FFogEntityCount: Integer;
     FFogScenes: array of TCastleScene;
     { blend lights (CollectBlendLights): Doom 3 draws a blendLight's stage
@@ -429,6 +446,7 @@ type
     procedure Rebuild;
     procedure BuildWorld;
     procedure BuildCollision(const Base: String);
+    function ShadowLightBox(const LightNode: TObject; out Box: TBox3D): Boolean;
     procedure BuildShadowCasters(const WorldModel: TD3CollisionModel);
     procedure BuildLights(const Root: TX3DRootNode);
     procedure BuildBrushEntities;
@@ -478,7 +496,8 @@ type
     { fog light F's fog effect: on the fogged surfaces, or (OnBox) the color
       and alpha of its box's far faces; F = -1: every fog light, the one
       whose box (16 units bigger) holds the fragment (moving models) }
-    function FogEffect(const F: Integer; const OnBox: Boolean): TEffectNode;
+    function FogEffect(const F: Integer; const OnBox: Boolean; const Whole: Boolean = False): TEffectNode;
+    function SplitFogShape(const Shape: TShapeNode; const Box: TBox3D; out Inside: Boolean): TShapeNode;
     { a scene for each fog light: its box's far faces }
     procedure BuildFogScenes;
     procedure SetFogLightsOn(const Value: Boolean);
@@ -487,6 +506,12 @@ type
       touches (like Doom 3's light references per area), through CGE's
       InternalGlobalLightsMask (doom3-port). }
     procedure ApplyLightMasks;
+    { The lights (their indexes) of each area, for MaskOfAreas }
+    function MaskOfAreas(const Areas: TD3IntArray): specialize TArray<Boolean>;
+    { A mover in other areas than it was (a lift on another floor) shows and
+      is lit there (Doom 3 links an entity into the areas again when it
+      moves: R_CreateEntityRefs). }
+    procedure UpdateBrushAreas;
     procedure SetMaskLights(const Value: Boolean);
     function DynamicLightOf(const ALight: TCastlePointLight): TD3DynamicLight;
     procedure ApplyDynamicLight(const D: TD3DynamicLight);
@@ -578,10 +603,16 @@ type
     { The first sky material (cameraCubeMap / cubeMap stage) of the map's
       areas, '' when none. }
     property SkyMaterial: String read FSkyMaterial;
-    { The six skybox image URLs of SkyMaterial, CGE background order:
+    { The sky materials of the areas, each once, SkyMaterial first (the Lost
+      Mission's maps have two). }
+    function SkyMaterials: TStringArray;
+    { The sky to show now: the view's area's, else a visible area's
+      (Current when one has it), '' when none shows one. }
+    function VisibleSky(const Current: String): String;
+    { The six skybox image URLs of a sky material, CGE background order:
       +X, -X, +Y (up), -Y, +Z, -Z. False when there's no sky or an image is
       missing. }
-    function SkyboxUrls(out Urls: TCastleStringArray6): Boolean;
+    function SkyboxUrls(const Material: String; out Urls: TCastleStringArray6): Boolean;
     { Index of the light casting shadows, -1 when none.
       The first of ShadowLights when several lights cast. }
     property ShadowLight: Integer read FShadowLight;
@@ -893,11 +924,21 @@ var
 { The data is Doom 3 BFG's and classic mode is off. }
 function D3BfgLook: Boolean;
 
+{ Bounding box of a light volume (Doom 3 coordinates), see the implementation. }
+procedure LightVolumeBox(const Origin: TVector3; const Rot: TMatrix3; const Projected: Boolean;
+  const LightRadius, Target, Up, Right: TVector3; out BoxMin, BoxMax: TVector3);
+
+{ The triangles (3 indexes each) that touch a box go to InIndexes, the ones
+  wholly outside one of its planes to OutIndexes (R_CreateLightTris' test
+  for the surfaces a light or a fog reaches). }
+procedure D3SplitAtBox(const Points: TVector3List; const Indexes: TInt32List; const Box: TBox3D;
+  const InIndexes, OutIndexes: TInt32List);
+
 implementation
 
 uses
   Math, TypInfo,
-  CastleComponentSerialize, CastleLog, CastleUtils, CastleStringUtils, CastleUriUtils,
+  CastleComponentSerialize, CastleLog, CastleStringUtils, CastleUriUtils,
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
   Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles, X3DFields;
 
@@ -1050,6 +1091,8 @@ begin
   FNoSpecularHonoured := True;
   FShadows := True;
   FPrelightShadows := True;
+  FPrelitLights := TList.Create;
+  D3ShadowLightBox := @ShadowLightBox;
   FShadowLight := -1;
   { 1 until 2026-12-09 (then a second light cost Mars City 1 34 -> 8 FPS);
     since CGE change AC (lights only reach the shapes their box touches, a
@@ -1079,6 +1122,9 @@ end;
 destructor TDoom3Map.Destroy;
 begin
   ClearMap;
+  FreeAndNil(FPrelitLights);
+  if TMethod(D3ShadowLightBox).Data = Pointer(Self) then
+    D3ShadowLightBox := nil;
   FreeAndNil(FBrushes);
   FreeAndNil(FReferencedNames);
   FreeAndNil(FGuiSurfaces);
@@ -1207,6 +1253,8 @@ var
 begin
   FTime := 0;
   FSkyMaterial := '';
+  FAreaSkies := nil;
+  FAreaLights := nil;
   SetLength(FFogBoxes, 0);
   SetLength(FFogColors, 0);
   SetLength(FFogDistances, 0);
@@ -1215,6 +1263,9 @@ begin
   SetLength(FFogNodes, 0);
   FFogAreas := nil;
   FFogShapeCount := 0;
+  FFogSplitCount := 0;
+  FFogShapeOrigin := TVector3.Zero;
+  FFogShapeRot := TMatrix3.Identity;
   FFogEntityCount := 0;
   FBlendBoxes := nil;
   FBlendS := nil;
@@ -1275,6 +1326,7 @@ begin
   for I := 0 to High(FCasterScenes) do
     FreeAndNil(FCasterScenes[I]);
   FCasterScenes := nil;
+  FPrelitLights.Clear;
   for I := 0 to High(FPrelightScenes) do
     FreeAndNil(FPrelightScenes[I]);
   FPrelightScenes := nil;
@@ -1316,6 +1368,51 @@ begin
   Result := TShapeNode.Create;
   Result.Geometry := Geometry;
   Result.Appearance := App;
+end;
+
+{ A "forceShadows" surface that isn't drawn, Doom 3 winding. }
+function ShadowOnlyShape(const Coords: array of TVector3; const Indexes: array of Int32): TShapeNode;
+var
+  CoordNode: TCoordinateNode;
+  Geometry: TIndexedTriangleSetNode;
+begin
+  CoordNode := TCoordinateNode.Create;
+  CoordNode.SetPoint(Coords);
+  Geometry := TIndexedTriangleSetNode.Create;
+  Geometry.Coord := CoordNode;
+  Geometry.SetIndex(Indexes);
+  Geometry.Ccw := False;
+  Result := TShapeNode.Create;
+  Result.Geometry := Geometry;
+  Result.Appearance := TAppearanceNode.Create;
+  Result.Visible := False;
+  Result.Collision := scNone;
+end;
+
+{ Does an entity cast shadows: Doom 3's "noshadows" key
+  (idGameEdit::ParseSpawnArgsToRenderEntity), the entity's or its def's, and
+  a material that casts. }
+function EntityCasts(const E: TD3MapEntity; const Materials: array of String): Boolean;
+var
+  Def: TStringList;
+  S: String;
+begin
+  Result := False;
+  if E <> nil then
+  begin
+    S := E.Value('noshadows');
+    if S = '' then
+    begin
+      Def := Decls.EntityDef(E.ClassName_);
+      if Def <> nil then
+        S := Def.Values['noshadows'];
+    end;
+    if StrToIntDef(S, 0) <> 0 then
+      Exit;
+  end;
+  for S in Materials do
+    if Decls.Material(S).CastsShadows then
+      Exit(True);
 end;
 
 { "deform sprite": every 4 vertexes are a quad, drawn as a camera facing
@@ -1649,7 +1746,17 @@ begin
       PendingRemoteViews.AddObject(Entity.Value('cameratarget') + '=' + M.RemoteImage + '|' +
         IntToStr(M.RemoteWidth) + '|' + IntToStr(M.RemoteHeight) + '|' + Entity.Name, nil);
     if M.IsInvisible and (GuiUrl = '') and not M.DrawAsGlass then
+    begin
+      { textures/common/shadow: nothing to draw, but an entity's casts }
+      if M.ForceShadows and (Entity <> nil) and (NonSolidGroup <> nil) then
+      begin
+        SetLength(Coords, Length(Surf.Vertexes));
+        for I := 0 to High(Surf.Vertexes) do
+          Coords[I] := D3ToCge(Surf.Vertexes[I].Position);
+        NonSolidGroup.AddChildren(ShadowOnlyShape(Coords, Surf.Indexes));
+      end;
       Continue;
+    end;
     if M.NonSolid or M.Translucent or M.DrawAsGlass or (M.Deform = 'sprite') or
        (FlareSize > 0) or (M.StageImage <> '') and (M.DiffuseImage = '') then
       Group := NonSolidGroup
@@ -1700,7 +1807,7 @@ begin
     else
     if M.DrawAsGlass then
     begin
-      App := GlassAppearance(Surf.Material, Kind);
+      App := GlassAppearance(Surf.Material, Kind, Parms);
       Inc(GlassCount);
       if Kind = ssHaze then
         Inc(HazeCount)
@@ -1761,10 +1868,12 @@ begin
     end;
 
     { a cube map reflection stage over a lit or plain surface (perturbed
-      by the bump map when the material has one) }
-    if (GuiUrl = '') and not M.DrawAsGlass and (M.ReflectCubeMap <> '') then
+      by the bump map when the material has one), also over heat haze glass
+      (glass2, the breakable panes) }
+    if (GuiUrl = '') and (M.ReflectCubeMap <> '') and
+       ((not M.DrawAsGlass) or (M.HazeNormalMap <> '')) then
     begin
-      App := ReflectionAppearance(Surf.Material);
+      App := ReflectionAppearance(Surf.Material, Parms);
       if App <> nil then
       begin
         Shape := SurfaceShape(App, -2);
@@ -1811,11 +1920,15 @@ begin
     V.X * M.Data[0, 2] + V.Y * M.Data[1, 2] + V.Z * M.Data[2, 2]);
 end;
 
+const
+  { how far away a parallel light shines from (Doom 3's 100000) }
+  ParallelLightDistance = 100000;
+
 { Bounding box of a light volume in Doom 3 coordinates: the rotated
-  light_radius box around the light center, or the pyramid of a
+  light_radius box around the origin, or the pyramid of a
   projected light (origin, target +- right +- up). }
 procedure LightVolumeBox(const Origin: TVector3; const Rot: TMatrix3; const Projected: Boolean;
-  const LightCenter, LightRadius, Target, Up, Right: TVector3; out BoxMin, BoxMax: TVector3);
+  const LightRadius, Target, Up, Right: TVector3; out BoxMin, BoxMax: TVector3);
 var
   Corners: array [0..4] of TVector3;
   Half, C: TVector3;
@@ -1837,7 +1950,12 @@ begin
       end;
   end else
   begin
-    C := Origin + RotateD3(Rot, LightCenter);
+    { Doom 3's light volume is the box of light_radius around the origin;
+      light_center only moves the point the light shines from (the
+      shading's direction and the shadows), not the box. With the box
+      moved by it, surfaces in the part it left got no light (admin's
+      walls by tim_light_3447) and the light's areas were wrong. }
+    C := Origin;
     for J := 0 to 2 do
       Half.Data[J] :=
         Abs(Rot.Data[0, J]) * LightRadius.X +
@@ -1853,7 +1971,9 @@ var
   E: TD3MapEntity;
   LightRadius, LightCenter, LightColor, TargetVec, UpVec, RightVec, LightDir, LOrigin: TVector3;
   Rot: TMatrix3;
-  R: Single;
+  R, Reach: Single;
+  Parallel: Boolean;
+  ParallelLights: Integer;
   Point: TPointLightNode;
   Spot: TSpotLightNode;
   Node: TAbstractPunctualLightNode;
@@ -1868,6 +1988,7 @@ var
   Stage2Count, MoreStagesCount, J: Integer;
 begin
   N := 0;
+  ParallelLights := 0;
   { the lights' shared effects (all lights are in LightScene) }
   FillChar(FSharedLightEffects, SizeOf(FSharedLightEffects), 0);
   { their projection images in one texture, when this CGE can }
@@ -1907,12 +2028,19 @@ begin
     if (Shader = nil) and not Projected and Decls.HasDecl(dtMaterial, 'lights/defaultpointlight') then
       Shader := Decls.Material('lights/defaultpointlight');
     LightCenter := E.VectorValue('light_center', TVector3.Zero);
+    Parallel := (not Projected) and E.BoolValue('parallel');
+    Reach := 1;
     if Projected then
     begin
       TargetVec := E.VectorValue('light_target', Vector3(0, 0, -256));
       UpVec := E.VectorValue('light_up', Vector3(0, 0, 0));
       RightVec := E.VectorValue('light_right', Vector3(0, 0, 0));
       R := TargetVec.Length + Max(UpVec.Length, RightVec.Length);
+      { the frustum goes on to light_end, also past light_target (mars_city1's
+        ship lights: 2.6 times as far) }
+      if E.HasKey('light_end') and not TargetVec.IsZero then
+        Reach := EnsureRange(TVector3.DotProduct(E.VectorValue('light_end', TargetVec), TargetVec) /
+          TargetVec.LengthSqr, 1, 100);
     end else
     begin
       LightRadius := E.VectorValue('light_radius', Vector3(0, 0, 0));
@@ -1962,7 +2090,20 @@ begin
       if Projected then
       begin
         Point.Location := D3ToCge(LOrigin);
-        Point.Radius := R * 1.2;
+        Point.Radius := R * 1.2 * Reach;
+      end else
+      if Parallel then
+      begin
+        { R_DeriveLightData: a parallel light (outdoor light: monorail,
+          alphalabs2, the hell maps) shines from very far away in the
+          direction of light_center (not turned by the light's rotation),
+          straight down without one }
+        Inc(ParallelLights);
+        LightDir := LightCenter;
+        if LightDir.IsZero then
+          LightDir := Vector3(0, 0, 1);
+        Point.Location := D3ToCge(LOrigin + LightDir.Normalize * ParallelLightDistance);
+        Point.Radius := ParallelLightDistance + LightRadius.Length + 1;
       end else
       begin
         Point.Location := D3ToCge(LOrigin) + D3RotateCge(Rot, D3ToCge(LightCenter));
@@ -2025,7 +2166,7 @@ begin
     else
       FLights[N].Location := TSpotLightNode(Node).Location;
     FLights[N].Areas := nil;
-    LightVolumeBox(LOrigin, Rot, Projected, LightCenter, LightRadius, TargetVec, UpVec, RightVec,
+    LightVolumeBox(LOrigin, Rot, Projected, LightRadius, TargetVec * Reach, UpVec * Reach, RightVec * Reach,
       FLights[N].VolumeMin, FLights[N].VolumeMax);
     { a light volume lights nothing outside its box: shapes the box misses
       don't get the light (CGE change AC), the radius's sphere reaches far
@@ -2146,6 +2287,8 @@ begin
       WritelnLog('Doom3Level', 'Lights without highlights ("nospecular"): %d, not supported by this CGE or without light volumes',
         [NoSpecularCount]);
   end;
+  if ParallelLights > 0 then
+    WritelnLog('Doom3Level', 'Parallel lights (shining from far away): %d', [ParallelLights]);
   if FSpectrumLights > 0 then
     WritelnLog('Doom3Level', 'Lights of a spectrum (only for surfaces of that spectrum; left out): %d', [FSpectrumLights]);
   if SharedCount > 0 then
@@ -2299,12 +2442,21 @@ begin
   if F < 0 then
     Exit;
   Before := FFogShapeCount;
-  FogShapes(Root, F, False);
+  { what doesn't move gets it by triangle like the areas; movers are cut at
+    the fog's box, wherever they go }
+  if SameText(E.ClassName_, 'func_static') then
+  begin
+    FFogShapeOrigin := E.Origin;
+    FFogShapeRot := E.Rotation;
+  end;
+  FogShapes(Root, F, SameText(E.ClassName_, 'func_static'));
+  FFogShapeOrigin := TVector3.Zero;
+  FFogShapeRot := TMatrix3.Identity;
   if FFogShapeCount > Before then
     Inc(FFogEntityCount);
 end;
 
-function TDoom3Map.FogEffect(const F: Integer; const OnBox: Boolean): TEffectNode;
+function TDoom3Map.FogEffect(const F: Integer; const OnBox, Whole: Boolean): TEffectNode;
 
   function Vec3(const V: TVector3): String;
   begin
@@ -2340,6 +2492,14 @@ begin
   begin
     N := IntToStr(F);
     Pick := '  ' + FogValues(F) + LineEnding;
+    { Doom 3 fogs the triangles in the light's box (its interactions),
+      whole ones: SplitFogShape (Whole). A surface that isn't split is cut
+      at the box, as it can go on far outside it (delta2b's white walls,
+      fogged a room away) }
+    if not (OnBox or Whole) then
+      Pick := Pick + '  if (any(lessThan(p, ' + Vec3(FFogBoxes[F].Data[0] - Vector3(1, 1, 1)) +
+        ')) || any(greaterThan(p, ' + Vec3(FFogBoxes[F].Data[1] + Vector3(1, 1, 1)) + '))) return;' +
+        LineEnding;
   end;
   { Doom 3's fog pass (RB_FogPass): a fogged surface is mixed with the fog's
     color by the _fog image at its depth, 1 - 0.982 ^ (255 * depth /
@@ -2410,13 +2570,98 @@ begin
   Result.SetParts([Part]);
 end;
 
+procedure D3SplitAtBox(const Points: TVector3List; const Indexes: TInt32List; const Box: TBox3D;
+  const InIndexes, OutIndexes: TInt32List);
+var
+  T: TBox3D;
+  I, J: Integer;
+begin
+  for I := 0 to Indexes.Count div 3 - 1 do
+  begin
+    T := TBox3D.Empty;
+    for J := 0 to 2 do
+      T.Include(Points.L[Indexes[I * 3 + J]]);
+    for J := 0 to 2 do
+      if T.Collides(Box) then
+        InIndexes.Add(Indexes[I * 3 + J])
+      else
+        OutIndexes.Add(Indexes[I * 3 + J]);
+  end;
+end;
+
+function TDoom3Map.SplitFogShape(const Shape: TShapeNode; const Box: TBox3D; out Inside: Boolean): TShapeNode;
+var
+  Source, Geometry: TIndexedTriangleSetNode;
+  Points: TVector3List;
+  InIndexes, OutIndexes: TInt32List;
+  I: Integer;
+begin
+  { the triangles that touch the fog's box (like R_CreateLightTris: not
+    wholly outside one of its planes) go into a new shape, returned; nil
+    when all do (Inside), or when the shape can't be split }
+  Result := nil;
+  Inside := False;
+  if (FFogShapeRoot = nil) or not (Shape.Geometry is TIndexedTriangleSetNode) or
+     (FFogShapeRoot.FdChildren.IndexOf(Shape) < 0) then
+    Exit;
+  Source := TIndexedTriangleSetNode(Shape.Geometry);
+  if not (Source.Coord is TCoordinateNode) then
+    Exit;
+  Points := TVector3List.Create;
+  InIndexes := TInt32List.Create;
+  OutIndexes := TInt32List.Create;
+  try
+    Points.Assign(TCoordinateNode(Source.Coord).FdPoint.Items);
+    if FFogShapeMoved then
+      for I := 0 to Points.Count - 1 do
+        Points.L[I] := D3ToCge(FFogShapeOrigin + FFogShapeRot * CgeToD3(Points.L[I]));
+    D3SplitAtBox(Points, Source.FdIndex.Items, Box, InIndexes, OutIndexes);
+    Inside := OutIndexes.Count = 0;
+    if Inside or (InIndexes.Count = 0) then
+      Exit;
+    { the same coordinates, normals, appearance..., other triangles }
+    Geometry := TIndexedTriangleSetNode.Create;
+    for I := 0 to Source.FieldsCount - 1 do
+      if Source.Fields[I] <> Source.FdIndex then
+        Geometry.Fields[I].AssignValue(Source.Fields[I]);
+    Geometry.FdIndex.Items.Assign(InIndexes);
+    Result := TShapeNode.Create;
+    for I := 0 to Shape.FieldsCount - 1 do
+      if Shape.Fields[I] <> Shape.FdGeometry then
+        Result.Fields[I].AssignValue(Shape.Fields[I]);
+    Result.Geometry := Geometry;
+    Source.FdIndex.Items.Assign(OutIndexes);
+    Inc(FFogSplitCount);
+  finally
+    FreeAndNil(Points);
+    FreeAndNil(InIndexes);
+    FreeAndNil(OutIndexes);
+  end;
+end;
+
 procedure TDoom3Map.FogShapeNode(Node: TX3DNode);
+
+  { the fog light's effect, one node for all the shapes of the scene }
+  function Effect(var Shared: TEffectNode; const Whole: Boolean): TEffectNode;
+  begin
+    if Shared = nil then
+    begin
+      Shared := FogEffect(FFogShapeIndex, False, Whole);
+      SetLength(FFogNodes, Length(FFogNodes) + 1);
+      FFogNodes[High(FFogNodes)] := Shared;
+    end;
+    Result := Shared;
+  end;
+
 var
   Shape: TShapeNode;
   CoordField: TSFNode;
   Points: TVector3List;
   Box: TBox3D;
   I: Integer;
+  Split: TShapeNode;
+  Inside: Boolean;
+  Group: TGroupNode;
 begin
   Shape := Node as TShapeNode;
   if (Shape.Geometry = nil) or (Shape.Appearance = nil) then
@@ -2433,17 +2678,29 @@ begin
     Points := TCoordinateNode(CoordField.Value).FdPoint.Items;
     Box := TBox3D.Empty;
     for I := 0 to Points.Count - 1 do
-      Box.Include(Points.L[I]);
+      if FFogShapeMoved then
+        Box.Include(D3ToCge(FFogShapeOrigin + FFogShapeRot * CgeToD3(Points.L[I])))
+      else
+        Box.Include(Points.L[I]);
     if Box.IsEmpty or not Box.Collides(FFogBoxes[FFogShapeIndex]) then
       Exit;
+    Inc(FFogShapeCount);
+    Split := SplitFogShape(Shape, FFogBoxes[FFogShapeIndex], Inside);
+    if Split <> nil then
+    begin
+      { the appearance is the other triangles' too: the effect is the group's }
+      Group := TGroupNode.Create;
+      Group.AddChildren(Effect(FFogWholeEffect, True));
+      Group.AddChildren(Split);
+      FFogNewShapes.Add(Group);
+    end else
+    if Inside then
+      Shape.Appearance.FdEffects.Add(Effect(FFogWholeEffect, True))
+    else
+      Shape.Appearance.FdEffects.Add(Effect(FFogShapeEffect, False));
+    Exit;
   end;
-  if FFogShapeEffect = nil then
-  begin
-    FFogShapeEffect := FogEffect(FFogShapeIndex, False);
-    SetLength(FFogNodes, Length(FFogNodes) + 1);
-    FFogNodes[High(FFogNodes)] := FFogShapeEffect;
-  end;
-  Shape.Appearance.FdEffects.Add(FFogShapeEffect);
+  Shape.Appearance.FdEffects.Add(Effect(FFogShapeEffect, False));
   Inc(FFogShapeCount);
 end;
 
@@ -2463,11 +2720,28 @@ begin
 end;
 
 procedure TDoom3Map.FogShapes(const Root: TX3DNode; const F: Integer; const TestBoxes: Boolean);
+var
+  I: Integer;
 begin
   FFogShapeIndex := F;
   FFogShapeEffect := nil;
+  FFogWholeEffect := nil;
   FFogShapeTest := TestBoxes;
-  Root.EnumerateNodes(TShapeNode, @FogShapeNode, False);
+  FFogShapeMoved := not (FFogShapeOrigin.IsPerfectlyZero and
+    TMatrix3.PerfectlyEquals(FFogShapeRot, TMatrix3.Identity));
+  FFogShapeRoot := nil;
+  if Root is TX3DRootNode then
+    FFogShapeRoot := TX3DRootNode(Root);
+  FFogNewShapes := TX3DNodeList.Create(False);
+  try
+    Root.EnumerateNodes(TShapeNode, @FogShapeNode, False);
+    { not while enumerating }
+    for I := 0 to FFogNewShapes.Count - 1 do
+      FFogShapeRoot.FdChildren.Add(FFogNewShapes[I]);
+  finally
+    FreeAndNil(FFogNewShapes);
+    FFogShapeRoot := nil;
+  end;
 end;
 
 const
@@ -3255,13 +3529,16 @@ begin
     RootNonSolid := TX3DRootNode.Create;
     Sprites := SpriteCount;
     BuildProcModel(M, Root, RootNonSolid);
-    if FSkyMaterial = '' then
-      for Surf in M.Surfaces do
-        if Decls.Material(Surf.Material).SkyCubeMap <> '' then
-        begin
+    for Surf in M.Surfaces do
+      if Decls.Material(Surf.Material).SkyCubeMap <> '' then
+      begin
+        if FSkyMaterial = '' then
           FSkyMaterial := Surf.Material;
-          Break;
-        end;
+        if Length(FAreaSkies) < FProc.NumAreas then
+          SetLength(FAreaSkies, FProc.NumAreas);
+        FAreaSkies[Area] := Surf.Material;
+        Break;
+      end;
     AddLightLibrary(Root);
     AddLightLibrary(RootNonSolid);
     { the fog light covering most of the area: the area's surfaces it
@@ -3339,6 +3616,7 @@ begin
       origin is often inside the fixture, outside any area) }
     BspAreas := FProc.BoxAreas(FLights[I].VolumeMin, FLights[I].VolumeMax);
     FLights[I].OriginArea := AreaAt(FLights[I].Location);
+    FLights[I].AreasLocation := FLights[I].Location;
     { R_CreateLightRefs: a light with a precomputed shadow volume reaches
       only the areas it flows into through portals from its center
       (FlowLightThroughPortals); its shadow darkens the rest in Doom 3,
@@ -3370,7 +3648,49 @@ begin
     [FlowLights, FlowCut]);
 end;
 
-function TDoom3Map.SkyboxUrls(out Urls: TCastleStringArray6): Boolean;
+function TDoom3Map.SkyMaterials: TStringArray;
+var
+  S, Known: String;
+  Found: Boolean;
+begin
+  Result := nil;
+  if FSkyMaterial = '' then
+    Exit;
+  Result := [FSkyMaterial];
+  for S in FAreaSkies do
+    if S <> '' then
+    begin
+      Found := False;
+      for Known in Result do
+        Found := Found or SameText(Known, S);
+      if not Found then
+        Result := Concat(Result, [S]);
+    end;
+end;
+
+function TDoom3Map.VisibleSky(const Current: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  if (FPortals = nil) or (FAreaSkies = nil) then
+    Exit;
+  if Between(FLastViewArea, 0, High(FAreaSkies)) and Between(FLastViewArea, 0, High(FPortals.AreaVisible)) and
+     FPortals.AreaVisible[FLastViewArea] then
+    Result := FAreaSkies[FLastViewArea];
+  if Result <> '' then
+    Exit;
+  for I := 0 to Min(High(FAreaSkies), High(FPortals.AreaVisible)) do
+    if FPortals.AreaVisible[I] and (FAreaSkies[I] <> '') then
+    begin
+      if SameText(FAreaSkies[I], Current) then
+        Exit(Current);
+      if Result = '' then
+        Result := FAreaSkies[I];
+    end;
+end;
+
+function TDoom3Map.SkyboxUrls(const Material: String; out Urls: TCastleStringArray6): Boolean;
 const
   { Doom 3 cameraCubeMap suffixes for CGE's +X, -X, +Y, -Y, +Z, -Z:
     Doom 3 +X is CGE +X, Doom 3 +Z (up) is CGE +Y, Doom 3 +Y (left) is
@@ -3391,11 +3711,20 @@ var
   F, FaceName: String;
   Transforms: array [0..5] of Integer;
   Parts: TStringArray;
+  Tint: TVector3;
+  Tinted: Boolean;
 begin
   Result := False;
-  if FSkyMaterial = '' then
+  if Material = '' then
     Exit;
-  M := Decls.Material(FSkyMaterial);
+  M := Decls.Material(Material);
+  Tint := Vector3(1, 1, 1);
+  { Doom 3 BFG's skybox and wobblesky programs don't read the stage's color
+    (mars_city1's sky, 0.75 in the 2004 game) }
+  for I := 0 to 2 do
+    if (M.SkyColorExpr[I] <> nil) and not D3BfgLook then
+      Tint.Data[I] := EnsureRange(M.SkyColorExpr[I].Eval(SurfaceContext(0)), 0, 1);
+  Tinted := not TVector3.PerfectlyEquals(Tint, Vector3(1, 1, 1));
   { the faces' flips (CubeFace, castlecubeface); env CD3_SKY_FACES
     "a,b,c,d,e,f" to try others }
   for I := 0 to 5 do
@@ -3415,6 +3744,11 @@ begin
     F := FindImageFile(FaceName);
     if F = '' then
       Exit;
+    if Tinted then
+      Urls[I] := ImageProgramUrl(Format('castlecubeface(%d, %s, %s, %s, %s)',
+        [Iff(M.SkyCameraCubeMap, Transforms[I], 0), FaceName, FloatToStrDot(Tint.X),
+         FloatToStrDot(Tint.Y), FloatToStrDot(Tint.Z)]), ikColor)
+    else
     if M.SkyCameraCubeMap and (Transforms[I] <> 0) then
       Urls[I] := ImageProgramUrl(Format('castlecubeface(%d, %s)', [Transforms[I], FaceName]), ikColor)
     else
@@ -3546,6 +3880,7 @@ begin
   end else
     FPortals.AllVisible;
 
+  UpdateBrushAreas;
   ApplyAreaVisibility;
   if Camera <> nil then
   begin
@@ -3556,8 +3891,9 @@ begin
   end;
   { The world's shadow from a light with a precomputed volume is that volume
     only, in Doom 3: the .cm brushes (clip shapes that only approximate
-    curved walls) would add shadows it doesn't have, at a cost. With one
-    shadow light it is known; with several, the brushes cast for all. }
+    curved walls, and hulls outside the sky) would add shadows it doesn't
+    have, at a cost. With one shadow light it is known here; with several,
+    the brushes skip those lights (TD3WorldCasterScene). }
   WorldPrelit := False;
   if (Length(FShadowLights) = 1) and (FShadowLights[0] <= High(FPrelightScenes)) and
      (FPrelightScenes[FShadowLights[0]] <> nil) then
@@ -3856,26 +4192,65 @@ begin
   UpdateShadowMapCasting;
 end;
 
-procedure TDoom3Map.ApplyLightMasks;
+function TDoom3Map.MaskOfAreas(const Areas: TD3IntArray): specialize TArray<Boolean>;
 var
-  AreaLights: array of TD3IntArray;
-  I, A, L, Masked: Integer;
-  Mask: array of Boolean;
-  B: TD3BrushEntity;
-
+  J, AA: Integer;
+begin
   { the mask of the lights touching any of Areas }
-  procedure MaskOfAreas(const Areas: TD3IntArray);
+  Result := nil;
+  SetLength(Result, Length(FLights));
+  for AA in Areas do
+    if (AA >= 0) and (AA <= High(FAreaLights)) then
+      for J in FAreaLights[AA] do
+        Result[J] := True;
+end;
+
+procedure TDoom3Map.UpdateBrushAreas;
+
+  function SameAreas(const X, Y: TD3IntArray): Boolean;
   var
-    J, AA: Integer;
+    I: Integer;
   begin
-    Mask := nil;
-    SetLength(Mask, Length(FLights));
-    for AA in Areas do
-      if (AA >= 0) and (AA <= High(AreaLights)) then
-        for J in AreaLights[AA] do
-          Mask[J] := True;
+    if Length(X) <> Length(Y) then
+      Exit(False);
+    for I := 0 to High(X) do
+      if X[I] <> Y[I] then
+        Exit(False);
+    Result := True;
   end;
 
+const
+  { recomputed after this many units, the box this much larger }
+  Step = 8;
+var
+  B: TD3BrushEntity;
+  Box: TBox3D;
+  Areas: TD3IntArray;
+begin
+  for B in FBrushes do
+    if (Length(B.Areas) <> 0) and (B.LocalMin.X <= B.LocalMax.X) and
+       ((PointsDistanceSqr(B.Scene.Translation, B.AreasPos) > Step * Step) or
+        not TVector4.Equals(B.Scene.Rotation, B.AreasRot, 0.05)) then
+    begin
+      B.AreasPos := B.Scene.Translation;
+      B.AreasRot := B.Scene.Rotation;
+      Box := TBox3D.Empty;
+      Box.Include(D3ToCge(B.LocalMin));
+      Box.Include(D3ToCge(B.LocalMax));
+      Areas := BoxAreas(Self, Box.Transform(B.Scene.WorldTransform).Grow(Step));
+      { outside every area (inside a wall): as before }
+      if (Length(Areas) = 0) or SameAreas(Areas, B.Areas) then
+        Continue;
+      B.Areas := Areas;
+      if FMaskLights then
+        B.Scene.InternalGlobalLightsMask := MaskOfAreas(Areas);
+    end;
+end;
+
+procedure TDoom3Map.ApplyLightMasks;
+var
+  I, A, L, Masked: Integer;
+  B: TD3BrushEntity;
 begin
   if not FMaskLights then
   begin
@@ -3898,7 +4273,8 @@ begin
   end;
   { a light touching no area, or riding with a mover (its areas change),
     lights everything }
-  SetLength(AreaLights, Length(FAreaScenes));
+  FAreaLights := nil;
+  SetLength(FAreaLights, Length(FAreaScenes));
   Masked := 0;
   for L := 0 to High(FLights) do
   begin
@@ -3910,29 +4286,22 @@ begin
     FLights[L].Node.InternalGlobalLightsMaskIndex := L + 1;
     Inc(Masked);
     for A in FLights[L].Areas do
-      if (A >= 0) and (A <= High(AreaLights)) then
-        AreaLights[A] := Concat(AreaLights[A], [L]);
+      if (A >= 0) and (A <= High(FAreaLights)) then
+        FAreaLights[A] := Concat(FAreaLights[A], [L]);
   end;
   for I := 0 to High(FAreaScenes) do
   begin
-    MaskOfAreas([I]);
     if FAreaScenes[I] <> nil then
-      FAreaScenes[I].InternalGlobalLightsMask := Copy(Mask);
+      FAreaScenes[I].InternalGlobalLightsMask := MaskOfAreas([I]);
     if FAreaNonSolid[I] <> nil then
-      FAreaNonSolid[I].InternalGlobalLightsMask := Copy(Mask);
+      FAreaNonSolid[I].InternalGlobalLightsMask := MaskOfAreas([I]);
   end;
   for B in FBrushes do
     if Length(B.Areas) <> 0 then
-    begin
-      MaskOfAreas(B.Areas);
-      B.Scene.InternalGlobalLightsMask := Mask;
-    end;
+      B.Scene.InternalGlobalLightsMask := MaskOfAreas(B.Areas);
   for I := 0 to High(FStaticGroupScenes) do
     if FStaticGroupScenes[I] <> nil then
-    begin
-      MaskOfAreas([FStaticGroupAreas[I]]);
-      FStaticGroupScenes[I].InternalGlobalLightsMask := Mask;
-    end;
+      FStaticGroupScenes[I].InternalGlobalLightsMask := MaskOfAreas([FStaticGroupAreas[I]]);
   WritelnLog('Doom3Level', 'Light masks: %d of %d lights light only their areas'' scenes', [Masked, Length(FLights)]);
 end;
 
@@ -3984,6 +4353,22 @@ begin
   try
     Result := Sun.Field('shadowCascades') <> nil;
   finally FreeAndNil(Sun) end;
+end;
+
+function TDoom3Map.ShadowLightBox(const LightNode: TObject; out Box: TBox3D): Boolean;
+var
+  I: Integer;
+begin
+  for I in FShadowLights do
+    if (I <= High(FLights)) and (FLights[I].Node = LightNode) then
+    begin
+      { empty once the light moved (its box is the map's) }
+      if not (FLights[I].Node is TAbstractPositionalLightNode) then
+        Exit(False);
+      Box := TAbstractPositionalLightNode(FLights[I].Node).InternalVolumeBox;
+      Exit(not Box.IsEmpty);
+    end;
+  Result := False;
 end;
 
 function TDoom3Map.PrelightScene(const I: Integer): TCastleScene;
@@ -4103,6 +4488,7 @@ begin
     end;
   Names := '';
   Volumes := 0;
+  FPrelitLights.Clear;
   for L in NewLights do
   begin
     SetLightCasts(L, True);
@@ -4114,6 +4500,10 @@ begin
       if Prelight <> nil then
       begin
         Prelight.Exists := True;
+        { the sun shines from outside the sky: the brushes there would
+          shadow it }
+        if FLights[L].Entity.BoolValue('parallel') then
+          FPrelitLights.Add(FLights[L].Node);
         Inc(Volumes);
       end;
     end;
@@ -4159,7 +4549,7 @@ begin
       Continue;
     Candidates[CandidateCount] := I;
     { strength dominates, distance (Doom 3 units) breaks ties }
-    Scores[CandidateCount] := LightStrengthAt(I, P) * 1e6 - PointsDistance(P, FLights[I].Location);
+    Scores[CandidateCount] := LightStrengthAt(I, P) * 1e6 - Min(PointsDistance(P, FLights[I].Location), 10000);
     Inc(CandidateCount);
   end;
   { partial selection sort: the best FShadowLightsMax }
@@ -4312,7 +4702,8 @@ begin
   begin
     if Length(Groups[G]) = 0 then
       Continue;
-    Scene := TD3Scene.Create(nil);
+    Scene := TD3WorldCasterScene.Create(nil);
+    TD3WorldCasterScene(Scene).PrelitLights := FPrelitLights;
     Scene.SetTransient;
     Scene.Name := 'ShadowCasters' + IntToStr(G);
     Scene.Load(BuildShadowCasterNode(Groups[G], 1), True);
@@ -4335,8 +4726,7 @@ var
   I, Sprites: Integer;
   Rot: TMatrix3;
   ModelName: String;
-  Solid, Closed: Boolean;
-  Positions: array of TVector3;
+  Solid: Boolean;
   Cm: TD3CollisionModel;
   CmRoot: TX3DRootNode;
   CollisionNode: TCollisionNode;
@@ -4450,24 +4840,13 @@ begin
         FreeAndNil(CmRoot);
     end;
     AddLightLibrary(Root);
-    Closed := False;
-    for Surf in Model.Surfaces do
-    begin
-      if not Closed then
-      begin
-        SetLength(Positions, Length(Surf.Vertexes));
-        for I := 0 to High(Surf.Vertexes) do
-          Positions[I] := Surf.Vertexes[I].Position;
-        Closed := TrianglesClosed(Positions, Surf.Indexes);
-      end;
-    end;
     SetLength(Materials, Model.Surfaces.Count);
     for I := 0 to Model.Surfaces.Count - 1 do
       Materials[I] := Model.Surfaces[I].Material;
     FogEntity(Root, E, B.LocalMin, B.LocalMax);
     if (SpriteCount = Sprites) and MergeableStatic(E, Materials) and
        MergeStaticEntity(E, Root, B.LocalMin, B.LocalMax, E.BoolValue('solid', True) and Solid,
-         E.BoolValue('solid', True) and Solid and not ClipOnly, Closed, B.Parms) then
+         E.BoolValue('solid', True) and Solid and not ClipOnly, EntityCasts(E, Materials), B.Parms) then
     begin
       B.Parms := nil;
       FreeAndNil(B);
@@ -4479,7 +4858,8 @@ begin
     B.Scene.Load(Root, True);
     B.Scene.ProcessEvents := SpriteCount <> Sprites;
     B.Scene.PreciseCollisions := E.BoolValue('solid', True) and Solid;
-    B.Scene.CastShadows := Closed;
+    B.Scene.CastShadows := EntityCasts(E, Materials);
+    B.Scene.OpenMeshesCast := True;
     B.Scene.Collides := B.Scene.PreciseCollisions;
     { clip brushes don't stop shots (player clip) }
     B.Scene.Pickable := B.Scene.PreciseCollisions and not ClipOnly;
@@ -4963,6 +5343,7 @@ begin
     S.Collides := S.PreciseCollisions;
     S.Pickable := (FStaticGroupFlags[G] and 2) <> 0;
     S.CastShadows := (FStaticGroupFlags[G] and 4) <> 0;
+    S.OpenMeshesCast := True;
     Add(S);
     FStaticGroupScenes[G] := S;
   end;
@@ -4990,6 +5371,7 @@ var
   Materials: array of String;
   I: Integer;
   StaticRoot: TX3DRootNode;
+  SkinDecl: TD3Skin;
 begin
   for E in FMapFile.Entities do
   begin
@@ -5009,6 +5391,9 @@ begin
       SkinName := Def.Values['skin'];
     if (SkinName = '') and (Decl <> nil) then
       SkinName := Decl.Skin;
+    SkinDecl := nil;
+    if SkinName <> '' then
+      SkinDecl := Decls.Skin(SkinName);
 
     B := TD3BrushEntity.Create;
     B.Entity := E;
@@ -5027,7 +5412,7 @@ begin
       if MergeStaticEntity(E, StaticRoot, Model.BoundsMin, Model.BoundsMax,
         not E.BoolValue('noclipmodel') and E.BoolValue('solid', True),
         not E.BoolValue('noclipmodel') and E.BoolValue('solid', True),
-        Model.HasClosedSurface, B.Parms) then
+        EntityCasts(E, Materials), B.Parms) then
       begin
         AddStaticParticleDeforms(Model, SkinName, E);
         B.Parms := nil;
@@ -5051,9 +5436,11 @@ begin
       lights' fixtures, items and other props don't }
     B.Scene.PreciseCollisions := (Copy(Cls, 1, 5) = 'func_') and
       not E.BoolValue('noclipmodel') and E.BoolValue('solid', True);
-    { open models never cast (CGE skips open shapes), and finding their
-      edges takes long }
-    B.Scene.CastShadows := Model.HasClosedSurface;
+    if SkinDecl <> nil then
+      for I := 0 to High(Materials) do
+        Materials[I] := SkinDecl.Remap(Materials[I]);
+    B.Scene.CastShadows := EntityCasts(E, Materials);
+    B.Scene.OpenMeshesCast := True;
     B.Scene.Collides := B.Scene.PreciseCollisions;
     { moveables (barrels, crates, items lying around) are hit by shots:
       by their box }
@@ -5458,7 +5845,11 @@ begin
     [TubeSurfaceCount - Tubes, EyeballSurfaceCount - Eyeballs]);
   BuildStaticGroups;
   for B in FBrushes do
+  begin
     B.Areas := BoxAreas(Self, B.Scene.BoundingBox);
+    B.AreasPos := B.Scene.Translation;
+    B.AreasRot := B.Scene.Rotation;
+  end;
   ApplyLightMasks;
   { the GUIs on the surfaces become live (events, transitions, the cursor) }
   for GuiArea := 0 to High(FAreaScenes) do
@@ -5487,9 +5878,9 @@ begin
     for FogI := 0 to High(FAreaFogs) do
       if FAreaFogs[FogI] >= 0 then
         Inc(FogAreas);
-    WritelnLog('Doom3Level', 'Fog lights: %d (%s), %d areas fogged, %d surfaces (%d of %d entities; %d fog effects)',
+    WritelnLog('Doom3Level', 'Fog lights: %d (%s), %d areas fogged, %d surfaces (%d of %d entities; %d fog effects; %d surfaces split at the fog''s box)',
       [Length(FFogBoxes), String.Join(' ', FFogNames), FogAreas, FFogShapeCount,
-       FFogEntityCount, FMapFile.Entities.Count, Length(FFogNodes)]);
+       FFogEntityCount, FMapFile.Entities.Count, Length(FFogNodes), FFogSplitCount]);
     FogOutside := '';
     for FogI := 0 to High(FFogAreas) do
       if Length(FFogAreas[FogI]) = 0 then
@@ -6040,11 +6431,40 @@ begin
 end;
 
 procedure TDoom3Map.SetLightPose(const I: Integer; const Location: TVector3; const Matrix: TMatrix4);
+const
+  Step = 8;
+var
+  D, Margin: TVector3;
+  BspAreas: TD3AreaList;
+  J: Integer;
 begin
   if (I < 0) or (I > High(FLights)) or (FLights[I].Node = nil) then
     Exit;
   FLights[I].Location := Location;
   FLights[I].Matrix := Matrix;
+  { in other areas than it was (a lift's lamp on another floor): it is on
+    while one of those is visible }
+  if (FProc <> nil) and (Length(FLights[I].Areas) <> 0) and
+     (PointsDistanceSqr(Location, FLights[I].AreasLocation) > Step * Step) then
+  begin
+    D := CgeToD3(Location - FLights[I].AreasLocation);
+    FLights[I].AreasLocation := Location;
+    FLights[I].VolumeMin := FLights[I].VolumeMin + D;
+    FLights[I].VolumeMax := FLights[I].VolumeMax + D;
+    Margin := Vector3(Step, Step, Step);
+    BspAreas := FProc.BoxAreas(FLights[I].VolumeMin - Margin, FLights[I].VolumeMax + Margin);
+    if Length(BspAreas) <> 0 then
+    begin
+      SetLength(FLights[I].Areas, Length(BspAreas));
+      for J := 0 to High(BspAreas) do
+        FLights[I].Areas[J] := BspAreas[J];
+      { its areas' masks are the map's: it lights everything in its volume }
+      FLights[I].Node.InternalGlobalLightsMaskIndex := 0;
+    end;
+    J := AreaAt(Location);
+    if J >= 0 then
+      FLights[I].OriginArea := J;
+  end;
   { moved: only its radius bounds which shapes it reaches }
   if FLights[I].Node is TAbstractPositionalLightNode then
     TAbstractPositionalLightNode(FLights[I].Node).InternalVolumeBox := TBox3D.Empty;
@@ -6228,30 +6648,23 @@ var
   Root: TX3DRootNode;
   Surf: TD3ProcSurface;
   I, Sprites: Integer;
-  Positions: array of TVector3;
-  Closed: Boolean;
+  Materials: array of String;
 begin
   Model := FProc.FindModel(ModelName);
   if (Model = nil) or (Model.AreaIndex >= 0) then
     Exit(False);
   B.LocalMin := Vector3(MaxSingle, MaxSingle, MaxSingle);
   B.LocalMax := Vector3(-MaxSingle, -MaxSingle, -MaxSingle);
-  Closed := False;
+  Materials := nil;
   for Surf in Model.Surfaces do
   begin
+    Materials := Concat(Materials, [Surf.Material]);
     for I := 0 to High(Surf.Vertexes) do
     begin
       B.LocalMin := Vector3(Min(B.LocalMin.X, Surf.Vertexes[I].Position.X),
         Min(B.LocalMin.Y, Surf.Vertexes[I].Position.Y), Min(B.LocalMin.Z, Surf.Vertexes[I].Position.Z));
       B.LocalMax := Vector3(Max(B.LocalMax.X, Surf.Vertexes[I].Position.X),
         Max(B.LocalMax.Y, Surf.Vertexes[I].Position.Y), Max(B.LocalMax.Z, Surf.Vertexes[I].Position.Z));
-    end;
-    if not Closed then
-    begin
-      SetLength(Positions, Length(Surf.Vertexes));
-      for I := 0 to High(Surf.Vertexes) do
-        Positions[I] := Surf.Vertexes[I].Position;
-      Closed := TrianglesClosed(Positions, Surf.Indexes);
     end;
   end;
   Root := TX3DRootNode.Create;
@@ -6261,7 +6674,8 @@ begin
   { no fog lights: they are picked by the place at load, and this one moves }
   B.Scene.Load(Root, True);
   B.Scene.ProcessEvents := SpriteCount <> Sprites;
-  B.Scene.CastShadows := Closed;
+  B.Scene.CastShadows := EntityCasts(B.Entity, Materials);
+  B.Scene.OpenMeshesCast := True;
   Result := True;
 end;
 

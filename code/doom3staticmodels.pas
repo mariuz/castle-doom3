@@ -51,7 +51,6 @@ type
 
   TD3StaticModel = class
   strict private
-    FClosedKnown, FClosed: Boolean;
     function SurfaceFor(const Material: String): TD3StaticSurface;
   public
     Name: String;
@@ -73,8 +72,6 @@ type
       materials. }
     function BuildNode(const SkinName: String = ''; const EntityKeys: TStrings = nil;
       const Parms: TD3EntityParms = nil): TX3DRootNode;
-    { Some surface is closed (TrianglesClosed): worth casting shadows. }
-    function HasClosedSurface: Boolean;
   end;
 
   TD3StaticModelCache = class
@@ -1505,24 +1502,6 @@ begin
   end;
 end;
 
-function TD3StaticModel.HasClosedSurface: Boolean;
-var
-  S: TD3StaticSurface;
-begin
-  if not FClosedKnown then
-  begin
-    FClosedKnown := True;
-    FClosed := False;
-    for S in Surfaces do
-      if TrianglesClosed(S.Positions, S.Indexes) then
-      begin
-        FClosed := True;
-        Break;
-      end;
-  end;
-  Result := FClosed;
-end;
-
 { an invisible shape that only collides (and casts no shadow) }
 function CollisionShape(const S: TD3StaticSurface): TShapeNode;
 var
@@ -1547,6 +1526,15 @@ begin
   Result.Geometry := Geometry;
   Result.Appearance := App;
   Result.Visible := False;
+end;
+
+{ A "forceShadows" surface that isn't drawn (textures/common/shadow: the
+  simple hulls models cast with). }
+function ShadowOnlyShape(const S: TD3StaticSurface): TShapeNode;
+begin
+  Result := CollisionShape(S);
+  Result.Appearance.ShadowCaster := True;
+  Result.Collision := scNone;
 end;
 
 function TD3StaticModel.BuildNode(const SkinName: String; const EntityKeys: TStrings;
@@ -1625,6 +1613,8 @@ begin
         "solid" "0", invisible clip meshes collide instead) }
       if M.BlocksPlayer then
         Result.AddChildren(CollisionShape(S));
+      if M.ForceShadows then
+        Result.AddChildren(ShadowOnlyShape(S));
       Continue;
     end;
     { deform particle: drawn like any surface, its particles added by
@@ -1674,7 +1664,7 @@ begin
       App := GuiAppearance(GuiUrl)
     else
     if M.DrawAsGlass then
-      App := GlassAppearance(MaterialName, Kind)
+      App := GlassAppearance(MaterialName, Kind, Parms)
     else
       App := MaterialAppearance(MaterialName, Parms);
     Shape := SurfaceShape(App, -1);
@@ -1713,10 +1703,12 @@ begin
     end;
 
     { a cube map reflection stage over a lit or plain surface (perturbed
-      by the bump map when the material has one) }
-    if (GuiUrl = '') and not M.DrawAsGlass and (M.ReflectCubeMap <> '') then
+      by the bump map when the material has one), also over heat haze glass
+      (glass2, the breakable panes) }
+    if (GuiUrl = '') and (M.ReflectCubeMap <> '') and
+       ((not M.DrawAsGlass) or (M.HazeNormalMap <> '')) then
     begin
-      App := ReflectionAppearance(MaterialName);
+      App := ReflectionAppearance(MaterialName, Parms);
       if App <> nil then
       begin
         Shape := SurfaceShape(App, MaxInt);

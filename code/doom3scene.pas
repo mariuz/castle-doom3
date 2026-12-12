@@ -6,7 +6,9 @@ unit Doom3Scene;
 interface
 
 uses
-  Classes, CastleScene, CastleTransform;
+  Classes, Generics.Collections,
+  CastleUtils, CastleVectors, CastleBoxes, CastleScene, CastleTransform,
+  CastleShapes, CastleRenderPrimitives, X3DNodes;
 
 var
   { The most lights a shape of the map's scenes is drawn with (env
@@ -19,28 +21,459 @@ var
     the strongest, when there are more. }
   D3MaxLightsPerShape: Cardinal = 24;
 
+  { Open meshes cast shadows like in Doom 3 (console r_openShadows, env
+    CD3_OPEN_SHADOWS=0: only closed ones, all CGE does). }
+  D3OpenShadows: Boolean = True;
+  { Volumes built and drawn since the start (the "perf" line and tests). }
+  D3OpenVolumesBuilt: Int64 = 0;
+  D3OpenVolumeTriangles: Int64 = 0;
+
 type
+  { The box of a light's volume (world) for a light node; False when not
+    known. }
+  TD3LightBoxEvent = function (const LightNode: TObject; out Box: TBox3D): Boolean of object;
+
+var
+  { Set by the map: a caster (and each of its triangles) outside the light's
+    box casts nothing, like Doom 3's light culling. }
+  D3ShadowLightBox: TD3LightBoxEvent;
+
+type
+  TD3ShadowEdge = record
+    { the edge's vertexes in the order of triangle T1; T2 is the triangle on
+      the other side, -1 for an open edge }
+    V1, V2, T1, T2: Integer;
+  end;
+  TD3ShadowEdges = array of TD3ShadowEdge;
+
+  { A light's shadow volume of a mesh, a mesh on the GPU }
+  TD3ShadowVolume = class
+    Light: TObject;
+    LightPosition: TVector4;
+    Transform: TMatrix4;
+    LightBox: TBox3D;
+    Mesh: TCastleRenderUnlitMesh;
+    Triangles: Integer;
+    LastUse: Int64;
+    destructor Destroy; override;
+  end;
+
+  { A mesh that casts like Doom 3's surfaces do, closed or not
+    (R_CreateInteractionShadowVolume): the triangles that face away from
+    the light cast, an open edge is an edge of the silhouette. The volume is
+    kept for each light and made again when the light or the mesh moves. }
+  TD3OpenCaster = class
+  strict private
+    FVolumes: specialize TObjectList<TD3ShadowVolume>;
+  public
+    Geometry: TIndexedTriangleSetNode;
+    { the mesh has an open edge: CGE doesn't draw its volume }
+    Open: Boolean;
+    Positions: array of TVector3;
+    { counter-clockwise triangles }
+    Indexes: array of Int32;
+    Edges: TD3ShadowEdges;
+    constructor Create(const AGeometry: TIndexedTriangleSetNode);
+    destructor Destroy; override;
+    function Volume(const Light: TObject; const LightPosition: TVector4;
+      const Transform: TMatrix4; const LightBox: TBox3D): TD3ShadowVolume;
+  end;
+
   { A scene that prepares shadow volume data (the manifold and border edges
     of every shape) only when it casts shadows. CGE's TCastleSceneCore
     prepares it for every scene when the viewport uses shadow volumes,
     which takes long (quadratic in a shape's open edges) for the map's big
     open area geometry, which never casts. }
   TD3Scene = class(TCastleScene)
+  strict private
+    FOpenCasters: specialize TObjectDictionary<TX3DNode, TD3OpenCaster>;
+    procedure GeometryDestroyed(const ANode: TX3DNode);
+    function OpenCaster(const Geometry: TIndexedTriangleSetNode): TD3OpenCaster;
+    procedure ClearOpenCasters;
+  protected
+    procedure LocalRenderShadowVolume(const Params: TRenderParams;
+      const ShadowVolumeRenderer: TBaseShadowVolumeRenderer); override;
   public
+    { Shapes with open edges cast too (TD3OpenCaster), not only the closed
+      ones CGE draws. For models that don't change their shape. }
+    OpenMeshesCast: Boolean;
+    destructor Destroy; override;
     constructor Create(AOwner: TComponent); override;
     procedure PrepareResources(const Options: TPrepareResourcesOptions;
       const Params: TPrepareParams); override;
   end;
 
+  { The .cm's brushes as shadow casters. A light with a precomputed shadow
+    volume gets the world's shadow from that volume only, in Doom 3: these
+    don't cast for the lights in PrelitLights (the light nodes; owned by the
+    map). They would add shadows it doesn't have: the solid hull outside the
+    sky hid the sun of monorail's yards. }
+  TD3WorldCasterScene = class(TD3Scene)
+  protected
+    procedure LocalRenderShadowVolume(const Params: TRenderParams;
+      const ShadowVolumeRenderer: TBaseShadowVolumeRenderer); override;
+  public
+    PrelitLights: TList;
+  end;
+
+{ The edges of a mesh's triangles, vertexes at the same place being one
+  (R_IdentifySilEdges). Open is set when one has no triangle on its other
+  side. }
+function D3ShadowEdges(const Positions: array of TVector3; const Indexes: array of Int32;
+  out Open: Boolean): TD3ShadowEdges;
+
+{ The shadow volume of a mesh from a light, triangles counter-clockwise seen
+  from outside: the triangles facing away from the light that touch
+  LightBox (an empty box: all), the same at infinity (w = 0) and the
+  silhouette's quads. }
+procedure D3ShadowVolume(const Positions: array of TVector3; const Indexes: array of Int32;
+  const Edges: TD3ShadowEdges; const Transform: TMatrix4; const LightPosition: TVector3;
+  const LightBox: TBox3D; const Vertexes: TVector4List);
+
 implementation
 
 uses
-  SysUtils;
+  SysUtils, Math,
+  CastleInternalGLShadowVolumes, CastleRenderContext, CastleGLUtils;
+
+const
+  { lights a mesh keeps its volumes for }
+  MaxVolumes = 12;
+
+{ TD3ShadowVolume ------------------------------------------------------------ }
+
+destructor TD3ShadowVolume.Destroy;
+begin
+  FreeAndNil(Mesh);
+  inherited;
+end;
+
+{ shadow volumes ------------------------------------------------------------- }
+
+function D3ShadowEdges(const Positions: array of TVector3; const Indexes: array of Int32;
+  out Open: Boolean): TD3ShadowEdges;
+var
+  Places: specialize TDictionary<TVector3, Integer>;
+  OpenEdges: specialize TDictionary<Int64, Integer>;
+  Weld: array of Integer;
+  I, T, K, A, B, E, Count: Integer;
+begin
+  Result := nil;
+  Open := False;
+  Places := specialize TDictionary<TVector3, Integer>.Create;
+  OpenEdges := specialize TDictionary<Int64, Integer>.Create;
+  try
+    SetLength(Weld, Length(Positions));
+    for I := 0 to High(Positions) do
+      if not Places.TryGetValue(Positions[I], Weld[I]) then
+      begin
+        Weld[I] := I;
+        Places.Add(Positions[I], I);
+      end;
+    SetLength(Result, Length(Indexes));
+    Count := 0;
+    for T := 0 to Length(Indexes) div 3 - 1 do
+      for K := 0 to 2 do
+      begin
+        A := Weld[Indexes[T * 3 + K]];
+        B := Weld[Indexes[T * 3 + (K + 1) mod 3]];
+        if A = B then
+          Continue;
+        if OpenEdges.TryGetValue((Int64(B) shl 32) or A, E) then
+        begin
+          Result[E].T2 := T;
+          OpenEdges.Remove((Int64(B) shl 32) or A);
+        end else
+        begin
+          Result[Count].V1 := A;
+          Result[Count].V2 := B;
+          Result[Count].T1 := T;
+          Result[Count].T2 := -1;
+          OpenEdges.AddOrSetValue((Int64(A) shl 32) or B, Count);
+          Inc(Count);
+        end;
+      end;
+    SetLength(Result, Count);
+    for I := 0 to Count - 1 do
+      if Result[I].T2 < 0 then
+      begin
+        Open := True;
+        Break;
+      end;
+  finally
+    Places.Free;
+    OpenEdges.Free;
+  end;
+end;
+
+procedure D3ShadowVolume(const Positions: array of TVector3; const Indexes: array of Int32;
+  const Edges: TD3ShadowEdges; const Transform: TMatrix4; const LightPosition: TVector3;
+  const LightBox: TBox3D; const Vertexes: TVector4List);
+
+var
+  World: array of TVector3;
+
+  function Far(const P: TVector3): TVector4;
+  begin
+    Result := Vector4(P - LightPosition, 0);
+  end;
+
+  { the silhouette's edge of a casting triangle, in that triangle's order }
+  procedure Quad(const A, B: TVector3);
+  begin
+    Vertexes.Add(Vector4(A, 1));
+    Vertexes.Add(Vector4(B, 1));
+    Vertexes.Add(Far(B));
+    Vertexes.Add(Vector4(A, 1));
+    Vertexes.Add(Far(B));
+    Vertexes.Add(Far(A));
+  end;
+
+var
+  Casts: array of Boolean;
+  I, T: Integer;
+  A, B, C, N: TVector3;
+  C1, C2: Boolean;
+begin
+  SetLength(World, Length(Positions));
+  for I := 0 to High(Positions) do
+    World[I] := Transform.MultPoint(Positions[I]);
+  SetLength(Casts, Length(Indexes) div 3);
+  for T := 0 to High(Casts) do
+  begin
+    A := World[Indexes[T * 3]];
+    B := World[Indexes[T * 3 + 1]];
+    C := World[Indexes[T * 3 + 2]];
+    N := TVector3.CrossProduct(B - A, C - A);
+    Casts[T] := TVector3.DotProduct(N, LightPosition - A) < 0;
+    { wholly outside the light's box }
+    if Casts[T] and not LightBox.IsEmpty then
+      for I := 0 to 2 do
+        if ((A[I] < LightBox.Data[0][I]) and (B[I] < LightBox.Data[0][I]) and (C[I] < LightBox.Data[0][I])) or
+           ((A[I] > LightBox.Data[1][I]) and (B[I] > LightBox.Data[1][I]) and (C[I] > LightBox.Data[1][I])) then
+        begin
+          Casts[T] := False;
+          Break;
+        end;
+    if not Casts[T] then
+      Continue;
+    { the cap facing the light is the triangle's back }
+    Vertexes.Add(Vector4(C, 1));
+    Vertexes.Add(Vector4(B, 1));
+    Vertexes.Add(Vector4(A, 1));
+    Vertexes.Add(Far(A));
+    Vertexes.Add(Far(B));
+    Vertexes.Add(Far(C));
+  end;
+  for I := 0 to High(Edges) do
+  begin
+    C1 := Casts[Edges[I].T1];
+    C2 := (Edges[I].T2 >= 0) and Casts[Edges[I].T2];
+    if C1 = C2 then
+      Continue;
+    if C1 then
+      Quad(World[Edges[I].V1], World[Edges[I].V2])
+    else
+      Quad(World[Edges[I].V2], World[Edges[I].V1]);
+  end;
+end;
+
+{ TD3OpenCaster -------------------------------------------------------------- }
+
+constructor TD3OpenCaster.Create(const AGeometry: TIndexedTriangleSetNode);
+var
+  Coord: TCoordinateNode;
+  I, Swap: Integer;
+begin
+  inherited Create;
+  FVolumes := specialize TObjectList<TD3ShadowVolume>.Create(True);
+  Geometry := AGeometry;
+  if not (Geometry.Coord is TCoordinateNode) then
+    Exit;
+  Coord := TCoordinateNode(Geometry.Coord);
+  SetLength(Positions, Coord.FdPoint.Count);
+  for I := 0 to High(Positions) do
+    Positions[I] := Coord.FdPoint.Items.L[I];
+  SetLength(Indexes, Geometry.FdIndex.Count div 3 * 3);
+  for I := 0 to High(Indexes) do
+  begin
+    Indexes[I] := Geometry.FdIndex.Items.L[I];
+    if not Between(Indexes[I], 0, High(Positions)) then
+    begin
+      Indexes := nil;
+      Exit;
+    end;
+  end;
+  if not Geometry.Ccw then
+    for I := 0 to Length(Indexes) div 3 - 1 do
+    begin
+      Swap := Indexes[I * 3 + 1];
+      Indexes[I * 3 + 1] := Indexes[I * 3 + 2];
+      Indexes[I * 3 + 2] := Swap;
+    end;
+  Edges := D3ShadowEdges(Positions, Indexes, Open);
+  if not Open then
+  begin
+    { CGE draws it }
+    Positions := nil;
+    Indexes := nil;
+    Edges := nil;
+  end;
+end;
+
+destructor TD3OpenCaster.Destroy;
+begin
+  FreeAndNil(FVolumes);
+  inherited;
+end;
+
+var
+  ScratchVertexes: TVector4List;
+  UseCounter: Int64;
+
+function TD3OpenCaster.Volume(const Light: TObject; const LightPosition: TVector4;
+  const Transform: TMatrix4; const LightBox: TBox3D): TD3ShadowVolume;
+var
+  V, Oldest: TD3ShadowVolume;
+begin
+  Inc(UseCounter);
+  Result := nil;
+  for V in FVolumes do
+    if V.Light = Light then
+    begin
+      Result := V;
+      Break;
+    end;
+  if (Result <> nil) and TVector4.PerfectlyEquals(Result.LightPosition, LightPosition) and
+     TMatrix4.PerfectlyEquals(Result.Transform, Transform) and
+     TVector3.PerfectlyEquals(Result.LightBox.Data[0], LightBox.Data[0]) and
+     TVector3.PerfectlyEquals(Result.LightBox.Data[1], LightBox.Data[1]) then
+  begin
+    Result.LastUse := UseCounter;
+    Exit;
+  end;
+  if (Result = nil) and (FVolumes.Count >= MaxVolumes) then
+  begin
+    Oldest := FVolumes[0];
+    for V in FVolumes do
+      if V.LastUse < Oldest.LastUse then
+        Oldest := V;
+    Result := Oldest;
+  end;
+  if Result = nil then
+  begin
+    Result := TD3ShadowVolume.Create;
+    FVolumes.Add(Result);
+  end;
+  Result.Light := Light;
+  Result.LightPosition := LightPosition;
+  Result.Transform := Transform;
+  Result.LightBox := LightBox;
+  Result.LastUse := UseCounter;
+  ScratchVertexes.Clear;
+  D3ShadowVolume(Positions, Indexes, Edges, Transform, LightPosition.XYZ, LightBox, ScratchVertexes);
+  Result.Triangles := ScratchVertexes.Count div 3;
+  Inc(D3OpenVolumesBuilt);
+  if Result.Triangles > 0 then
+  begin
+    if Result.Mesh = nil then
+      Result.Mesh := TCastleRenderUnlitMesh.Create(False);
+    Result.Mesh.SetVertexes(ScratchVertexes, False);
+  end;
+end;
 
 constructor TD3Scene.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   RenderOptions.MaxLightsPerShape := D3MaxLightsPerShape;
+end;
+
+destructor TD3Scene.Destroy;
+begin
+  ClearOpenCasters;
+  inherited;
+end;
+
+procedure TD3Scene.ClearOpenCasters;
+var
+  N: TX3DNode;
+begin
+  if FOpenCasters = nil then
+    Exit;
+  for N in FOpenCasters.Keys do
+    N.RemoveDestructionNotification({$ifdef FPC}@{$endif} GeometryDestroyed);
+  FreeAndNil(FOpenCasters);
+end;
+
+procedure TD3Scene.GeometryDestroyed(const ANode: TX3DNode);
+begin
+  if FOpenCasters <> nil then
+    FOpenCasters.Remove(ANode);
+end;
+
+function TD3Scene.OpenCaster(const Geometry: TIndexedTriangleSetNode): TD3OpenCaster;
+begin
+  if FOpenCasters = nil then
+    FOpenCasters := specialize TObjectDictionary<TX3DNode, TD3OpenCaster>.Create([doOwnsValues]);
+  if not FOpenCasters.TryGetValue(Geometry, Result) then
+  begin
+    Result := TD3OpenCaster.Create(Geometry);
+    FOpenCasters.Add(Geometry, Result);
+    Geometry.AddDestructionNotification({$ifdef FPC}@{$endif} GeometryDestroyed);
+  end;
+end;
+
+procedure TD3Scene.LocalRenderShadowVolume(const Params: TRenderParams;
+  const ShadowVolumeRenderer: TBaseShadowVolumeRenderer);
+var
+  Renderer: TGLShadowVolumeRenderer;
+  Shape: TShape;
+  ShapeNode: TAbstractShapeNode;
+  App: TX3DNode;
+  Caster: TD3OpenCaster;
+  Volume: TD3ShadowVolume;
+  LightBox, Box: TBox3D;
+begin
+  inherited LocalRenderShadowVolume(Params, ShadowVolumeRenderer);
+  if not (OpenMeshesCast and D3OpenShadows and CastShadows and Visible and Exists) then
+    Exit;
+  Renderer := ShadowVolumeRenderer as TGLShadowVolumeRenderer;
+  if Renderer.LightPosition.W = 0 then
+    Exit;
+  LightBox := TBox3D.Empty;
+  if (Renderer.CurrentLight <> nil) and Assigned(D3ShadowLightBox) and
+     not D3ShadowLightBox(Renderer.CurrentLight, LightBox) then
+    LightBox := TBox3D.Empty;
+  Box := LocalBoundingBox.Transform(Params.Transformation^.Transform);
+  if Box.IsEmpty or ((not LightBox.IsEmpty) and not Box.Collides(LightBox)) or
+     not Renderer.GetCasterShadowPossiblyVisible(Box) then
+    Exit;
+  for Shape in Shapes.TraverseList({ OnlyActive } True, { OnlyVisible } True) do
+  begin
+    ShapeNode := Shape.Node;
+    if (ShapeNode = nil) or not (Shape.OriginalGeometry is TIndexedTriangleSetNode) then
+      Continue;
+    App := ShapeNode.FdAppearance.Value;
+    if (App is TAppearanceNode) and not TAppearanceNode(App).ShadowCaster then
+      Continue;
+    Box := Shape.BoundingBox.Transform(Params.Transformation^.Transform);
+    if Box.IsEmpty or ((not LightBox.IsEmpty) and not Box.Collides(LightBox)) then
+      Continue;
+    Caster := OpenCaster(TIndexedTriangleSetNode(Shape.OriginalGeometry));
+    if not Caster.Open then
+      Continue;
+    Renderer.InitCaster(Box);
+    if not Renderer.CasterShadowPossiblyVisible then
+      Continue;
+    Volume := Caster.Volume(Renderer.CurrentLight, Renderer.LightPosition,
+      Params.Transformation^.Transform * Shape.OriginalState.Transformation.Transform, LightBox);
+    if Volume.Triangles = 0 then
+      Continue;
+    Inc(D3OpenVolumeTriangles, Volume.Triangles);
+    Volume.Mesh.ModelViewProjection := RenderContext.ProjectionMatrix *
+      Params.RenderingCamera.CurrentMatrix;
+    Volume.Mesh.Render(pmTriangles);
+  end;
 end;
 
 procedure TD3Scene.PrepareResources(const Options: TPrepareResourcesOptions;
@@ -52,6 +485,19 @@ begin
     inherited PrepareResources(Options - [prShadowVolume], Params);
 end;
 
+procedure TD3WorldCasterScene.LocalRenderShadowVolume(const Params: TRenderParams;
+  const ShadowVolumeRenderer: TBaseShadowVolumeRenderer);
+begin
+  if (PrelitLights <> nil) and (ShadowVolumeRenderer.CurrentLight <> nil) and
+     (PrelitLights.IndexOf(ShadowVolumeRenderer.CurrentLight) >= 0) then
+    Exit;
+  inherited LocalRenderShadowVolume(Params, ShadowVolumeRenderer);
+end;
+
 initialization
   D3MaxLightsPerShape := StrToIntDef(GetEnvironmentVariable('CD3_MAX_LIGHTS'), D3MaxLightsPerShape);
+  ScratchVertexes := TVector4List.Create;
+  D3OpenShadows := GetEnvironmentVariable('CD3_OPEN_SHADOWS') <> '0';
+finalization
+  FreeAndNil(ScratchVertexes);
 end.
