@@ -325,6 +325,8 @@ type
       data has it, drawn full screen; else the text panel }
     FPdaGui: TD3Gui;
     FPdaImage: TCastleImageControl;
+    { draws the PDA GUI on the GPU (g_hudGpu), over FPdaImage }
+    FPdaGpu: TD3GuiGLControl;
     FPdaTimeMs: Single;
     FPdaOpenedOnce, FPdaMouseDown: Boolean;
     { console g_pdaGui (1 by default): guis/pda.gui when the data has it
@@ -339,6 +341,11 @@ type
     { the HUD GUI drawn on the GPU (g_hudGpu 1, the default): recorded as
       quads (RecordGuiQuads), no software painting }
     FHudGpu: TD3GuiGLControl;
+    { draws the map's GUIs into their textures (console g_guiGpu 1, the
+      default; env CD3_GUI_GPU=0: the software painter) }
+    FGuiGpu: TD3GuiGLControl;
+    FUseGuiGpu: Boolean;
+    FGuiGpuDraws, FGuiGpuQuads: Integer;
     FUseHudGpu: Boolean;
     FHudRecords: Integer;
     FHudRecordSeconds: Single;
@@ -561,6 +568,9 @@ type
     procedure UpdateDamageView;
     procedure UpdateRemoteViews(const SecondsPassed: Single);
     procedure UpdateXrayView;
+    { the map's GUIs recorded since the last frame, drawn into their
+      textures }
+    procedure DrawGuiSurfaces;
     { walk navigation falls at Doom 3's speed (TD3Game.FallSpeed) }
     procedure UpdateFallSpeed(const SecondsPassed: Single);
     { ladders (idPhysics_Player::CheckLadder, LadderMove): with a ladder
@@ -826,6 +836,7 @@ begin
   FUsePdaGui := True;
   FUseHudGui := True;
   FUseHudGpu := GetEnvironmentVariable('CD3_HUD_GPU') <> '0';
+  FUseGuiGpu := GetEnvironmentVariable('CD3_GUI_GPU') <> '0';
   FUseSwfHud := GetEnvironmentVariable('CD3_SWF_HUD') <> '0';
   FUseSwfPda := GetEnvironmentVariable('CD3_SWF_PDA') <> '0';
 end;
@@ -1388,6 +1399,7 @@ begin
   FreeAndNil(FSwfPda);
   { freed with FreeAtStop }
   FPdaImage := nil;
+  FPdaGpu := nil;
   FSwfPdaGL := nil;
   FreeHudGui;
   FPdaOpen := False;
@@ -1997,6 +2009,12 @@ begin
       FPdaImage.FullSize := True;
       FPdaImage.Exists := False;
       InsertFront(FPdaImage);
+      if FUseHudGpu and TD3GuiGLControl.Supported then
+      begin
+        FPdaGpu := TD3GuiGLControl.Create(FreeAtStop);
+        FPdaImage.ClipChildren := True;
+        FPdaImage.InsertFront(FPdaGpu);
+      end;
     end;
   end;
   if (FPdaGui <> nil) and not FUsePdaGui then
@@ -2370,6 +2388,12 @@ begin
   end;
   if FPdaGui.HasVideo then
     FPdaGui.Dirty := True;
+  if FPdaGpu <> nil then
+  begin
+    if FPdaGui.Dirty or (FPdaGpu.Quads.Width <> Round(FPdaGpu.RenderRect.Width)) or
+       (FPdaGpu.Quads.Height <> Round(FPdaGpu.RenderRect.Height)) then
+      FPdaGpu.RecordScreen(FPdaGui);
+  end else
   if FPdaGui.Dirty then
   begin
     FPdaImage.Image := RenderGui(FPdaGui, nil);
@@ -2385,6 +2409,8 @@ begin
     FreeAndNil(FHudImage);
   if FHudGpu <> nil then
     FreeAndNil(FHudGpu);
+  { its textures are of the last map's images }
+  FreeAndNil(FGuiGpu);
   FHudDrawable := nil;
   FreeAndNil(FSwfHud);
   FreeAndNil(FSwfHudGL);
@@ -2900,6 +2926,7 @@ begin
   ApplyViewBob;
   { the x-ray view, from the same (bobbed) eye }
   UpdateXrayView;
+  DrawGuiSurfaces;
   { console "perf": the GPU time of the view (GL_TIME_ELAPSED, OpenGL 3.3) }
   FGpuQueryActive := False;
   if (FPerfLeft > 0) and Assigned(glGenQueries) and Assigned(glGetQueryObjectui64v) then
@@ -3539,6 +3566,56 @@ end;
   map's x-ray copies in a viewport of their own (no world: black, like the
   unlit world of Doom 3's x-ray view), rendered every frame one of them
   shows with a square frustum that covers the view. }
+procedure TViewPlay.DrawGuiSurfaces;
+var
+  S: TD3GuiSurface;
+  I, K: Integer;
+  Resource: TTextureResource;
+  GLTex, Last: TGLTextureId;
+begin
+  Map.GuisOnGpu := FUseGuiGpu and TD3GuiGLControl.Supported;
+  for I := 0 to Map.GuiSurfaces.Count - 1 do
+  begin
+    S := Map.GuiSurfaces[I];
+    if not S.QuadsPending then
+      Continue;
+    S.QuadsPending := False;
+    if not Map.GuisOnGpu then
+      Continue;
+    if FGuiGpu = nil then
+      FGuiGpu := TD3GuiGLControl.Create(nil);
+    Last := GLObjectNone;
+    for K := 0 to S.Nodes.Count - 1 do
+    begin
+      if not (S.Nodes[K] is TAbstractTextureNode) then
+        Continue;
+      Resource := TTextureResources.Get(TAbstractTextureNode(S.Nodes[K]));
+      if (Resource = nil) and (S.Scene is TCastleScene) then
+      begin
+        { its new image isn't loaded to the GPU yet }
+        TTextureResources.Prepare(TCastleScene(S.Scene).RenderOptions, TAbstractTextureNode(S.Nodes[K]));
+        Resource := TTextureResources.Get(TAbstractTextureNode(S.Nodes[K]));
+      end;
+      if not (Resource is T2DTextureResource) then
+        Continue;
+      GLTex := T2DTextureResource(Resource).GLName;
+      { the nodes of one URL share their texture }
+      if (GLTex = GLObjectNone) or (GLTex = Last) then
+        Continue;
+      FGuiGpu.DrawToTexture(S.Quads, GLTex, S.RenderedSize);
+      Last := GLTex;
+      Inc(FGuiGpuDraws);
+      Inc(FGuiGpuQuads, S.Quads.Count);
+      if FGuiGpuDraws = 1 then
+        WritelnLog('GameViewPlay', 'GUIs on the GPU: "%s" (%s), %d quads (%d x %d)',
+          [S.Gui.Name, S.EntityName, S.Quads.Count, S.RenderedSize, S.RenderedSize]);
+    end;
+    { (no texture yet: again at the next redraw) }
+    if Last = GLObjectNone then
+      S.Gui.Dirty := True;
+  end;
+end;
+
 procedure TViewPlay.UpdateXrayView;
 var
   Shown, I, K: Integer;
@@ -5017,6 +5094,17 @@ begin
     end else
       Console.Print('g_hudGpu ' + Iff(FUseHudGpu, '1', '0'));
     WritelnLog('GameViewPlay', 'HUD GUI drawn %s', [Iff(FUseHudGpu, 'on the GPU', 'by the software painter')]);
+  end else
+  if Cmd = 'g_guigpu' then
+  begin
+    if Args <> '' then
+      FUseGuiGpu := StrToIntDef(Args, 0) <> 0;
+    { all of them again with the other painter }
+    for I := 0 to Map.GuiSurfaces.Count - 1 do
+      Map.GuiSurfaces[I].Gui.Dirty := True;
+    WritelnLog('GameViewPlay', 'GUIs drawn %s (%d GPU draws, %d quads)',
+      [Iff(FUseGuiGpu, 'on the GPU', 'by the software painter'), FGuiGpuDraws, FGuiGpuQuads]);
+    Console.Print('g_guiGpu ' + Iff(FUseGuiGpu, '1', '0'));
   end else
   if Cmd = 'g_swfhud' then
   begin

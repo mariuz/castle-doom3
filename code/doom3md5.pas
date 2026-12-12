@@ -54,12 +54,20 @@ type
     Verts: array of TD3Md5Vert;
     Tris: array of Int32;
     Weights: array of TD3Md5Weight;
+    { per vertex, the first one at the same place in the bind pose (Doom 3's
+      dupVerts: vertexes the texture's seams made): they share one normal }
+    FirstAt: array of Int32;
   end;
 
   TD3Md5Model = class
   strict private
     { per mesh: 0 not checked yet, 1 closed, 2 open }
     FMeshClosed: array of Byte;
+    { After loading: the vertexes' FirstAt, and a second vertex where
+      triangles with mirrored and plain texture coordinates meet, which
+      need opposite bitangents (R_DuplicateMirroredVertexes). }
+    procedure PrepareMesh(const MeshIndex: Integer);
+    procedure SplitMirrored(const Mesh: TD3Md5Mesh);
   public
     Name: String;
     Joints: TD3JointArray;
@@ -178,6 +186,9 @@ type
     { UpdateNormalsAndTangents: per mesh, each face's tangent factors (from
       its texture coordinates), and the tangents' sums (scratch) }
     FTanFactors: array of array of TVector2;
+    { per mesh and vertex, the tangents' W: -1 on mirrored texture
+      coordinates }
+    FTanSigns: array of array of Single;
     FTanSums: array of TVector3;
     { the pose changed since the meshes were last skinned }
     FSkinPending, FShown: Boolean;
@@ -308,6 +319,9 @@ type
     function ResolveAnim(const AName: String): String;
     { Seconds of an anim (0 if there's no such anim). }
     function AnimDurationOf(const AName: String): Single;
+    { The corners of a mesh's triangles as the pose has them (the scene's
+      coordinates; False: the mesh has no shape). }
+    function MeshCorners(const MeshIndex: Integer; var Corners: TD3Vector3Array): Boolean;
     { How far an anim's origin joint moves from its first to its last frame
       (Doom 3 model space; zero if there's no such anim):
       idAnimator::TotalMovementDelta. }
@@ -633,6 +647,8 @@ begin
       end;
     end;
     Result := (Length(Joints) > 0) and (Meshes.Count > 0);
+    for I := 0 to Meshes.Count - 1 do
+      PrepareMesh(I);
   finally
     Lexer.Free;
   end;
@@ -646,6 +662,120 @@ begin
     if SameText(Joints[I].Name, AName) then
       Exit(I);
   Result := -1;
+end;
+
+{ Is the texture of the triangle mirrored? (Doom 3's triangles are
+  clockwise, its texture coordinates go down.) }
+function MirroredTriangle(const A, B, C: TVector2): Boolean;
+begin
+  Result := (B.X - A.X) * (C.Y - A.Y) - (C.X - A.X) * (B.Y - A.Y) < 0;
+end;
+
+procedure TD3Md5Model.SplitMirrored(const Mesh: TD3Md5Mesh);
+var
+  Used: array of Byte;
+  Remap: array of Int32;
+  I, K, Count: Integer;
+  Mirrored: Boolean;
+
+  function IsMirrored(const T: Integer): Boolean;
+  begin
+    Result := MirroredTriangle(Mesh.Verts[Mesh.Tris[T]].ST, Mesh.Verts[Mesh.Tris[T + 1]].ST,
+      Mesh.Verts[Mesh.Tris[T + 2]].ST);
+  end;
+
+begin
+  SetLength(Used, Length(Mesh.Verts));
+  I := 0;
+  while I + 2 <= High(Mesh.Tris) do
+  begin
+    Mirrored := IsMirrored(I);
+    for K := 0 to 2 do
+      Used[Mesh.Tris[I + K]] := Used[Mesh.Tris[I + K]] or (1 + Ord(Mirrored));
+    Inc(I, 3);
+  end;
+  SetLength(Remap, Length(Mesh.Verts));
+  Count := Length(Mesh.Verts);
+  for I := 0 to High(Used) do
+    if Used[I] = 3 then
+    begin
+      Remap[I] := Count;
+      Inc(Count);
+    end;
+  if Count = Length(Mesh.Verts) then
+    Exit;
+  SetLength(Mesh.Verts, Count);
+  for I := 0 to High(Used) do
+    if Used[I] = 3 then
+      Mesh.Verts[Remap[I]] := Mesh.Verts[I];
+  I := 0;
+  while I + 2 <= High(Mesh.Tris) do
+  begin
+    if IsMirrored(I) then
+      for K := 0 to 2 do
+        if Used[Mesh.Tris[I + K]] = 3 then
+          Mesh.Tris[I + K] := Remap[Mesh.Tris[I + K]];
+    Inc(I, 3);
+  end;
+end;
+
+procedure TD3Md5Model.PrepareMesh(const MeshIndex: Integer);
+const
+  { the places' precision: the same weights give the same place }
+  Grid = 1000;
+var
+  Mesh: TD3Md5Mesh;
+  Positions: array of TVector3;
+  Heads, Next: array of Int32;
+  I, J, Size: Integer;
+  H: QWord;
+
+  function SamePlace(const A, B: TVector3): Boolean;
+  begin
+    Result := (Round(A.X * Grid) = Round(B.X * Grid)) and
+      (Round(A.Y * Grid) = Round(B.Y * Grid)) and (Round(A.Z * Grid) = Round(B.Z * Grid));
+  end;
+
+begin
+  Mesh := Meshes[MeshIndex];
+  if Length(Mesh.Verts) = 0 then
+    Exit;
+  for I := 0 to High(Mesh.Tris) do
+    if (Mesh.Tris[I] < 0) or (Mesh.Tris[I] > High(Mesh.Verts)) then
+      Exit;
+  { an eyeball's three islands are found by the vertexes they share }
+  if (Decls = nil) or (Decls.Material(Mesh.Shader).Deform <> 'eyeball') then
+    SplitMirrored(Mesh);
+  SetLength(Positions, Length(Mesh.Verts));
+  SkinMesh(MeshIndex, Joints, Positions);
+  SetLength(Mesh.FirstAt, Length(Mesh.Verts));
+  Size := 1;
+  while Size < Length(Mesh.Verts) do
+    Size := Size * 2;
+  SetLength(Heads, Size);
+  SetLength(Next, Length(Mesh.Verts));
+  for I := 0 to High(Heads) do
+    Heads[I] := -1;
+  for I := 0 to High(Mesh.Verts) do
+  begin
+    {$push}{$Q-}{$R-}
+    H := QWord(Round(Positions[I].X * Grid)) * 73856093 xor
+      QWord(Round(Positions[I].Y * Grid)) * 19349663 xor
+      QWord(Round(Positions[I].Z * Grid)) * 83492791;
+    {$pop}
+    H := H and QWord(Size - 1);
+    J := Heads[H];
+    while (J >= 0) and not SamePlace(Positions[J], Positions[I]) do
+      J := Next[J];
+    if J >= 0 then
+      Mesh.FirstAt[I] := J
+    else
+    begin
+      Mesh.FirstAt[I] := I;
+      Next[I] := Heads[H];
+      Heads[H] := I;
+    end;
+  end;
 end;
 
 function TD3Md5Model.MeshClosed(const MeshIndex: Integer): Boolean;
@@ -1193,6 +1323,8 @@ begin
         R.BigInt; { surfaceNum }
       end;
       Result := (Length(Joints) > 0) and (Meshes.Count > 0);
+      for I := 0 to Meshes.Count - 1 do
+        PrepareMesh(I);
     except
       on E: Exception do
         WritelnWarning('Doom3Md5', 'Cannot read the .bmd5mesh of "%s": %s', [Name, E.Message]);
@@ -1689,6 +1821,25 @@ begin
         Exit(False);
 end;
 
+function TD3Md5Instance.MeshCorners(const MeshIndex: Integer; var Corners: TD3Vector3Array): Boolean;
+var
+  Points: TVector3List;
+  Mesh: TD3Md5Mesh;
+  I: Integer;
+begin
+  Mesh := FModel.Meshes[MeshIndex];
+  Result := FCoords[MeshIndex] <> nil;
+  if not Result then
+    Exit;
+  Points := FCoords[MeshIndex].FdPoint.Items;
+  Result := Points.Count >= Length(Mesh.Verts);
+  if not Result then
+    Exit;
+  SetLength(Corners, Length(Mesh.Tris));
+  for I := 0 to High(Mesh.Tris) do
+    Corners[I] := Points.L[Mesh.Tris[I]];
+end;
+
 procedure TD3Md5Instance.UpdateNormalsAndTangents(const I: Integer);
 var
   Points: TVector3List;
@@ -1710,7 +1861,9 @@ begin
   { like CGE's smooth normals: the sum of the unit face normals at each
     vertex (Doom 3's triangles are clockwise from the front); tangents:
     the direction of increasing s on each face, summed and made
-    orthogonal to the normal (CGE's convention, w 1). Plain arithmetic:
+    orthogonal to the normal, w -1 on mirrored texture coordinates.
+    Vertexes at the same place share their normal (Doom 3's dupVerts), or
+    a texture's seam shows in the light. Plain arithmetic:
     with vector operators, IsZero and an array made per call this was
     8% of the CPU with Mars City 1's characters. A vector is zero like
     TVector3.IsZero: every component within FPC's IsZero tolerance. }
@@ -1734,10 +1887,15 @@ begin
       IsEye := True;
   if Length(FTanFactors) <> Length(FCoords) then
     SetLength(FTanFactors, Length(FCoords));
+  if Length(FTanSigns) <> Length(FCoords) then
+    SetLength(FTanSigns, Length(FCoords));
   HasTan := UVs.Count = Count;
   if HasTan and (IsEye or (Length(FTanFactors[I]) <> NumTris)) then
   begin
     SetLength(FTanFactors[I], NumTris);
+    SetLength(FTanSigns[I], Count);
+    for V := 0 to Count - 1 do
+      FTanSigns[I][V] := 1;
     for T := 0 to NumTris - 1 do
     begin
       A := Tris[T * 3];
@@ -1752,7 +1910,17 @@ begin
       DV2 := UVs.L[C].Y - UVs.L[A].Y;
       Det := DU1 * DV2 - DU2 * DV1;
       if Abs(Det) > 1e-12 then
+      begin
         FTanFactors[I][T] := Vector2(DV2 / Det, DV1 / Det);
+        { the normal is E2 x E1, (normal x tangent) . bitangent has the
+          sign of -Det }
+        if Det > 0 then
+        begin
+          FTanSigns[I][A] := -1;
+          FTanSigns[I][B] := -1;
+          FTanSigns[I][C] := -1;
+        end;
+      end;
     end;
   end;
   HasTan := HasTan and (Length(FTanFactors[I]) = NumTris) and (NumTris > 0);
@@ -1811,6 +1979,21 @@ begin
       end;
     end;
   end;
+  if Length(FModel.Meshes[I].FirstAt) = Count then
+  begin
+    for V := 0 to Count - 1 do
+    begin
+      A := FModel.Meshes[I].FirstAt[V];
+      if A <> V then
+      begin
+        PN[A].X := PN[A].X + PN[V].X;
+        PN[A].Y := PN[A].Y + PN[V].Y;
+        PN[A].Z := PN[A].Z + PN[V].Z;
+      end;
+    end;
+    for V := 0 to Count - 1 do
+      PN[V] := PN[FModel.Meshes[I].FirstAt[V]];
+  end;
   for V := 0 to Count - 1 do
   begin
     if not ((Abs(PN[V].X) <= ZeroTol) and (Abs(PN[V].Y) <= ZeroTol) and (Abs(PN[V].Z) <= ZeroTol)) then
@@ -1839,6 +2022,8 @@ begin
     begin
       D := 1 / Sqrt(TX * TX + TY * TY + TZ * TZ);
       Tangents.L[V] := Vector4(TX * D, TY * D, TZ * D, 1);
+      if HasTan then
+        Tangents.L[V].W := FTanSigns[I][V];
     end else
     begin
       Tan := AnyOrthogonalVector(PN[V]).Normalize;

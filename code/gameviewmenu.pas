@@ -24,7 +24,7 @@ interface
 uses
   Classes, Generics.Collections,
   CastleUIControls, CastleControls, CastleKeysMouse, CastleSoundEngine,
-  Doom3Gui, Doom3Installs, Doom3DemoDownload, Doom3SwfMenu, Doom3SwfIntro, Doom3SwfGL;
+  Doom3Gui, Doom3Installs, Doom3DemoDownload, Doom3SwfMenu, Doom3SwfIntro, Doom3SwfGL, Doom3GuiGL, Doom3GuiModel;
 
 type
   TViewMenu = class(TCastleView)
@@ -40,6 +40,11 @@ type
     FAutoTestTime: Single;
     FGui: TD3Gui;
     FGuiImage: TCastleImageControl;
+    { draws it on the GPU (over FGuiImage, then without an image; env
+      CD3_HUD_GPU=0: the software painter) }
+    FGuiGpu: TD3GuiGLControl;
+    { its renderDef models (Mars) }
+    FGuiModels: TD3GuiModels;
     { black behind the 4:3 menu (the game doesn't show at its sides) }
     FGuiBack: TCastleRectangleControl;
     FGuiTimeMs, FGuiRedraw: Single;
@@ -141,6 +146,7 @@ type
     procedure Start; override;
     procedure Stop; override;
     procedure Update(const SecondsPassed: Single; var HandleInput: Boolean); override;
+    procedure Render; override;
     function Press(const Event: TInputPressRelease): Boolean; override;
     { the menu GUI shown (False: our map list) }
     function GuiShown: Boolean;
@@ -175,7 +181,7 @@ implementation
 uses
   SysUtils, Math, Process,
   CastleWindow, CastleImages, CastleLog, CastleVectors, CastleRectangles, CastleUtils, CastleTimeUtils,
-  Doom3Files, Doom3VorbisSound, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay,
+  Doom3Files, Doom3Materials, Doom3VorbisSound, Doom3Decls, Doom3Sampler, Doom3Level, Doom3World, Doom3Settings, GameViewPlay,
   GameDisplay;
 
 const
@@ -294,6 +300,8 @@ procedure TViewMenu.Stop;
 begin
   { freed with FreeAtStop }
   FGuiImage := nil;
+  FGuiGpu := nil;
+  FreeAndNil(FGuiModels);
   FGuiBack := nil;
   { freed with FreeAtStop too (FDataGroup is owned by the panel) }
   FDataButton := nil;
@@ -346,6 +354,12 @@ begin
       FGuiImage.Anchor(hpMiddle);
       FGuiImage.Anchor(vpMiddle);
       InsertFront(FGuiImage);
+      if TD3GuiGLControl.Supported and (GetEnvironmentVariable('CD3_HUD_GPU') <> '0') then
+      begin
+        FGuiGpu := TD3GuiGLControl.Create(FreeAtStop);
+        FGuiImage.ClipChildren := True;
+        FGuiImage.InsertFront(FGuiGpu);
+      end;
       { idSessionLocal::StartMenu: the state, activation, "NoIntro" (no
         intro video) }
       FGui.SetState('inGame', IntToStr(Ord(InGame)));
@@ -609,6 +623,18 @@ begin
     GuiCommands(Cmd);
     if not GuiShown then
       Exit;
+  end;
+  if FGuiGpu <> nil then
+  begin
+    RenderStart := Timer;
+    FGuiGpu.RecordScreen(FGui);
+    Inc(FRenders);
+    if FRenders > 30 then
+      FRenderSeconds := FRenderSeconds + TimerSeconds(Timer, RenderStart);
+    if FRenders = 90 then
+      WritelnLog('GameViewMenu', 'Menu GUI on the GPU: %.1f ms a record (records 31 to 90), %d quads',
+        [FRenderSeconds / 60 * 1000, FGuiGpu.Quads.Count]);
+    Exit;
   end;
   FGuiRedraw := FGuiRedraw - SecondsPassed;
   if (FGuiRedraw <= 0) or (FGuiImage.Image = nil) then
@@ -1389,6 +1415,20 @@ begin
         end;
     end;
   end;
+end;
+
+procedure TViewMenu.Render;
+begin
+  { before the GUI that shows them is drawn }
+  if GuiShown and (FGuiGpu <> nil) and (FGui.ModelWindows.Count > 0) then
+  begin
+    if FGuiModels = nil then
+      FGuiModels := TD3GuiModels.Create;
+    if not InGame then
+      UpdateAnimatedSurfaces(FGuiTimeMs / 1000);
+    FGuiModels.Render(Container, FGui, FGuiGpu);
+  end;
+  inherited;
 end;
 
 procedure TViewMenu.Update(const SecondsPassed: Single; var HandleInput: Boolean);

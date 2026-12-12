@@ -141,6 +141,16 @@ type
     Distance, Speed, Wait, Timer, Progress: Single;
     TriggerBox: TBox3D;
     Locked, NoTouch: Boolean;
+    { "locked" 2: an activation only unlocks it, 1: it opens too }
+    LockKind: Integer;
+    { "toggle": it stays open until activated again; "continuous": it
+      activates itself, "delay" after the start and "wait" after it shut
+      (ActivateAt, the game time, -1: none); "start_open": it starts at
+      the moved place, and its portal open }
+    Toggle, Continuous, StartOpen: Boolean;
+    ActivateAt: Single;
+    { touched while locked: snd_locked at most every 10 s }
+    NextLockedSound: Single;
     SoundOpen, SoundClose: TCastleSound;
     Sounds: TCastleSoundSource;
     { portals this door closes when it is shut }
@@ -174,6 +184,8 @@ type
     { Update set it: the door got fully open this frame, the game fires its
       targets (idMover_Binary::Event_Reached_BinaryMover at position 2) }
     JustOpened: Boolean;
+    { the same for shut ("triggerClosed", "continuous") }
+    JustClosed: Boolean;
     procedure Update(const SecondsPassed: Single);
     procedure Open;
     procedure Close;
@@ -343,6 +355,9 @@ type
     from the fight), only its time }
   TD3LightSound = record
     Light: Integer;
+    { the light whose sound it is: Light itself, or the lamp that targets it
+      (LinkLightSounds) }
+    Source: Integer;
     { the sound's peak amplitude per 1/60 s (SoundEnvelope) }
     Envelope: TBytes;
     Looping: Boolean;
@@ -1023,15 +1038,13 @@ type
   end;
 
   { An emitter of an md5 model's "deform particle" mesh (R_ParticleDeform
-    on a dynamic model: the lost soul's lost_fire1): a triangle's center
-    and normal in the bind pose, relative to the joint that moves it most;
-    placed through that joint every frame. }
+    on a dynamic model: the lost soul's lost_fire1): the mesh's triangles,
+    moved with the pose every frame. }
   TD3Md5DeformEmitter = class
     Model: TD3ModelEntity;
     Emitter: TD3ParticleEmitter;
+    MeshIndex: Integer;
     Joint: String;
-    { CGE coordinates: from the joint's bind position, and the normal }
-    Offset, Normal: TVector3;
     { an idAI "smokeParticleSystem": at the joint, with the joint's axis }
     AtJoint: Boolean;
     JointIndex: Integer;
@@ -1514,6 +1527,10 @@ type
       var EventResult: TD3Value): Boolean;
     procedure UpdateScriptLights;
     procedure SpawnLightSound(const E: TD3MapEntity);
+    { idLight::Event_SetSoundHandles: a light with a sound that plays gives it
+      to the lights it targets (a lamp's model with its buzz and the light of
+      the room: admin's office) }
+    procedure LinkLightSounds;
     procedure BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
     { idMover::Event_PartBlocked: movers with "damage" crush the monsters
       they move into (delta1's reactor ring, alphalabs1's hydrocon) }
@@ -1527,6 +1544,9 @@ type
       const Sound: TCastleSound = nil; const Speaker: TD3Speaker = nil);
     procedure UpdateSoundOcclusion;
     procedure SpawnMover(const B: TD3BrushEntity);
+    { "locked" locks the whole team (EV_Door_Lock), "toggle" counts for a
+      whole team that opens by touch (idDoor::Event_SpawnDoorTrigger) }
+    procedure JoinDoorTeams;
     procedure SpawnElevator(const B: TD3BrushEntity);
     function DoorMover(const Name: String): TD3Mover;
     function DoorRequirementMet(const Door: TD3Mover): Boolean;
@@ -1569,6 +1589,14 @@ type
     procedure UpdateGuiCommands;
     procedure HandleGuiCommands(const S: TD3GuiSurface; const Cmd: String);
     procedure UpdatePlayerInfo;
+    { does the entity have shader parms to fade (a brush entity's or a
+      light's), and its color and alpha now }
+    function HasEntityColor(const E: TD3MapEntity): Boolean;
+    function EntityColor(const E: TD3MapEntity): TVector4;
+    { the fade instead of the one the entity has }
+    procedure AddEntityFade(const Fade: TD3EntityFade);
+    { a fog light's idLight::FadeIn / FadeOut }
+    procedure FadeFog(const E: TD3MapEntity; const FadeIn: Boolean; const Seconds: Single);
     procedure FadeEntityColor(const AName: String; const Color: TVector3; const Seconds: Single);
     procedure ActivateInfluence(const E: TD3MapEntity);
     function SpeakerOf(const AName: String): TD3Speaker;
@@ -1764,6 +1792,13 @@ type
     { Doors of the same team as Door (Door itself too). }
     procedure CloseTeam(const Door: TD3Mover);
     procedure LockTeam(const Door: TD3Mover; const Value: Boolean);
+    { idDoor::Event_Activate: unlocks it ("locked" 2: that's all), its
+      "buddy" and itself get shaderParm7 1 (the lock lamps turn green),
+      fires its targets and opens, or closes when it is open. }
+    procedure ActivateDoor(const Door: TD3Mover);
+    { "triggerOpened", "triggerClosed"...: the entities named by the keys
+      that start with Prefix are activated. }
+    procedure ActivateKeyed(const E: TD3MapEntity; const Prefix: String);
     procedure UpdateMonster(const M: TD3Monster; const SecondsPassed: Single;
       const PlayerPos: TVector3);
     procedure SetMonsterYaw(const M: TD3Monster; const YawDeg: Single);
@@ -2982,7 +3017,7 @@ begin
               end;
             end;
           dsOpen:
-            if Wait >= 0 then
+            if (Wait >= 0) and not Toggle then
             begin
               Timer := Timer + SecondsPassed;
               if Timer >= Wait then
@@ -2992,7 +3027,10 @@ begin
             begin
               Progress := Max(0, Progress - Step);
               if Progress <= 0 then
+              begin
                 State := dsClosed;
+                JustClosed := True;
+              end;
             end;
           else ;
         end;
@@ -3569,12 +3607,54 @@ begin
   I := Length(FLightSounds);
   SetLength(FLightSounds, I + 1);
   FLightSounds[I].Light := N;
+  FLightSounds[I].Source := N;
   FLightSounds[I].Envelope := SoundEnvelope(Snd.Url);
   FLightSounds[I].Looping := (Shader <> nil) and (Shader.Looping or E.BoolValue('s_looping'));
   FLightSounds[I].StartTime := FTime;
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
     FLightSounds[I].StartTime := 1E9;
+end;
+
+procedure TD3Game.LinkLightSounds;
+var
+  I, K, N, Own, Count, Linked: Integer;
+  E, Target: TD3MapEntity;
+  Snd: TD3LightSound;
+begin
+  Linked := 0;
+  Count := Length(FLightSounds);
+  for I := 0 to Count - 1 do
+  begin
+    Snd := FLightSounds[I];
+    { one waiting for a trigger has no sound emitter yet }
+    if (Snd.Source <> Snd.Light) or (Snd.StartTime > FTime) then
+      Continue;
+    E := FMap.Light(Snd.Light).Entity;
+    if E = nil then
+      Continue;
+    for Target in TargetsOf(E) do
+    begin
+      N := FMap.FindLight(Target.Name);
+      if (N < 0) or (N = Snd.Light) then
+        Continue;
+      { instead of the target's own }
+      Own := -1;
+      for K := 0 to High(FLightSounds) do
+        if FLightSounds[K].Light = N then
+          Own := K;
+      if Own < 0 then
+      begin
+        Own := Length(FLightSounds);
+        SetLength(FLightSounds, Own + 1);
+      end;
+      FLightSounds[Own] := Snd;
+      FLightSounds[Own].Light := N;
+      Inc(Linked);
+    end;
+  end;
+  if Linked > 0 then
+    WritelnLog('Doom3World', 'Lights with the sound of the lamp that targets them: %d', [Linked]);
 end;
 
 type
@@ -3681,7 +3761,7 @@ begin
   if (not Restoring) and (AltName <> '') then
     PlaySoundAt(AltName, D3ToCge(EntityOriginNow(E)));
   for K := 0 to High(FLightSounds) do
-    if FLightSounds[K].Light = I then
+    if (FLightSounds[K].Light = I) or ((I >= 0) and (FLightSounds[K].Source = I)) then
     begin
       if Snd <> nil then
       begin
@@ -4630,6 +4710,25 @@ begin
   end;
 end;
 
+procedure TD3Game.JoinDoorTeams;
+var
+  M, Other: TD3Mover;
+begin
+  for M in FMovers do
+    if (M.Kind = mkDoor) and (M.Team <> '') and (M.Locked or M.Toggle) then
+      for Other in FMovers do
+        if (Other.Kind = mkDoor) and (Other.Team = M.Team) then
+        begin
+          if M.Locked and not Other.Locked then
+          begin
+            Other.Locked := True;
+            Other.LockKind := M.LockKind;
+          end;
+          if M.Toggle and not M.NoTouch then
+            Other.Toggle := True;
+        end;
+end;
+
 procedure TD3Game.SpawnMover(const B: TD3BrushEntity);
 var
   E: TD3MapEntity;
@@ -4678,7 +4777,21 @@ begin
     if E.HasKey('time') and (E.FloatValue('time') > 0) then
       M.Speed := Max(1, M.Distance) / E.FloatValue('time');
     M.Wait := E.FloatValue('wait', 3);
-    M.Locked := E.BoolValue('locked');
+    M.LockKind := E.IntValue('locked', 0);
+    M.Locked := M.LockKind <> 0;
+    M.Toggle := E.BoolValue('toggle');
+    M.Continuous := E.BoolValue('continuous');
+    M.ActivateAt := -1;
+    if M.Continuous then
+      M.ActivateAt := FTime + E.FloatValue('delay', 0);
+    if E.BoolValue('start_open') then
+    begin
+      { idDoor::Event_StartOpen: positions 1 and 2 swapped }
+      M.StartOpen := True;
+      M.ClosedPos := M.ClosedPos + M.MoveDir * M.Distance;
+      M.MoveDir := -M.MoveDir;
+      B.Scene.Translation := M.ClosedPos;
+    end;
     M.Requires := E.Value('requires');
     M.RemoveItem := E.IntValue('removeItem', 0) <> 0;
     M.NoTouch := E.BoolValue('no_touch');
@@ -7080,42 +7193,11 @@ begin
         the shader code, so each frame of a burn linked new programs for
         every burning mesh (thousands in a fight in hell1) }
       if (M.BurnAlphaTest <> nil) and (J <= High(A.BurnCutoffs)) and (A.BurnCutoffs[J] <> nil) then
-        A.BurnCutoffs[J].Send(EnsureRange(M.BurnAlphaTest.Eval(Ctx), 0.001, 1));
+        A.BurnCutoffs[J].Send(EnsureRange(M.BurnAlphaTest.Eval(Ctx), 0.001, 2));
       if (M.BurnEdgeAlphaTest <> nil) and (J <= High(A.BurnEdgeCutoffs)) and (A.BurnEdgeCutoffs[J] <> nil) then
-        A.BurnEdgeCutoffs[J].Send(EnsureRange(M.BurnEdgeAlphaTest.Eval(Ctx), 0.001, 1));
+        A.BurnEdgeCutoffs[J].Send(EnsureRange(M.BurnEdgeAlphaTest.Eval(Ctx), 0.001, 2));
     end;
   end;
-end;
-
-{ The burn-away stages' alpha test with its threshold a uniform
-  (d3_burn_cutoff): the code is the same for every burning shape, and
-  SharedUniforms lets them share their programs (each shape sends its own
-  value). The appearance's own alpha test stays at a fixed 0.01. }
-function BurnEffect(const App: TAppearanceNode; out Cutoff: TSFFloat): TEffectNode;
-var
-  Frag: TEffectPartNode;
-begin
-  Result := TEffectNode.Create;
-  Result.Language := slGLSL;
-  Result.SharedUniforms := True;
-  Cutoff := TSFFloat.Create(Result, True, 'd3_burn_cutoff', 0.01);
-  Result.AddCustomField(Cutoff);
-  Frag := TEffectPartNode.Create;
-  Frag.ShaderType := stFragment;
-  Frag.Contents :=
-    'uniform float d3_burn_cutoff;' + LineEnding +
-    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
-    '{' + LineEnding +
-    '  if (fragment_color.a < d3_burn_cutoff)' + LineEnding +
-    '    discard;' + LineEnding +
-    '}' + LineEnding;
-  Result.SetParts([Frag]);
-  { added to the effects the appearance has (e.g. CompressedNormalEffect):
-    sending them again with SetEffects would first clear the field, and that
-    frees the nodes it was their last parent of (an access violation when
-    an imp burned with a compressed normal map) }
-  App.FdEffects.Add(Result);
-  App.FdEffects.Changed;
 end;
 
 procedure TD3Game.ActorBurn(const A: TD3Actor);
@@ -7152,8 +7234,8 @@ begin
          not (App.Material is TMaterialNode) or
          not (TMaterialNode(App.Material).DiffuseTexture is TImageTextureNode) then
         Continue;
-      TImageTextureNode(TMaterialNode(App.Material).DiffuseTexture).SetUrl(
-        [ImageProgramUrl('castlealphafrom(' + M.DiffuseImage + ',' + M.BurnImage + ')', ikColor)]);
+      SetDiffuseImage(TImageTextureNode(TMaterialNode(App.Material).DiffuseTexture),
+        ImageProgramUrl('castlealphafrom(' + M.DiffuseImage + ',' + M.BurnImage + ')', ikColor));
       App.AlphaMode := amMask;
       App.AlphaCutoff := 0.01;
       BurnEffect(App, Cutoff);
@@ -8979,6 +9061,7 @@ begin
   for B in FMap.Brushes do
   begin
     SpawnMover(B);
+  JoinDoorTeams;
     if B.Entity.Value('spawnclass') = 'idMoveable' then
       SpawnMoveable(B);
   end;
@@ -9026,6 +9109,7 @@ begin
       else
         SpawnMisc(E);
     end;
+  LinkLightSounds;
   SpawnEmitters;
   SpawnParticleDeforms;
   SpawnFuncPortals;
@@ -9334,7 +9418,12 @@ begin
   end;
   I := FMap.FindLight(E.Name);
   if I >= 0 then
+  begin
+    { a fog light that is off is still there, black }
+    if FMap.Light(I).Fog >= 0 then
+      FMap.SetLightParm(I, 3, -1);
     FMap.SetLightOn(I, False);
+  end;
   B := FMap.FindBrush(E.Name);
   if B <> nil then
   begin
@@ -9709,18 +9798,8 @@ begin
     begin
       if Mover.Kind = mkDoor then
       begin
-        { idDoor::Event_Activate: unlock, else open / close (the team);
-          nothing while disabled (Use_BinaryMover) }
-        if Mover.Locked then
-          LockTeam(Mover, False)
-        else
-        if not Mover.Disabled then
-        begin
-          if Mover.State in [dsClosed, dsClosing] then
-            OpenTeam(Mover)
-          else
-            CloseTeam(Mover);
-        end;
+        { idDoor::Event_Activate }
+        ActivateDoor(Mover);
       end else
         { idRotater: start / stop }
         Mover.Running := not Mover.Running;
@@ -10273,7 +10352,7 @@ end;
 procedure TD3Game.Update(const SecondsPassed: Single; const PlayerEye: TVector3);
 var
   P: Integer;
-  Mover: TD3Mover;
+  Mover, Other: TD3Mover;
   Mon: TD3Monster;
   Feet: TVector3;
   PartTimer: TTimerResult;
@@ -10319,9 +10398,33 @@ begin
           OpenTeam(Mover);
           Break;
         end;
+    { touching a locked one sounds (idDoor's sndTrigger, half the trigger) }
+    if (Mover.Kind = mkDoor) and Mover.Locked and (FTime > Mover.NextLockedSound) and not PlayerDead and
+       (NoclipTouchesTriggers or not PlayerFlying) and
+       Mover.TriggerBox.Grow(-0.5 * Mover.Brush.Entity.FloatValue('triggersize', 60)).Contains(PlayerEye) then
+    begin
+      for Other in FMovers do
+        if (Other = Mover) or (Mover.Team <> '') and (Other.Team = Mover.Team) then
+          Other.NextLockedSound := FTime + 10;
+      PlaySoundAt(Mover.Brush.Entity.Value('snd_locked'), Mover.Brush.Scene.WorldBoundingBox.Center);
+      WritelnLog('Doom3World', 'Door %s is locked', [Mover.Brush.Entity.Name]);
+    end;
+    if (Mover.Kind = mkDoor) and Mover.Continuous and (Mover.ActivateAt >= 0) and (FTime >= Mover.ActivateAt) then
+    begin
+      Mover.ActivateAt := -1;
+      ActivateDoor(Mover);
+    end;
     Mover.Update(SecondsPassed * WorldTimeScale);
+    if Mover.JustClosed then
+    begin
+      Mover.JustClosed := False;
+      ActivateKeyed(Mover.Brush.Entity, 'triggerClosed');
+      if Mover.Continuous and not Mover.Disabled and (Mover.Wait >= 0) then
+        Mover.ActivateAt := FTime + Mover.Wait;
+    end;
     if Mover.JustOpened then
     begin
+      ActivateKeyed(Mover.Brush.Entity, 'triggerOpened');
       { idDoor fires its targets each time it is fully open (mc_underground's
         func_door_74 starts the invasion) }
       Mover.JustOpened := False;
@@ -10333,7 +10436,7 @@ begin
     { a shut door closes its area portal (like idDoor) }
     if FMap.Portals <> nil then
       for P in Mover.Portals do
-        FMap.Portals.PortalClosed[P] := Mover.State = dsClosed;
+        FMap.Portals.PortalClosed[P] := (Mover.State = dsClosed) and not Mover.StartOpen;
   end;
   UpdateMountedFlashlight(SecondsPassed);
   Part(0);
@@ -12984,56 +13087,48 @@ end;
 procedure TD3Game.SpawnParticleDeforms;
 var
   D: TD3ParticleDeform;
-  I, Count: Integer;
+  I, Count, Emitting, N: Integer;
   E: TD3MapEntity;
   Rot: TMatrix3;
-  P, N, Fwd, Lft: TVector3;
-  Ax: TD3Axis;
-  K: Integer;
+  Corners: array of TVector3;
   Em: TD3ParticleEmitter;
 begin
-  { R_ParticleDeform: each triangle kept emits the material's particles
-    along its normal (brush entities: placed at spawn, by their origin and
+  { R_ParticleDeform: the surface emits the material's particles along its
+    normals (brush entities: placed at spawn, by their origin and
     rotation) }
   Count := 0;
+  Emitting := 0;
   for D in FMap.ParticleDeforms do
   begin
+    if Length(D.Points) < 3 then
+      Continue;
     E := nil;
     if D.EntityName <> '' then
       E := FindEntity(D.EntityName);
-    for I := 0 to High(D.Points) do
+    Corners := Copy(D.Points);
+    if E <> nil then
     begin
-      P := D.Points[I];
-      N := D.Normals[I];
-      if E <> nil then
-      begin
-        Rot := E.Rotation;
-        P := E.Origin + D3VecMat(P, Rot);
-        N := D3VecMat(N, Rot);
-      end;
-      { R_ParticleDeform: the triangle's normal is the system's up (z) }
-      N := N.Normalize;
-      if Abs(N.Z) < 0.9 then
-        Fwd := TVector3.CrossProduct(N, Vector3(0, 0, 1)).Normalize
-      else
-        Fwd := TVector3.CrossProduct(N, Vector3(0, 1, 0)).Normalize;
-      Lft := TVector3.CrossProduct(N, Fwd);
-      for K := 0 to 2 do
-      begin
-        Ax.Data[0, K] := Fwd.Data[K];
-        Ax.Data[1, K] := Lft.Data[K];
-        Ax.Data[2, K] := N.Data[K];
-      end;
-      Em := AddEmitter(D.Decl, P, Ax, False, 'deform particle ' + D.Decl);
-      if Em <> nil then
-      begin
-        Em.Persistent := True;
-        Inc(Count);
-      end;
+      Rot := E.Rotation;
+      for I := 0 to High(Corners) do
+        Corners[I] := E.Origin + D3VecMat(Corners[I], Rot);
     end;
+    Em := AddEmitter(D.Decl, Corners[0], TMatrix3.Identity, False, 'deform particle ' + D.Decl);
+    if Em = nil then
+      Continue;
+    N := Em.SetSurface(Corners, D.PerTriangle);
+    if N = 0 then
+    begin
+      { too small for a particle }
+      FEmitters.Delete(FEmitters.Count - 1);
+      Continue;
+    end;
+    Em.Persistent := True;
+    Inc(Emitting);
+    Inc(Count, N);
   end;
   if FMap.ParticleDeforms.Count > 0 then
-    WritelnLog('Doom3World', 'Deform particles: %d surfaces, %d emitters', [FMap.ParticleDeforms.Count, Count]);
+    WritelnLog('Doom3World', 'Deform particles: %d surfaces, %d emit (%d particles)',
+      [FMap.ParticleDeforms.Count, Emitting, Count]);
 end;
 
 { A particle system's axis for a triangle's normal (R_ParticleDeform: the
@@ -13061,20 +13156,14 @@ begin
 end;
 
 procedure TD3Game.AddMd5ParticleDeforms(const ME: TD3ModelEntity);
-const
-  { emitters per mesh (Doom 3 emits from every triangle of a particle2
-    mesh; these are spread over them) }
-  MaxPoints = 8;
 var
   Md5: TD3Md5Model;
   Mesh: TD3Md5Mesh;
   SkinDecl: TD3Skin;
   MaterialName, DeclName: String;
   M: TD3Material;
-  Positions: array of TVector3;
-  I, T, Step, W, J, Count: Integer;
-  Bias: Single;
-  A, B, C, N, Center: TVector3;
+  Positions, Corners: array of TVector3;
+  I, T, J, Count: Integer;
   D: TD3Md5DeformEmitter;
   Em: TD3ParticleEmitter;
   Keys: TStringList;
@@ -13098,47 +13187,29 @@ begin
     DeclName := Trim(M.DeformTable);
     if Pos(' ', DeclName) > 0 then
       DeclName := Copy(DeclName, 1, Pos(' ', DeclName) - 1);
+    { the bind pose says how much surface there is }
     SetLength(Positions, Length(Mesh.Verts));
     Md5.SkinMesh(I, Md5.Joints, Positions);
-    Step := Max(1, (Length(Mesh.Tris) div 3 + MaxPoints - 1) div MaxPoints);
-    T := 0;
-    while T < Length(Mesh.Tris) div 3 do
+    SetLength(Corners, Length(Mesh.Tris));
+    for T := 0 to High(Mesh.Tris) do
+      Corners[T] := CgeToD3(Positions[Mesh.Tris[T]]);
+    Em := AddEmitter(DeclName, Corners[0], ParticleDeformAxis(Vector3(0, 0, 1)), False,
+      'deform particle ' + DeclName + ' of ' + ME.Entity.Name);
+    if Em = nil then
+      Continue;
+    if Em.SetSurface(Corners, M.Deform = 'particle2') = 0 then
     begin
-      { CGE coordinates; Doom 3's clockwise front faces }
-      A := Positions[Mesh.Tris[T * 3]];
-      B := Positions[Mesh.Tris[T * 3 + 1]];
-      C := Positions[Mesh.Tris[T * 3 + 2]];
-      Center := (A + B + C) / 3;
-      N := TVector3.CrossProduct(C - A, B - A);
-      { the joint weighing most on the first vertex }
-      J := -1;
-      Bias := -1;
-      for W := Mesh.Verts[Mesh.Tris[T * 3]].StartWeight to
-        Mesh.Verts[Mesh.Tris[T * 3]].StartWeight + Mesh.Verts[Mesh.Tris[T * 3]].WeightCount - 1 do
-        if (W <= High(Mesh.Weights)) and (Mesh.Weights[W].Bias > Bias) and
-           (Mesh.Weights[W].Joint <= High(Md5.Joints)) then
-        begin
-          J := Mesh.Weights[W].Joint;
-          Bias := Mesh.Weights[W].Bias;
-        end;
-      if J >= 0 then
-      begin
-        Em := AddEmitter(DeclName, CgeToD3(Center), ParticleDeformAxis(CgeToD3(N)), False,
-          'deform particle ' + DeclName + ' of ' + ME.Entity.Name);
-        if Em = nil then
-          Exit;
-        Em.Persistent := True;
-        D := TD3Md5DeformEmitter.Create;
-        D.Model := ME;
-        D.Emitter := Em;
-        D.Joint := Md5.Joints[J].Name;
-        D.Offset := Center - D3ToCge(Md5.Joints[J].Position);
-        D.Normal := N;
-        FMd5Deforms.Add(D);
-        Inc(Count);
-      end;
-      Inc(T, Step);
+      { too small for a particle (a helmet's visor) }
+      FEmitters.Delete(FEmitters.Count - 1);
+      Continue;
     end;
+    Em.Persistent := True;
+    D := TD3Md5DeformEmitter.Create;
+    D.Model := ME;
+    D.Emitter := Em;
+    D.MeshIndex := I;
+    FMd5Deforms.Add(D);
+    Inc(Count);
   end;
   { idAI::Spawn: "smokeParticleSystem*" keys, "<particle>-<joint>" (no
     dash: a joint of the particle's name), emitted at the joint every
@@ -13319,7 +13390,8 @@ var
   D: TD3Md5DeformEmitter;
   I, K, C: Integer;
   On: Boolean;
-  Jm, W: TMatrix4;
+  W: TMatrix4;
+  Corners: TD3Vector3Array;
   Pose: TD3JointArray;
   Dir: TVector3;
 begin
@@ -13360,11 +13432,13 @@ begin
       end;
       Continue;
     end;
-    if not ME.Instance.JointTransform(D.Joint, Jm) then
+    { the mesh's triangles where the pose has them }
+    if not ME.Instance.MeshCorners(D.MeshIndex, Corners) then
       Continue;
-    W := ME.Holder.Transform * ME.Instance.Scene.Transform * Jm;
-    D.Emitter.Origin := CgeToD3(W.MultPoint(D.Offset));
-    D.Emitter.Axis := ParticleDeformAxis(CgeToD3(W.MultDirection(D.Normal)));
+    W := ME.Holder.Transform * ME.Instance.Scene.Transform;
+    for C := 0 to High(Corners) do
+      Corners[C] := CgeToD3(W.MultPoint(Corners[C]));
+    D.Emitter.MoveSurface(Corners);
   end;
 end;
 
@@ -14921,27 +14995,26 @@ begin
   end else
   if IsClass('target_fadeentity', 'idTarget_FadeEntity') then
   begin
-    { idTarget_FadeEntity: its targets' color fades to its own _color
-      over fadetime }
+    { idTarget_FadeEntity: its targets' color and alpha (a fog light's
+      distance) fade to its own _color and shaderParm3 over fadetime, from
+      the first one's }
     C := ParseVector3(E.Value('_color'), Vector3(1, 1, 1));
+    Fade.From := EntityColor(E);
+    for T in TargetsOf(E) do
+      if HasEntityColor(T) then
+      begin
+        Fade.From := EntityColor(T);
+        Break;
+      end;
     for T in TargetsOf(E) do
     begin
-      B := FMap.FindBrush(T.Name);
-      L := FMap.FindLight(T.Name);
-      if ((B = nil) or (B.Parms = nil)) and (L < 0) then
+      if not HasEntityColor(T) then
         Continue;
       Fade.EntityName := T.Name;
-      if (B <> nil) and (B.Parms <> nil) then
-        Fade.From := Vector4(B.Parms.Parms[0], B.Parms.Parms[1], B.Parms.Parms[2], B.Parms.Parms[3])
-      else
-        Fade.From := Vector4(FMap.Light(L).Parms.Parms[0], FMap.Light(L).Parms.Parms[1], FMap.Light(L).Parms.Parms[2], 1);
-      Fade.To_ := Vector4(C.X, C.Y, C.Z, Fade.From.W);
+      Fade.To_ := Vector4(C.X, C.Y, C.Z, E.FloatValue('shaderParm3', 1));
       Fade.Start := FTime;
       Fade.Duration := E.FloatValue('fadetime', 0);
-      for I := FEntityFades.Count - 1 downto 0 do
-        if SameText(FEntityFades[I].EntityName, T.Name) then
-          FEntityFades.Delete(I);
-      FEntityFades.Add(Fade);
+      AddEntityFade(Fade);
       WritelnLog('Doom3World', '%s: %s fades to %s in %s s', [E.Name, T.Name, C.ToString,
         FormatFloat('0.#', Fade.Duration)]);
     end;
@@ -15049,6 +15122,9 @@ begin
     for T in TargetsOf(E) do
     begin
       L := FMap.FindLight(T.Name);
+      if (L >= 0) and (FMap.Light(L).Fog >= 0) then
+        FadeFog(T, IsClass('target_lightfadein', 'idTarget_LightFadeIn'), E.FloatValue('fadetime', 0))
+      else
       if L >= 0 then
       begin
         if IsClass('target_lightfadein', 'idTarget_LightFadeIn') then
@@ -15113,29 +15189,89 @@ begin
     Result := False;
 end;
 
+function TD3Game.HasEntityColor(const E: TD3MapEntity): Boolean;
+var
+  B: TD3BrushEntity;
+begin
+  B := FMap.FindBrush(E.Name);
+  Result := ((B <> nil) and (B.Parms <> nil)) or (FMap.FindLight(E.Name) >= 0);
+end;
+
+function TD3Game.EntityColor(const E: TD3MapEntity): TVector4;
+var
+  B: TD3BrushEntity;
+  L: Integer;
+begin
+  { idEntity::GetColor, idLight::GetColor: the shader parms 0..3; a light
+    that is off is black }
+  B := FMap.FindBrush(E.Name);
+  L := FMap.FindLight(E.Name);
+  if (B <> nil) and (B.Parms <> nil) then
+    Result := Vector4(B.Parms.Parms[0], B.Parms.Parms[1], B.Parms.Parms[2], B.Parms.Parms[3])
+  else
+  if L >= 0 then
+  begin
+    Result := Vector4(FMap.Light(L).Parms.Parms[0], FMap.Light(L).Parms.Parms[1],
+      FMap.Light(L).Parms.Parms[2], FMap.Light(L).Parms.Parms[3]);
+    if not FMap.Light(L).StartOn then
+      Result := Vector4(0, 0, 0, Result.W);
+  end else
+    Result := Vector4(1, 1, 1, 1);
+end;
+
+procedure TD3Game.AddEntityFade(const Fade: TD3EntityFade);
+var
+  I: Integer;
+begin
+  for I := FEntityFades.Count - 1 downto 0 do
+    if SameText(FEntityFades[I].EntityName, Fade.EntityName) then
+      FEntityFades.Delete(I);
+  FEntityFades.Add(Fade);
+end;
+
+procedure TD3Game.FadeFog(const E: TD3MapEntity; const FadeIn: Boolean; const Seconds: Single);
+var
+  Fade: TD3EntityFade;
+  C: TVector3;
+  L: Integer;
+begin
+  { idLight::FadeIn and FadeOut on a fog light: to its _color or to black,
+    both with alpha 1, the default distance (500) }
+  L := FMap.FindLight(E.Name);
+  Fade.EntityName := E.Name;
+  Fade.From := EntityColor(E);
+  if FadeIn then
+  begin
+    C := E.VectorValue('_color', Vector3(1, 1, 1));
+    Fade.To_ := Vector4(C.X, C.Y, C.Z, 1);
+    if not FMap.Light(L).StartOn then
+    begin
+      FMap.SetLightParm(L, 0, 0);
+      FMap.SetLightParm(L, 1, 0);
+      FMap.SetLightParm(L, 2, 0);
+      FMap.SetLightOn(L, True);
+    end;
+  end else
+    Fade.To_ := Vector4(0, 0, 0, 1);
+  Fade.Start := FTime;
+  Fade.Duration := Seconds;
+  AddEntityFade(Fade);
+end;
+
 procedure TD3Game.FadeEntityColor(const AName: String; const Color: TVector3; const Seconds: Single);
 var
   Fade: TD3EntityFade;
-  B: TD3BrushEntity;
-  L, I: Integer;
+  E: TD3MapEntity;
 begin
-  B := FMap.FindBrush(AName);
-  L := FMap.FindLight(AName);
-  if (B <> nil) and (B.Parms <> nil) then
-    Fade.From := Vector4(B.Parms.Parms[0], B.Parms.Parms[1], B.Parms.Parms[2], B.Parms.Parms[3])
-  else
-  if L >= 0 then
-    Fade.From := Vector4(FMap.Light(L).Parms.Parms[0], FMap.Light(L).Parms.Parms[1], FMap.Light(L).Parms.Parms[2], 1)
-  else
+  E := FindEntity(AName);
+  if (E = nil) or not HasEntityColor(E) then
     Exit;
   Fade.EntityName := AName;
+  Fade.From := EntityColor(E);
   Fade.To_ := Vector4(Color.X, Color.Y, Color.Z, Fade.From.W);
   Fade.Start := FTime;
   Fade.Duration := Seconds;
-  for I := FEntityFades.Count - 1 downto 0 do
-    if SameText(FEntityFades[I].EntityName, AName) then
-      FEntityFades.Delete(I);
-  FEntityFades.Add(Fade);
+  AddEntityFade(Fade);
 end;
 
 function TD3Speaker.FadeFactor(const Time: Single): Single;
@@ -15605,6 +15741,7 @@ begin
       FMap.SetLightParm(L, 0, Color.X);
       FMap.SetLightParm(L, 1, Color.Y);
       FMap.SetLightParm(L, 2, Color.Z);
+      FMap.SetLightParm(L, 3, Color.W);
     end;
     if F >= 1 then
       FEntityFades.Delete(I);
@@ -17389,12 +17526,72 @@ procedure TD3Game.LockTeam(const Door: TD3Mover; const Value: Boolean);
 var
   M: TD3Mover;
 begin
+  { idDoor::Lock: unlocking sounds (once a team), locking shuts it }
+  if Door.Locked and not Value then
+    PlaySoundAt(Door.Brush.Entity.Value('snd_unlocked'), Door.Brush.Scene.WorldBoundingBox.Center);
   if Door.Team = '' then
     Door.Locked := Value
   else
     for M in FMovers do
       if (M.Kind = mkDoor) and (M.Team = Door.Team) then
         M.Locked := Value;
+  if Value then
+    CloseTeam(Door);
+end;
+
+procedure TD3Game.ActivateKeyed(const E: TD3MapEntity; const Prefix: String);
+var
+  I: Integer;
+  Target: TD3MapEntity;
+begin
+  for I := 0 to E.Pairs.Count - 1 do
+    if SameText(Copy(E.Pairs.Names[I], 1, Length(Prefix)), Prefix) then
+    begin
+      Target := FindEntity(E.Pairs.ValueFromIndex[I]);
+      if Target <> nil then
+        Activate(Target);
+    end;
+end;
+
+procedure TD3Game.ActivateDoor(const Door: TD3Mover);
+var
+  E: TD3MapEntity;
+  Sync, M: TD3Mover;
+  OnlyUnlock: Boolean;
+begin
+  E := Door.Brush.Entity;
+  if Door.Locked then
+  begin
+    SetEntityParm(FindEntity(E.Value('buddy')), 7, 1);
+    OnlyUnlock := Door.LockKind = 2;
+    LockTeam(Door, False);
+    WritelnLog('Doom3World', 'Door %s unlocked%s', [E.Name, Iff(OnlyUnlock, '', ' and opened')]);
+    if OnlyUnlock then
+      Exit;
+  end;
+  { not while the door it is synchronized with is open }
+  Sync := DoorMover(E.Value('syncLock'));
+  if (Sync <> nil) and (Sync.State <> dsClosed) then
+    Exit;
+  { (a func_plat only moves) }
+  if SameText(E.ClassName_, 'func_door') then
+  begin
+    ActivateTargets(E);
+    SetEntityParm(E, 7, 1);
+  end;
+  { idMover_Binary::Use_BinaryMover }
+  if Door.Disabled then
+    Exit;
+  if Door.State in [dsClosed, dsClosing] then
+    OpenTeam(Door)
+  else
+  if (Door.State = dsOpening) or Door.Toggle and (Door.Wait <> -1) then
+    CloseTeam(Door)
+  else
+    { open: it waits again ("wait" -1: for ever) }
+    for M in FMovers do
+      if (M = Door) or (M.Kind = mkDoor) and (Door.Team <> '') and (M.Team = Door.Team) then
+        M.Timer := 0;
 end;
 
 function TD3Game.TransformOf(const AName: String): TCastleTransform;
@@ -18800,6 +18997,9 @@ begin
   if (Light < 0) and SameText(E.ClassName_, 'light') and
      ((N = 'On') or (N = 'Off') or (N = 'fadeOutLight') or (N = 'fadeInLight')) and
      (Decls.Material(E.Value('texture')) <> nil) and (Decls.Material(E.Value('texture')).Spectrum <> 0) then
+  else
+  if (Light >= 0) and (FMap.Light(Light).Fog >= 0) and ((N = 'fadeOutLight') or (N = 'fadeInLight')) then
+    FadeFog(E, N = 'fadeInLight', ArgF(0))
   else
   if (Light >= 0) and (N = 'fadeOutLight') then
     FadeLight(Light, 0, ArgF(0))

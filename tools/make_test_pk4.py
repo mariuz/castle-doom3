@@ -2307,6 +2307,19 @@ def map_text():
          'origin': '-200 -180 150', 'target': 'crate_2', 'shaderParm7': '0', 'toggle': '1'},
         {'classname': 'target_setshadertime', 'name': 'target_setshadertime_1',
          'origin': '-200 -180 160', 'target': 'crate_2'},
+        # fog lights in room B's south: a thick one in a thin one that is off
+        # (black, like Doom 3); the target fades the thick one away
+        {'classname': 'light', 'name': 'fog_1', 'origin': '560 -330 20',
+         'light_radius': '40 40 30', 'texture': 'fogs/test_fog', '_color': '0.5 0.6 0.7',
+         'shaderParm3': '64'},
+        {'classname': 'light', 'name': 'fog_2', 'origin': '560 -330 30',
+         'light_radius': '80 80 60', 'texture': 'fogs/test_fog', '_color': '0.4 0.3 0.2',
+         'shaderParm3': '4000', 'start_off': '1',
+         # upside down: the fog comes in through its bottom
+         'rotation': '-1 0 0 0 1 0 0 0 -1'},
+        {'classname': 'target_fadeentity', 'name': 'target_fadefog_1',
+         'origin': '-200 -180 180', 'target': 'fog_1', 'fadetime': '1',
+         '_color': '0.1 0.2 0.3', 'shaderParm3': '5000'},
         {'classname': 'target_fadeentity', 'name': 'target_fadeentity_1',
          'origin': '-200 -180 170', 'target': 'crate_2', 'fadetime': '1', '_color': '0.2 0.2 1'},
         {'classname': 'target_give', 'name': 'target_give_1', 'origin': '-200 -180 180',
@@ -2526,6 +2539,37 @@ textures/test/decal_hole
 	{
 		blend blend
 		map textures/test/decal_hole.tga
+	}
+}
+
+/* GUI windows' materials (the unit tests): every stage is drawn, the second
+   scrolls and is added */
+gui/test/two_stages
+{
+	{
+		blend blend
+		map textures/test/floor_d.tga
+		colored
+	}
+	{
+		blend add
+		zeroClamp
+		map textures/test/doorlights.tga
+		translate time * 0.5, 0
+		rgb 0.5
+	}
+}
+
+/* a stage weighed by the alpha a "maskcolor" stage wrote */
+gui/test/masked
+{
+	{
+		maskcolor
+		map textures/test/decal_hole.tga
+	}
+	{
+		blend gl_dst_alpha, gl_one
+		map textures/test/floor_d.tga
 	}
 }
 
@@ -3122,6 +3166,16 @@ lights/test_global
 		green	parm1 * global0
 		blue	parm2 * global0
 		zeroClamp
+	}
+}
+
+fogs/test_fog
+{
+	fogLight
+	noShadows
+	{
+		map _fog
+		colored
 	}
 }
 

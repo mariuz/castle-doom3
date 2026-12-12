@@ -19,7 +19,7 @@ unit Doom3Materials;
 interface
 
 uses
-  SysUtils, Classes, CastleVectors, CastleUtils, CastleImages, X3DNodes, Doom3Decls, Doom3Expressions;
+  SysUtils, Classes, CastleVectors, CastleUtils, CastleImages, X3DNodes, Doom3Decls, Doom3Expressions, X3DFields;
 
 type
   { An entity's shader parameters (its _color, shaderParm0..11): the stage
@@ -56,6 +56,20 @@ var
   field changing at runtime). Without a condition the shape itself. }
 function ConditionalShapeNode(const Shape: TShapeNode; const Condition: TD3Expr;
   const Parms: TD3EntityParms): TAbstractChildNode;
+type
+  TD3Vector3Array = array of TVector3;
+
+{ The corners of a quad surface in the order of its outline (Doom 3's
+  R_WindingFromTriangles); False when the triangles aren't a single quad. }
+function D3QuadWinding(const Points: array of TVector3; const Indexes: array of Int32;
+  out Corners: TD3Vector3Array; out Normal: TVector3): Boolean;
+
+{ A "deform flare <size>" surface (R_FlareDeform): the glow around a lamp.
+  The quad itself at full strength, and a border that fades out, size units
+  past its outline as the eye sees it, on the quad's plane; weaker at a
+  grazing angle, nothing from behind. The vertex shader places it. }
+function FlareShapeNode(const Corners: TD3Vector3Array; const Normal: TVector3;
+  const MaterialName: String; const Parms: TD3EntityParms): TShapeNode;
 { The "if" condition of a material's base shape (nil: none), and of its
   overlay stage Index (see OverlayAppearance). }
 function BaseStageCondition(const M: TD3Material): TD3Expr;
@@ -67,6 +81,9 @@ function ConditionalShapeCount: Integer;
   it has a TextureProperties node: CGE then takes the boundary modes from
   it, so turn the repeat off with ClampTexture). }
 function MakeTexture(const Url: String): TImageTextureNode;
+{ Another image for a lit surface's diffuse texture (its effect, which
+  decodes Doom 3 BFG's YCoCg, goes). }
+procedure SetDiffuseImage(const Texture: TImageTextureNode; const Url: String);
 { A texture clamped at its edges (RepeatS / RepeatT off, and the
   TextureProperties' boundary modes when it has them). }
 procedure ClampTexture(const Texture: TImageTextureNode);
@@ -252,14 +269,27 @@ function GuiAppearance(const Url: String): TAppearanceNode;
 
 { Re-evaluate the registered animated appearances at a time (seconds). }
 procedure UpdateAnimatedSurfaces(const Time: Single);
+{ The burn-away stages' alpha test with its threshold a uniform
+  (d3_burn_cutoff): the code is the same for every burning shape, and
+  SharedUniforms lets them share their programs (each shape sends its own
+  value). The appearance's own alpha test stays at a fixed 0.01. }
+function BurnEffect(const App: TAppearanceNode; out Cutoff: TSFFloat): TEffectNode;
+{ A map entity's surface that burns away (TD3Material.BurnStages): the
+  base shape's appearance gets the dissolve image's alpha and a threshold
+  that follows the entity's parameters, the Edge one (the burning edge's
+  stage) only the threshold. Call it after MaterialAppearance /
+  OverlayAppearance. }
+procedure BurnSurface(const App: TAppearanceNode; const M: TD3Material;
+  const Parms: TD3EntityParms; const Edge: Boolean);
+{ Is overlay Index (OverlayAppearance) the burning edge of such a material? }
+function BurnEdgeOverlay(const M: TD3Material; const Index: Integer): Boolean;
 { Forget the registered appearances (when their scenes are freed). }
 procedure ClearAnimatedSurfaces;
 function AnimatedSurfaceCount: Integer;
 
 var
-  { Specular intensity of surfaces without a specular map (Doom 3 uses
-    black; a little sheen helps without real-time shadows). }
-  DefaultSpecular: Single = 0.08;
+  { Specular intensity of surfaces without a specular map (Doom 3: black). }
+  DefaultSpecular: Single = 0;
   { Brightness of the glass stand-in. }
   GlassTint: Single = 0.06;
   { The menu's bump map switch (Doom 3's r_skipBump): lit surfaces built
@@ -278,8 +308,8 @@ var
 implementation
 
 uses
-  Math, Generics.Collections, CastleLog, CastleRenderOptions, CastleTransform, X3DFields,
-  Doom3Images, Doom3Files;
+  Math, Generics.Collections, CastleLog, CastleRenderOptions, CastleTransform,
+  Doom3Images, Doom3Files, CastleBoxes;
 
 var
   { env CD3_SHADOW_RULE=old: surfaces cast unless noShadows (before
@@ -338,6 +368,14 @@ type
     Scroll: array [0..1] of TD3Expr; { owned by the material }
   end;
 
+  { A surface that burns away: its alpha test's threshold (BurnEffect). }
+  TBurnSurface = record
+    Field: TSFFloat;
+    Material: TD3Material; { not owned }
+    Parms: TD3EntityParms;
+    Edge: Boolean;
+  end;
+
   { A "deform expand" / "deform move" effect whose amount changes. }
   TVertexDeformSurface = record
     Field: TSFFloat;
@@ -374,6 +412,7 @@ var
   ConditionalShapes: specialize TList<TConditionalShape>;
   TurbulentSurfaces: specialize TList<TTurbulentSurface>;
   VertexDeformSurfaces: specialize TList<TVertexDeformSurface>;
+  BurnSurfaces: specialize TList<TBurnSurface>;
   ReflectColors: specialize TList<TReflectColor>;
   TubeSurfaces: specialize TList<TTubeSurface>;
   Mirrors: Integer;
@@ -449,6 +488,9 @@ begin
   for I := VertexDeformSurfaces.Count - 1 downto 0 do
     if VertexDeformSurfaces[I].Field.ParentNode = Node then
       VertexDeformSurfaces.Delete(I);
+  for I := BurnSurfaces.Count - 1 downto 0 do
+    if BurnSurfaces[I].Field.ParentNode = Node then
+      BurnSurfaces.Delete(I);
   for I := ReflectColors.Count - 1 downto 0 do
     if ReflectColors[I].Field.ParentNode = Node then
       ReflectColors.Delete(I);
@@ -579,6 +621,7 @@ var
   Ctx, ECtx: TD3ExprContext;
   Visible: Boolean;
   M: TMatrix4;
+  Cutoff: Single;
 begin
   UpdateXrayColors(Time);
   Ctx := SurfaceContext(Time);
@@ -642,11 +685,284 @@ begin
     if FieldShown(VertexDeformSurfaces[I].Field) then
       VertexDeformSurfaces[I].Field.Send(VertexDeformSurfaces[I].Expr.Eval(
         ContextFor(VertexDeformSurfaces[I].Parms, Time)));
+  for I := 0 to BurnSurfaces.Count - 1 do
+    if FieldShown(BurnSurfaces[I].Field) then
+    begin
+      Cutoff := BurnSurfaces[I].Material.BurnCutoff(ContextFor(BurnSurfaces[I].Parms, Time),
+        BurnSurfaces[I].Edge);
+      if Cutoff <> BurnSurfaces[I].Field.Value then
+        BurnSurfaces[I].Field.Send(Cutoff);
+    end;
   { bumpy reflections: the stage color }
   for I := 0 to ReflectColors.Count - 1 do
     if FieldShown(ReflectColors[I].Field) then
       ReflectColors[I].Field.Send(EvalColor(ReflectColors[I].ColorExpr,
         ContextFor(ReflectColors[I].Parms, Time)));
+end;
+
+function D3QuadWinding(const Points: array of TVector3; const Indexes: array of Int32;
+  out Corners: TD3Vector3Array; out Normal: TVector3): Boolean;
+
+  function Same(const A, B: TVector3): Boolean;
+  begin
+    Result := TVector3.Equals(A, B, 0.01);
+  end;
+
+var
+  I, J, Fourth, Edge: Integer;
+  T: array [0..5] of TVector3;
+  Shared: array [0..2] of Boolean;
+begin
+  Result := False;
+  Corners := nil;
+  Normal := TVector3.Zero;
+  if Length(Indexes) <> 6 then
+    Exit;
+  for I := 0 to 5 do
+    T[I] := Points[Indexes[I]];
+  { the second triangle's corner that the first doesn't have }
+  Fourth := -1;
+  for I := 3 to 5 do
+    if not (Same(T[I], T[0]) or Same(T[I], T[1]) or Same(T[I], T[2])) then
+    begin
+      if Fourth >= 0 then
+        Exit;
+      Fourth := I;
+    end;
+  if Fourth < 0 then
+    Exit;
+  { it goes between the two corners both triangles have }
+  Edge := -1;
+  for I := 0 to 2 do
+  begin
+    Shared[I] := False;
+    for J := 3 to 5 do
+      if Same(T[I], T[J]) then
+        Shared[I] := True;
+  end;
+  for I := 0 to 2 do
+    if Shared[I] and Shared[(I + 1) mod 3] then
+      Edge := I;
+  if Edge < 0 then
+    Exit;
+  SetLength(Corners, 4);
+  Corners[0] := T[Edge];
+  Corners[1] := T[Fourth];
+  Corners[2] := T[(Edge + 1) mod 3];
+  Corners[3] := T[(Edge + 2) mod 3];
+  { Doom 3's triangles are clockwise seen from the front }
+  Normal := TVector3.CrossProduct(T[2] - T[0], T[1] - T[0]).Normalize;
+  Result := not Normal.IsZero(0.001);
+end;
+
+const
+  { R_FlareDeform in eye space (the eye is at 0, 0, 0). Every vertex knows
+    its corner (its position), the corners before and after it and which of
+    the border's three directions it goes (-1: the corner itself) }
+  FlareVertexCode =
+    'attribute vec4 d3_flare_prev;' + LineEnding +
+    'attribute vec4 d3_flare_next;' + LineEnding +
+    'attribute vec4 d3_flare_normal;' + LineEnding +
+    'attribute vec4 d3_flare_center;' + LineEnding +
+    'uniform mat4 castle_ModelViewMatrix;' + LineEnding +
+    'varying vec2 d3_flare_color;' + LineEnding +
+    'void PLUG_vertex_eye_space(inout vec4 vertex_eye, inout vec3 normal_eye)' + LineEnding +
+    '{' + LineEnding +
+    '  vec3 p = vertex_eye.xyz;' + LineEnding +
+    '  vec3 n = normalize((castle_ModelViewMatrix * vec4(d3_flare_normal.xyz, 0.0)).xyz);' + LineEnding +
+    '  vec3 center = (castle_ModelViewMatrix * vec4(d3_flare_center.xyz, 1.0)).xyz;' + LineEnding +
+    '  float kind = d3_flare_prev.w;' + LineEnding +
+    '  float dist = -dot(p, n);' + LineEnding +
+    '  d3_flare_color = vec2(kind < -0.5 ? 1.0 : 0.0, clamp(dot(normalize(-center), n) * 8.0, 0.0, 1.0));' + LineEnding +
+    '  if (dist <= 0.0)' + LineEnding +
+    '  {' + LineEnding +
+    '    vertex_eye = vec4(center, 1.0);' + LineEnding +
+    '    d3_flare_color = vec2(0.0);' + LineEnding +
+    '    return;' + LineEnding +
+    '  }' + LineEnding +
+    '  if (kind < -0.5) return;' + LineEnding +
+    '  vec3 to_eye = normalize(p);' + LineEnding +
+    '  vec3 d_next = -normalize(cross(to_eye, normalize((castle_ModelViewMatrix * vec4(d3_flare_next.xyz, 1.0)).xyz)));' + LineEnding +
+    '  vec3 d_prev = normalize(cross(to_eye, normalize((castle_ModelViewMatrix * vec4(d3_flare_prev.xyz, 1.0)).xyz)));' + LineEnding +
+    '  vec3 dir = d_prev;' + LineEnding +
+    '  if (kind > 1.5) dir = d_next; else' + LineEnding +
+    '  if (kind > 0.5) dir = normalize(d_prev + d_next);' + LineEnding +
+    '  vec3 v = p + d3_flare_next.w * dir;' + LineEnding +
+    '  float len = length(v);' + LineEnding +
+    '  float new_len = -dist / dot(v / len, n);' + LineEnding +
+    '  if (new_len > 0.0 && new_len < len) v = v / len * new_len;' + LineEnding +
+    '  vertex_eye = vec4(v, 1.0);' + LineEnding +
+    '}';
+  { the _quadratic image (R_QuadraticImage) across the border }
+  FlareQuadraticCode =
+    'varying vec2 d3_flare_color;' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  float q = min(d3_flare_color.x + 0.03, 1.0);' + LineEnding +
+    '  fragment_color.rgb *= q * q * d3_flare_color.y;' + LineEnding +
+    '}';
+  FlareFadeCode =
+    'varying vec2 d3_flare_color;' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  fragment_color.rgb *= d3_flare_color.y;' + LineEnding +
+    '}';
+
+function FlareShapeNode(const Corners: TD3Vector3Array; const Normal: TVector3;
+  const MaterialName: String; const Parms: TD3EntityParms): TShapeNode;
+const
+  { R_FlareDeform's triangles: 0..3 the corners, 4 + 3 * corner + direction
+    the border }
+  Triangles: array [0..53] of Int32 = (
+    0, 4, 5, 0, 5, 6, 0, 6, 7, 0, 7, 1, 1, 7, 8, 1, 8, 9,
+    15, 4, 0, 15, 0, 3, 3, 0, 1, 3, 1, 2, 2, 1, 9, 2, 9, 10,
+    14, 15, 3, 14, 3, 13, 13, 3, 2, 13, 2, 12, 12, 2, 11, 11, 2, 10);
+
+  function Attribute(const Name: String; const Values: array of TVector4): TFloatVertexAttributeNode;
+  var
+    I, J: Integer;
+  begin
+    Result := TFloatVertexAttributeNode.Create;
+    Result.NameField := Name;
+    Result.NumComponents := 4;
+    for I := 0 to High(Values) do
+      for J := 0 to 3 do
+        Result.FdValue.Items.Add(Values[I].Data[J]);
+  end;
+
+var
+  M: TD3Material;
+  Size, Kind: Single;
+  I, C: Integer;
+  Center: TVector3;
+  Points: array [0..15] of TVector3;
+  UVs: array [0..15] of TVector2;
+  Prev, Next, Normals, Centers: array [0..15] of TVector4;
+  Coord: TCoordinateNode;
+  TexCoord: TTextureCoordinateNode;
+  Geometry: TIndexedTriangleSetNode;
+  Effect: TEffectNode;
+  Vert, Frag: TEffectPartNode;
+  Box: TBox3D;
+begin
+  M := Decls.Material(MaterialName);
+  Size := 0;
+  if M.DeformParms[0] <> nil then
+    Size := M.DeformParms[0].Eval(ContextFor(Parms, 0));
+  Center := (Corners[0] + Corners[1] + Corners[2] + Corners[3]) / 4;
+  Box := TBox3D.Empty;
+  for I := 0 to 15 do
+  begin
+    if I < 4 then
+    begin
+      C := I;
+      Kind := -1;
+      UVs[I] := Vector2(0.5, 0.5);
+    end else
+    begin
+      C := (I - 4) div 3;
+      Kind := (I - 4) mod 3;
+      UVs[I] := Vector2(0, 0.5);
+    end;
+    Points[I] := Corners[C];
+    Prev[I] := Vector4(Corners[(C + 3) mod 4], Kind);
+    Next[I] := Vector4(Corners[(C + 1) mod 4], Size);
+    Normals[I] := Vector4(Normal, 0);
+    Centers[I] := Vector4(Center, 0);
+    Box.Include(Corners[C]);
+  end;
+  Coord := TCoordinateNode.Create;
+  Coord.SetPoint(Points);
+  TexCoord := TTextureCoordinateNode.Create;
+  TexCoord.SetPoint(UVs);
+  Geometry := TIndexedTriangleSetNode.Create;
+  Geometry.Coord := Coord;
+  Geometry.TexCoord := TexCoord;
+  Geometry.SetIndex(Triangles);
+  Geometry.Solid := False;
+  Geometry.SetAttrib([
+    Attribute('d3_flare_prev', Prev), Attribute('d3_flare_next', Next),
+    Attribute('d3_flare_normal', Normals), Attribute('d3_flare_center', Centers)]);
+  Result := TShapeNode.Create;
+  Result.Geometry := Geometry;
+  Result.Appearance := MaterialAppearance(MaterialName, Parms);
+  Result.Appearance.ShadowCaster := False;
+  Result.Collision := scNone;
+  { what the shader can reach, for the culling }
+  Result.BBox := Box.Grow(Max(Size, 0) + 1);
+  Effect := TEffectNode.Create;
+  Effect.Language := slGLSL;
+  Effect.SharedUniforms := True;
+  Vert := TEffectPartNode.Create;
+  Vert.ShaderType := stVertex;
+  Vert.Contents := FlareVertexCode;
+  Frag := TEffectPartNode.Create;
+  Frag.ShaderType := stFragment;
+  if SameText(M.StageImage, '_quadratic') then
+    Frag.Contents := FlareQuadraticCode
+  else
+    Frag.Contents := FlareFadeCode;
+  Effect.SetParts([Vert, Frag]);
+  Result.Appearance.FdEffects.Add(Effect);
+end;
+
+function BurnEffect(const App: TAppearanceNode; out Cutoff: TSFFloat): TEffectNode;
+var
+  Frag: TEffectPartNode;
+begin
+  Result := TEffectNode.Create;
+  Result.Language := slGLSL;
+  Result.SharedUniforms := True;
+  Cutoff := TSFFloat.Create(Result, True, 'd3_burn_cutoff', 0.01);
+  Result.AddCustomField(Cutoff);
+  Frag := TEffectPartNode.Create;
+  Frag.ShaderType := stFragment;
+  Frag.Contents :=
+    'uniform float d3_burn_cutoff;' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  if (fragment_color.a < d3_burn_cutoff)' + LineEnding +
+    '    discard;' + LineEnding +
+    '}' + LineEnding;
+  Result.SetParts([Frag]);
+  { added to the effects the appearance has (e.g. CompressedNormalEffect):
+    sending them again with SetEffects would first clear the field, and that
+    frees the nodes it was their last parent of (an access violation when
+    an imp burned with a compressed normal map) }
+  App.FdEffects.Add(Result);
+  App.FdEffects.Changed;
+end;
+
+function BurnEdgeOverlay(const M: TD3Material; const Index: Integer): Boolean;
+begin
+  Result := (Length(M.BurnStages) > 0) and (Index = 0) and (M.DiffuseImage <> '') and
+    (M.StageImage = M.BurnImage);
+end;
+
+procedure BurnSurface(const App: TAppearanceNode; const M: TD3Material;
+  const Parms: TD3EntityParms; const Edge: Boolean);
+var
+  S: TBurnSurface;
+  Effect: TEffectNode;
+begin
+  if not Edge then
+  begin
+    if not (App.Material is TMaterialNode) or
+       not (TMaterialNode(App.Material).DiffuseTexture is TImageTextureNode) then
+      Exit;
+    SetDiffuseImage(TImageTextureNode(TMaterialNode(App.Material).DiffuseTexture),
+      ImageProgramUrl('castlealphafrom(' + M.DiffuseImage + ',' + M.BurnImage + ')', ikColor));
+  end;
+  { the appearance's own test stays low, the threshold is the uniform }
+  App.AlphaMode := amMask;
+  App.AlphaCutoff := 0.001;
+  Effect := BurnEffect(App, S.Field);
+  S.Material := M;
+  S.Parms := Parms;
+  S.Edge := Edge;
+  S.Field.Value := M.BurnCutoff(ContextFor(Parms, 0), Edge);
+  Effect.AddDestructionNotification({$ifdef FPC}@{$endif} NodeWatcher.NodeDestroyed);
+  BurnSurfaces.Add(S);
 end;
 
 function ConditionalShapeNode(const Shape: TShapeNode; const Condition: TD3Expr;
@@ -710,6 +1026,7 @@ begin
   ConditionalShapes.Clear;
   TurbulentSurfaces.Clear;
   VertexDeformSurfaces.Clear;
+  BurnSurfaces.Clear;
   ReflectColors.Clear;
   TubeSurfaces.Clear;
 end;
@@ -789,6 +1106,33 @@ begin
     Props.AnisotropicDegree := D3Anisotropy;
     Result.TextureProperties := Props;
   end;
+end;
+
+{ A lit surface's diffuse map: Doom 3 BFG's own YCoCg texels, decoded by
+  an effect of the texture, when it has them (BfgYCoCgUrl). }
+function MakeDiffuseTexture(const Url: String): TImageTextureNode;
+var
+  YCoCg: String;
+  Effect: TEffectNode;
+  Part: TEffectPartNode;
+begin
+  YCoCg := BfgYCoCgUrl(Url);
+  if YCoCg = '' then
+    Exit(MakeTexture(Url));
+  Result := MakeTexture(YCoCg);
+  Effect := TEffectNode.Create;
+  Effect.Language := slGLSL;
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := BfgYCoCgDecodeCode;
+  Effect.SetParts([Part]);
+  Result.FdEffects.Add(Effect);
+end;
+
+procedure SetDiffuseImage(const Texture: TImageTextureNode; const Url: String);
+begin
+  Texture.FdEffects.Clear;
+  Texture.SetUrl([Url]);
 end;
 
 procedure ClampTexture(const Texture: TImageTextureNode);
@@ -1775,11 +2119,26 @@ const
     '  fragment_color = vec4(textureCube(d3_refl_cube, refl_world).rgb * d3_refl_color.rgb, 1.0);' + LineEnding +
     '}';
 
+{ The surfaces are lit like Doom 3 BFG's programs do it (its data, not in
+  classic mode), not like the 2004 game's. }
+function BfgPrograms: Boolean;
+begin
+  Result := (D3Fs <> nil) and D3Fs.IsBfg and not D3ClassicMode;
+end;
+
+{ The normal map a reflection stage is perturbed by ('': none). }
+function ReflectionBumpUrl(const M: TD3Material): String;
+begin
+  Result := '';
+  if M.BumpImage <> '' then
+    Result := ImageProgramUrl(M.BumpImage, ikNormal);
+end;
+
 function ReflectionKind(const M: TD3Material): TD3SpecialShape;
 begin
   { a masked one needs the surface's own texture coordinates for the mask,
     so its reflection vector is made in the shader too }
-  if ((M.BumpImage <> '') and (ImageProgramUrl(M.BumpImage, ikNormal) <> '')) or
+  if (ReflectionBumpUrl(M) <> '') or
      ((M.ReflectMaskImage <> '') and (ImageProgramUrl(M.ReflectMaskImage, ikColor) <> '')) then
     Result := ssBumpyReflection
   else
@@ -1826,7 +2185,7 @@ begin
   if ReflectionKind(M) = ssBumpyReflection then
   begin
     VertexPart := nil;
-    if (M.BumpImage = '') or (ImageProgramUrl(M.BumpImage, ikNormal) = '') then
+    if ReflectionBumpUrl(M) = '' then
     begin
       { the texture gives the shape its texture coordinates (for the mask),
         the effect replaces the color }
@@ -1847,7 +2206,7 @@ begin
       Mat.AmbientIntensity := 0;
       Mat.SpecularColor := TVector3.Zero;
       Mat.EmissiveColor := TVector3.Zero;
-      Mat.NormalTexture := MakeTexture(ImageProgramUrl(M.BumpImage, ikNormal));
+      Mat.NormalTexture := MakeTexture(ReflectionBumpUrl(M));
       Result.Material := Mat;
     end;
     Effect := TEffectNode.Create;
@@ -2261,13 +2620,21 @@ var
 begin
   Mat := TMaterialNode.Create;
   Mat.DiffuseColor := Vector3(1, 1, 1);
-  Mat.Shininess := 16 / 128; { Doom 3's specular exponent is 16 }
+  { Doom 3's specular exponent is 16 (R_SpecularTableImage), Doom 3 BFG's
+    10 (interaction.pixel) }
+  if BfgPrograms then
+    Mat.Shininess := 10 / 128
+  else
+    Mat.Shininess := 16 / 128;
   Url := ImageProgramUrl(DiffuseImage, ikColor);
+  if DiffuseImage = D3BlackImage then
+    Mat.DiffuseColor := TVector3.Zero
+  else
   if Url = '' then
     { a missing texture: Doom 3 shows _default, a grey surface is calmer }
     Mat.DiffuseColor := Vector3(0.5, 0.5, 0.5)
   else
-    Mat.DiffuseTexture := MakeTexture(Url);
+    Mat.DiffuseTexture := MakeDiffuseTexture(Url);
   { Doom 3's compressed copy of the normal map (x in the alpha channel,
     no z: an effect decodes it), else the image itself }
   if D3SkipBump then
@@ -2394,6 +2761,7 @@ initialization
   ConditionalShapes := specialize TList<TConditionalShape>.Create;
   TurbulentSurfaces := specialize TList<TTurbulentSurface>.Create;
   VertexDeformSurfaces := specialize TList<TVertexDeformSurface>.Create;
+  BurnSurfaces := specialize TList<TBurnSurface>.Create;
   ReflectColors := specialize TList<TReflectColor>.Create;
   TubeSurfaces := specialize TList<TTubeSurface>.Create;
   NodeWatcher := TNodeWatcher.Create;
@@ -2404,6 +2772,7 @@ finalization
   FreeAndNil(ConditionalShapes);
   FreeAndNil(TurbulentSurfaces);
   FreeAndNil(VertexDeformSurfaces);
+  FreeAndNil(BurnSurfaces);
   FreeAndNil(ReflectColors);
   FreeAndNil(TubeSurfaces);
   FreeAndNil(NodeWatcher);

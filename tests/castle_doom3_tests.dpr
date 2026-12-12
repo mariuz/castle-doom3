@@ -399,7 +399,7 @@ var
   Model: TD3ModelDecl;
   Snd: TD3SoundShader;
 begin
-  CheckEquals(65, Decls.DeclCount(dtMaterial), 'material count');
+  CheckEquals(68, Decls.DeclCount(dtMaterial), 'material count');
   CheckEquals(88, Decls.DeclCount(dtEntityDef), 'entityDef count');
   CheckEquals(8, Decls.DeclCount(dtModel), 'model decl count');
   CheckEquals(6, Decls.DeclCount(dtSkin), 'skin count');
@@ -1271,7 +1271,7 @@ begin
   MapFile := TD3MapFile.Create;
   try
     Check(MapFile.LoadFromVfs('maps/testmap.map'), 'load testmap.map');
-    CheckEquals(125, MapFile.Entities.Count, 'entity count');
+    CheckEquals(128, MapFile.Entities.Count, 'entity count');
     Check(MapFile.WorldSpawn <> nil, 'worldspawn');
     E := MapFile.FindByName('info_player_start_1');
     Check(E <> nil, 'find player start');
@@ -1325,7 +1325,10 @@ var
   Tangents: TVector4List;
   CgeNormals: TVector3List;
   Shape: TShape;
-  Across, Unit_: Boolean;
+  Across, Unit_, Same: Boolean;
+  UVs: TVector2List;
+  TDir: TVector3;
+  A, B, C: Integer;
   Facing: Integer;
   Model: TD3Md5Model;
   Anim: TD3Md5Anim;
@@ -1442,7 +1445,8 @@ begin
     CheckEquals(0, Instance.ShadowHullCount, 'small meshes cast themselves');
     { the skinning's own normals and tangents (CGE would compute them again
       for every pose, slower): one per vertex, unit, outward on the round
-      blob; tangents across the normals, CGE's w 1 }
+      blob, the same for vertexes at one place (Doom 3's dupVerts);
+      tangents across the normals, w -1 where the texture is mirrored }
     Geometry := Instance.MeshShapes[0].Geometry as TIndexedTriangleSetNode;
     Points := (Geometry.Coord as TCoordinateNode).FdPoint.Items;
     Check(Geometry.Normal is TNormalNode, 'md5 meshes have their own normals');
@@ -1465,14 +1469,39 @@ begin
       if Abs(Normals.L[I].Length - 1) > 1e-3 then
         Unit_ := False;
       if (CgeNormals <> nil) and (I < CgeNormals.Count) and
-         (TVector3.DotProduct(Normals.L[I], CgeNormals.L[I].Normalize) > 0.999) then
+         (TVector3.DotProduct(Normals.L[I], CgeNormals.L[I].Normalize) > 0.3) then
         Inc(Facing);
-      if (Abs(TVector3.DotProduct(Tangents.L[I].XYZ, Normals.L[I])) > 1e-3) or (Tangents.L[I].W <> 1) then
+      if (Abs(TVector3.DotProduct(Tangents.L[I].XYZ, Normals.L[I])) > 1e-3) or (Abs(Tangents.L[I].W) <> 1) then
         Across := False;
     end;
     Check(Unit_, 'unit normals');
-    CheckEquals(Points.Count, Facing, 'the normals are CGE''s smooth normals');
-    Check(Across, 'tangents across the normals, w 1');
+    CheckEquals(Points.Count, Facing, 'the normals point out of their faces');
+    Check(Across, 'tangents across the normals');
+    Same := True;
+    for I := 0 to Points.Count - 1 do
+      for J := 0 to I - 1 do
+        if TVector3.Equals(Points.L[I], Points.L[J], 1e-4) and
+           not TVector3.Equals(Normals.L[I], Normals.L[J], 1e-3) then
+          Same := False;
+    Check(Same, 'one normal at each place');
+    { the bitangent, as the shaders make it, goes along the texture }
+    Same := True;
+    UVs := (Geometry.TexCoord as TTextureCoordinateNode).FdPoint.Items;
+    for I := 0 to Geometry.FdIndex.Count div 3 - 1 do
+    begin
+      A := Geometry.FdIndex.Items[I * 3];
+      B := Geometry.FdIndex.Items[I * 3 + 1];
+      C := Geometry.FdIndex.Items[I * 3 + 2];
+      TDir := (Points.L[C] - Points.L[A]) * (UVs.L[B].X - UVs.L[A].X) -
+        (Points.L[B] - Points.L[A]) * (UVs.L[C].X - UVs.L[A].X);
+      if (UVs.L[B].X - UVs.L[A].X) * (UVs.L[C].Y - UVs.L[A].Y) <
+         (UVs.L[C].X - UVs.L[A].X) * (UVs.L[B].Y - UVs.L[A].Y) then
+        TDir := -TDir;
+      if TVector3.DotProduct(TVector3.CrossProduct(Normals.L[A], Tangents.L[A].XYZ) * Tangents.L[A].W,
+         TDir) <= 0 then
+        Same := False;
+    end;
+    Check(Same, 'the bitangents follow the texture');
   finally
     Instance.Free;
   end;
@@ -2013,9 +2042,9 @@ begin
       Check(A.FdEffects[0] <> B.FdEffects[0], 'r_sharedLightEffects 0: an effect each');
       if LightSpecularScaleAvailable then
       begin
-        Check(Pos('PLUG_light_specular_scale',
-          (TEffectNode(B.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) = 0,
-          'an own effect with highlights has no specular plug');
+        Check(Pos('specular_scale *= 1.0 * max(dot(normal_eye, light_dir), 0.0)',
+          (TEffectNode(B.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
+          'an own effect with highlights scales them by the light''s angle');
         SetLightVolume(C, Shared, 2, M, PointProfile, True);
         Check(Pos('specular_scale = 0.0',
           (TEffectNode(C.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,
@@ -2139,15 +2168,15 @@ begin
         Mat.Free;
       end;
 
-      { a second stage with the same image (lights/rotate) is kept for
-        lights, not drawn on surfaces; its condition and zeroClamp }
+      { a second stage with the same image (lights/rotate, the door lock
+        lamps' red and green stages): its condition and zeroClamp }
       Mat := Decls.ParseMaterial('test/inline_light_two',
         '{ map lights/round.tga' + LineEnding + 'colored' + LineEnding + 'rotate time' + LineEnding + '}' + LineEnding +
         '{ if ( parm7 != 0 )' + LineEnding + 'map lights/round.tga' + LineEnding + 'rgb 0.5' + LineEnding +
         'scroll 0.25, 0' + LineEnding + 'zeroClamp' + LineEnding + '}');
       try
-        CheckEquals(0, Length(Mat.ExtraStages), 'the repeated image is no overlay');
-        CheckEquals(1, Length(Mat.RepeatStages), 'the repeated image''s stage kept');
+        CheckEquals(1, Length(Mat.ExtraStages), 'the repeated image''s stage kept');
+        CheckEquals(1, Mat.OverlayCount, 'the repeated image''s stage is drawn on surfaces');
         CheckEquals(2, Mat.LightStageCount, 'two light stages');
         Check(Mat.SecondLightStage <> nil, 'the second light stage');
         if Mat.SecondLightStage <> nil then
@@ -2701,11 +2730,10 @@ var
   begin
     Mat := Decls.Material('lights/test_stages');
     CheckEquals(3, Mat.LightStageCount, 'test_stages: 3 light stages');
-    CheckEquals(1, Length(Mat.RepeatStages), 'test_stages: one stage repeats the first image');
-    CheckEquals(1, Length(Mat.ExtraStages), 'test_stages: one stage has its own image');
-    { the order is the material's: the repeat stage, then the extra one }
-    Check(Mat.LightStage(1) = @Mat.RepeatStages[0], 'stage 1 is the repeat stage');
-    Check(Mat.LightStage(2) = @Mat.ExtraStages[0], 'stage 2 is the extra stage');
+    CheckEquals(2, Length(Mat.ExtraStages), 'test_stages: two later stages');
+    { the order is the material's: the one repeating the first image first }
+    CheckEquals(LowerCase(Mat.StageImage), LowerCase(Mat.LightStageImage(1)), 'stage 1 repeats the first image');
+    Check(Mat.LightStage(2) = @Mat.ExtraStages[1], 'stage 2 is the last one');
     CheckEquals('lights/squarelight1.tga', LowerCase(Mat.LightStageImage(2)), 'stage 2''s image');
     Check(Mat.LightStageZeroClamp(1) and not Mat.LightStageZeroClamp(2), 'the stages'' zeroClamp');
     Ctx := DefaultExprContext;
@@ -3723,6 +3751,10 @@ begin
       Exit;
     Light5On := Map.Light(Light5).StartOn;
     CheckNear(0, Map.Light(I).Parms.Parms[7], 'light_break_1 not broken at the start');
+    { idLight::Event_SetSoundHandles: the light it targets has its sound }
+    Map.SetLightSound(Light5, -1);
+    Game.Update(0.1, Away);
+    CheckNear(Map.Light(I).Parms.Sound, Map.Light(Light5).Parms.Sound, 'a lamp''s sound drives the light it targets');
     Check((Decls.SoundShader('test_breakable') <> nil) and
       (Decls.SoundShader('test_breakable').AltSound = 'test_door'), 'a sound shader''s altSound');
     Game.Activate(Map.Light(I).Entity);
@@ -7622,18 +7654,20 @@ begin
     { activating door_1 opens its team }
     Far := D3ToCge(Vector3(-200, -200, 0)) + Vector3(0, PlayerEyeHeight, 0);
     LightStart := DoorLight.Scene.Translation;
-    { a door fires its targets when it is fully open (idMover_Binary at
-      position 2; mc_underground's invasion starts so) }
+    { a door fires its targets when it is activated (idDoor::Event_Activate)
+      and when it is fully open (idMover_Binary at position 2;
+      mc_underground's invasion starts so) }
     Door1.Brush.Entity.SetValue('target', 'light_trig');
     Game.Activate(Door1.Brush.Entity);
     Activations := Game.ActivationCount;
     Check(Door2.State in [dsOpening, dsOpen], 'activating door_1 opens door_2 (team)');
     Game.Update(0.1, Far);
-    CheckEquals(Activations, Game.ActivationCount, 'no targets fired while the door opens');
+    CheckEquals(Activations + 1, Game.ActivationCount, 'activated: fires its target');
+    CheckNear(1, Door1.Brush.Parms.Parms[7], 'activated: shaderParm7 is 1');
     for I := 2 to 10 do
       Game.Update(0.1, Far);
     Check(Door1.State = dsOpen, 'door_1 open after 1 s');
-    CheckEquals(Activations + 1, Game.ActivationCount, 'door_1 fired its target once, open');
+    CheckEquals(Activations + 2, Game.ActivationCount, 'door_1 fired its target once more, open');
     Door1.Brush.Entity.SetValue('target', '');
 
     { a trigger_relay with "wait" -1 fires once (idTrigger_Multi removes it) }
@@ -7682,6 +7716,59 @@ begin
     finally
       Lock.Free;
     end;
+
+    { idDoor::Event_Activate on a locked door: "locked" 2 only unlocks,
+      1 opens too; its buddy's shaderParm7 turns its lock lamp green }
+    for I := 1 to 50 do
+      Game.Update(0.1, Far);
+    Door1.Brush.Entity.SetValue('buddy', 'door_light_1');
+    Door1.Locked := True;
+    Door2.Locked := True;
+    Door1.LockKind := 2;
+    CheckNear(0, DoorLight.Parms.Parms[7], 'the buddy''s shaderParm7 is 0 at first');
+    Game.Activate(Door1.Brush.Entity);
+    Check(not Door1.Locked and not Door2.Locked, 'locked 2: the activation unlocks the team');
+    Check(Door1.State = dsClosed, 'locked 2: it stays shut');
+    CheckNear(1, DoorLight.Parms.Parms[7], 'the buddy''s shaderParm7 is 1');
+    Check(Pos('parm' + #9 + 'door_light_1' + #9 + '7' + #9 + '1', Game.SaveState('testmap')) > 0,
+      'a save keeps the changed shader parameter');
+    Door1.Brush.Entity.SetValue('buddy', '');
+    Door1.Locked := True;
+    Door2.Locked := True;
+    Door1.LockKind := 1;
+    { "toggle": open until the next activation }
+    Door1.Toggle := True;
+    Door2.Toggle := True;
+    Game.Activate(Door1.Brush.Entity);
+    Check(not Door1.Locked and (Door1.State = dsOpening), 'locked 1: the activation opens it');
+    for I := 1 to 60 do
+      Game.Update(0.1, Far);
+    Check((Door1.State = dsOpen) and (Door2.State = dsOpen), 'toggle: still open after 6 s');
+    Game.Activate(Door1.Brush.Entity);
+    for I := 1 to 10 do
+      Game.Update(0.1, Far);
+    Check((Door1.State = dsClosed) and (Door2.State = dsClosed), 'toggle: shut by the next activation');
+    Door1.Toggle := False;
+    Door2.Toggle := False;
+    { "continuous": opens by itself "wait" after it shut }
+    Door1.Continuous := True;
+    Door1.ActivateAt := Game.Time + 0.5;
+    Game.Update(0.3, Far);
+    Check(Door1.State = dsClosed, 'continuous: waits');
+    Game.Update(0.3, Far);
+    Check(Door1.State = dsOpening, 'continuous: opens by itself');
+    for I := 1 to 48 do
+      Game.Update(0.1, Far);
+    Check((Door1.State = dsClosed) and (Door1.ActivateAt > Game.Time), 'continuous: shut, opens again later');
+    Door1.Continuous := False;
+    { an activation while it is open starts its wait again }
+    Game.Activate(Door1.Brush.Entity);
+    for I := 1 to 30 do
+      Game.Update(0.1, Far);
+    Game.Activate(Door1.Brush.Entity);
+    for I := 1 to 20 do
+      Game.Update(0.1, Far);
+    Check(Door1.State = dsOpen, 'activated while open: waits again');
 
     { "requires": only with the item (by inv_name), "removeItem" takes it }
     for I := 1 to 50 do
@@ -9565,7 +9652,7 @@ begin
     if Map.ParticleDeforms.Count = 1 then
     begin
       CheckEquals('test_steam', Map.ParticleDeforms[0].Decl, 'its particle decl');
-      CheckEquals(2, Length(Map.ParticleDeforms[0].Points), 'its top''s two triangles');
+      CheckEquals(6, Length(Map.ParticleDeforms[0].Points), 'its top''s two triangles');
       if Length(Map.ParticleDeforms[0].Points) > 0 then
         CheckNear(10, Map.ParticleDeforms[0].Points[0].Z, 'on the box''s top (10 high)');
     end;
@@ -11032,7 +11119,15 @@ begin
   TestReflectionMaskAndSky;
   TestNoclipDoorsAndPlayerDef;
   TestMoversAreasAndLights;
-  TestFogSplit;
+  TestFogLights;
+  TestBurnStages;
+  TestSurfaceParticles;
+  TestFlaresAndLitStages;
+  TestDropBackSides;
+  TestMd5MirroredMesh;
+  TestGuiMaterialStages;
+  TestGuiModelWindow;
+  TestCrowdedSurfacesAndClosedLights;
   TestPowerups;
   TestMountedFlashlight;
   TestStaminaSkinsKnockback;

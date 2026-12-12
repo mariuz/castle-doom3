@@ -77,7 +77,23 @@ function CompressedImageName(const AProgram: String): String;
   must decode them (CompressedNormalDecodeCode). }
 function CompressedNormalUrl(const AProgram: String): String;
 
+{ Doom 3 BFG: the d3img: URL of a diffuse map's own texels (Url is its
+  ImageProgramUrl), '' when it isn't a YCoCg one (or has an alpha test
+  version). They are YCoCg: a texture effect must decode them
+  (BfgYCoCgDecodeCode). Encoded again as DXT1 (d3img:/bfgdds/) they get
+  coarse, with green and pink grain up close. Env CD3_BFG_YCOCG=0: '' }
+function BfgYCoCgUrl(const Url: String): String;
+
 const
+  { the fragment shader code of a texture's Effect that decodes it, Doom 3
+    BFG's ConvertYCoCgToRGB }
+  BfgYCoCgDecodeCode =
+    'void PLUG_texture_color(inout vec4 c, const in sampler2D t, const in vec4 at)' + LineEnding +
+    '{' + LineEnding +
+    '  float s = 1.0 / (c.b * 31.875 + 1.0);' + LineEnding +
+    '  vec2 o = (c.rg - vec2(0.50196078)) * s;' + LineEnding +
+    '  c = vec4(clamp(vec3(c.a + o.x - o.y, c.a + o.y, c.a - o.x - o.y), 0.0, 1.0), 1.0);' + LineEnding +
+    '}' + LineEnding;
   { the fragment shader code of an Effect that decodes such a normal map }
   CompressedNormalDecodeCode =
     'void PLUG_bump_mapping_normal(inout vec3 normal_tangent, const in vec4 normal_texel)' + LineEnding +
@@ -304,6 +320,9 @@ var
   { CompressedNormalUrl's answers by program }
   CompressedNormalCache: TStringList;
   CompressedNormalEnv: Integer = -1;
+  { BfgYCoCgUrl's answers by URL (Objects: nil is no) }
+  BfgYCoCgCache: TStringList;
+  BfgYCoCgEnv: Integer = -1;
 
 function BfgProgramName(const AProgram: String): String; forward;
 function IsPlainName(const S: String): Boolean; forward;
@@ -403,6 +422,51 @@ begin
     end;
   end;
   CompressedNormalCache.Add(AProgram + '=' + Result);
+end;
+
+const
+  BfgDdsPrefix = 'd3img:/bfgdds/';
+
+function BfgYCoCgUrl(const Url: String): String;
+var
+  Name, GenPath, CoveragePath: String;
+  I, Face: Integer;
+  Camera: Boolean;
+  Data: TStream;
+  Dds: TMemoryStream;
+begin
+  Result := '';
+  if BfgYCoCgEnv < 0 then
+    BfgYCoCgEnv := Ord(GetEnvironmentVariable('CD3_BFG_YCOCG') <> '0');
+  if (BfgYCoCgEnv = 0) or (Copy(Url, 1, Length(BfgDdsPrefix)) <> BfgDdsPrefix) then
+    Exit;
+  if BfgYCoCgCache = nil then
+  begin
+    BfgYCoCgCache := TStringList.Create;
+    BfgYCoCgCache.Sorted := True;
+    BfgYCoCgCache.CaseSensitive := True;
+  end;
+  I := BfgYCoCgCache.IndexOf(Url);
+  if I < 0 then
+  begin
+    Name := StripExt(Copy(Url, Length(BfgDdsPrefix) + 1, MaxInt));
+    Dds := nil;
+    if D3Fs.BfgImage(Name, GenPath, CoveragePath, Face, Camera) and (Face = 0) and
+       not Camera and (CoveragePath = '') then
+    begin
+      Data := D3Fs.OpenFile(GenPath);
+      if Data <> nil then
+      try
+        Dds := BfgCompressedDds(Data, nil, False, True);
+      finally
+        Data.Free;
+      end;
+    end;
+    I := BfgYCoCgCache.AddObject(Url, TObject(PtrUInt(Ord(Dds <> nil))));
+    Dds.Free;
+  end;
+  if BfgYCoCgCache.Objects[I] <> nil then
+    Result := 'd3img:/bfgycocg/' + Copy(Url, Length(BfgDdsPrefix) + 1, MaxInt);
 end;
 
 { A bump image's compressed copy for CGE: the RXGB file as DXT5 (the same
@@ -1099,8 +1163,9 @@ end;
 
 { Doom 3 BFG: a plain image's .bimage as a compressed DDS with its mipmaps
   when it is DXT (BfgCompressedDds), else its pixels as an uncompressed
-  DDS. }
-function ReadBfgDds(const Base: String; out MimeType: String): TStream;
+  DDS. With YCoCg the diffuse map's own texels (BfgYCoCgUrl checked it). }
+function ReadBfgDds(const Base: String; out MimeType: String;
+  const YCoCg: Boolean = False): TStream;
 var
   GenPath, CoveragePath: String;
   Face: Integer;
@@ -1118,7 +1183,7 @@ begin
         Coverage := D3Fs.OpenFile(CoveragePath);
       if Data <> nil then
       begin
-        Result := BfgCompressedDds(Data, Coverage);
+        Result := BfgCompressedDds(Data, Coverage, False, YCoCg);
         if Result <> nil then
         begin
           Inc(ProfileDdsCount);
@@ -1266,6 +1331,12 @@ begin
   if Copy(Path, 1, 10) = 'normaldds/' then
   begin
     Result := ReadNormalDds(StripExt(Copy(Path, 11, MaxInt)), MimeType);
+    ImageRead(Path, Start);
+    Exit;
+  end;
+  if Copy(Path, 1, 9) = 'bfgycocg/' then
+  begin
+    Result := ReadBfgDds(StripExt(Copy(Path, 10, MaxInt)), MimeType, True);
     ImageRead(Path, Start);
     Exit;
   end;

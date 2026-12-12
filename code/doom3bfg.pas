@@ -109,12 +109,21 @@ function BfgDecodeImage(const Data: TStream; const Face: Integer = 0;
   aren't powers of two. With NormalMap, only a normal map (DXT5 with x in
   alpha and y in green, CFM_NORMAL_DXT5) is taken, the green of every
   block's two colors flipped (y, like our other normal maps; the
-  2004 game's RXGB copies are the same, ReadNormalDds), nil for others. }
+  2004 game's RXGB copies are the same, ReadNormalDds), nil for others.
+  With YCoCg, only a YCoCg diffuse map is taken, as it is: the shader
+  decodes it (BfgYCoCgDecodeCode), like Doom 3 BFG's. }
 function BfgCompressedDds(const Data: TStream; const Coverage: TStream = nil;
-  const NormalMap: Boolean = False): TMemoryStream;
+  const NormalMap: Boolean = False; const YCoCg: Boolean = False): TMemoryStream;
 { An .idwav as a 16 bit PCM WAV file in memory (caller frees), nil when it
   can't be read. }
 function BfgDecodeSound(const Data: TStream): TMemoryStream;
+
+{ Doom 3 draws a lit two sided surface as two one sided ones: the tools
+  added a copy of its vertexes with turned normals and of its triangles
+  with turned winding (R_CreateBackSides). Takes the copy away again, for
+  an engine that draws one surface from both sides and turns the normals
+  itself. Returns whether there was one. }
+function DropBackSides(var S: TBfgSurface): Boolean;
 
 implementation
 
@@ -1027,7 +1036,7 @@ begin
 end;
 
 function BfgCompressedDds(const Data: TStream; const Coverage: TStream;
-  const NormalMap: Boolean): TMemoryStream;
+  const NormalMap, YCoCg: Boolean): TMemoryStream;
 const
   BimageMagic = $0A4D4942;
 var
@@ -1066,6 +1075,11 @@ begin
       if not ((Format = FmtDxt5) and (ColorFormat = CfmNormalDxt5) and not HasCov) then
         Exit;
     end else
+    if YCoCg then
+    begin
+      if not ((Format = FmtDxt5) and (ColorFormat = CfmYCoCgDxt5) and not HasCov) then
+        Exit;
+    end else
     if not (((Format = FmtDxt1) and (ColorFormat = 0) and not HasCov) or
             ((Format = FmtDxt5) and (ColorFormat = 0) and not HasCov) or
             ((Format = FmtDxt5) and (ColorFormat = CfmYCoCgDxt5))) then
@@ -1087,7 +1101,7 @@ begin
             blocks of rows only in heights of whole blocks }
           if ((W and (W - 1)) <> 0) or ((H and (H - 1)) <> 0) or (W < 4) or (H < 4) then
             raise EReadError.Create('Not a power of two');
-          if ColorFormat = CfmYCoCgDxt5 then
+          if (ColorFormat = CfmYCoCgDxt5) and not YCoCg then
           begin
             if HasCov then
               WriteDdsHeader(Result, W, H, NumLevels, ((W + 3) div 4) * ((H + 3) div 4) * 16, 'DXT5')
@@ -1099,7 +1113,7 @@ begin
           else
             WriteDdsHeader(Result, W, H, NumLevels, DataSize, 'DXT5');
         end;
-        if ColorFormat = CfmYCoCgDxt5 then
+        if (ColorFormat = CfmYCoCgDxt5) and not YCoCg then
         begin
           if not DecodeLevel(R.Here, DataSize, Format, W, H, Pixels) then
             raise EReadError.Create('Bad .bimage level');
@@ -1354,6 +1368,43 @@ begin
   W32(Result, DataBytes);
   Result.WriteBuffer(Samples[0], DataBytes);
   Result.Position := 0;
+end;
+
+function DropBackSides(var S: TBfgSurface): Boolean;
+var
+  Half, I, J, Count: Integer;
+  Front: array [0..2] of Boolean;
+begin
+  Result := False;
+  Half := Length(S.Verts) div 2;
+  if (Half < 3) or Odd(Length(S.Verts)) or (Length(S.Indexes) mod 6 <> 0) then
+    Exit;
+  for I := 0 to Half - 1 do
+    if (not TVector3.PerfectlyEquals(S.Verts[I].Position, S.Verts[I + Half].Position)) or
+       (TVector3.DotProduct(S.Verts[I].Normal, S.Verts[I + Half].Normal) > 0) then
+      Exit;
+  Count := 0;
+  for I := 0 to Length(S.Indexes) div 3 - 1 do
+  begin
+    for J := 0 to 2 do
+      Front[J] := S.Indexes[I * 3 + J] < Half;
+    if (Front[0] <> Front[1]) or (Front[0] <> Front[2]) then
+      Exit;
+    if Front[0] then
+      Inc(Count);
+  end;
+  if Count * 6 <> Length(S.Indexes) then
+    Exit;
+  Count := 0;
+  for I := 0 to High(S.Indexes) do
+    if S.Indexes[I] < Half then
+    begin
+      S.Indexes[Count] := S.Indexes[I];
+      Inc(Count);
+    end;
+  SetLength(S.Indexes, Count);
+  SetLength(S.Verts, Half);
+  Result := True;
 end;
 
 end.
