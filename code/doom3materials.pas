@@ -111,13 +111,15 @@ type
   - otherwise a cube map reflection stage: the reflection, added;
   - otherwise a faint additive tint.
   Kind says how to set up the shape (SetupSpecialShape). }
-function GlassAppearance(const MaterialName: String; out Kind: TD3SpecialShape): TAppearanceNode;
+function GlassAppearance(const MaterialName: String; out Kind: TD3SpecialShape;
+  const Parms: TD3EntityParms = nil): TAppearanceNode;
 
 { The reflection stage of a material ("cubeMap ...", "texgen reflect")
   as an additive overlay on the same triangles (DepthMode "lequal"),
   or nil if the material has none (or its cube map images are missing).
   Set up its shape with SetupSpecialShape(ReflectionKind(M)). }
-function ReflectionAppearance(const MaterialName: String): TAppearanceNode;
+function ReflectionAppearance(const MaterialName: String;
+  const Parms: TD3EntityParms = nil): TAppearanceNode;
 { How a material's reflection stage is drawn: perturbed by its bump map
   (ssBumpyReflection, like Doom 3's bumpyEnvironment program, used for every
   "texgen reflect" stage of a material with a bump map) or plain
@@ -1751,9 +1753,34 @@ const
     '  fragment_color = vec4(textureCube(d3_refl_cube, refl_world).rgb * d3_refl_color.rgb, 1.0);' + LineEnding +
     '}';
 
+  { the same for a surface without a bump map, with an unlit material: the
+    normal is passed by this code }
+  PlainReflectionVertexCode =
+    'uniform mat3 castle_NormalMatrix;' + LineEnding +
+    'varying vec3 d3_refl_normal_eye;' + LineEnding +
+    'void PLUG_vertex_object_space(const in vec4 vertex_object, const in vec3 normal_object)' + LineEnding +
+    '{' + LineEnding +
+    '  d3_refl_normal_eye = castle_NormalMatrix * normal_object;' + LineEnding +
+    '}';
+  PlainReflectionCode =
+    'uniform samplerCube d3_refl_cube;' + LineEnding +
+    'uniform vec4 d3_refl_color;' + LineEnding +
+    'varying vec4 castle_vertex_eye;' + LineEnding +
+    'varying vec3 d3_refl_normal_eye;' + LineEnding +
+    'vec3 direction_eye_to_world_space(vec3 direction_eye);' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  vec3 refl_eye = reflect(normalize(vec3(castle_vertex_eye)), normalize(d3_refl_normal_eye));' + LineEnding +
+    '  vec3 refl_world = direction_eye_to_world_space(refl_eye);' + LineEnding +
+    '  fragment_color = vec4(textureCube(d3_refl_cube, refl_world).rgb * d3_refl_color.rgb, 1.0);' + LineEnding +
+    '}';
+
 function ReflectionKind(const M: TD3Material): TD3SpecialShape;
 begin
-  if (M.BumpImage <> '') and (ImageProgramUrl(M.BumpImage, ikNormal) <> '') then
+  { a masked one needs the surface's own texture coordinates for the mask,
+    so its reflection vector is made in the shader too }
+  if ((M.BumpImage <> '') and (ImageProgramUrl(M.BumpImage, ikNormal) <> '')) or
+     ((M.ReflectMaskImage <> '') and (ImageProgramUrl(M.ReflectMaskImage, ikColor) <> '')) then
     Result := ssBumpyReflection
   else
     Result := ssReflection;
@@ -1761,8 +1788,10 @@ end;
 
 { An additive appearance reflecting the material's cube map,
   nil if the cube map images are missing. With a bump map the reflection
-  is perturbed by it per fragment (ReflectionKind). }
-function ReflectionAppearanceCore(const M: TD3Material): TAppearanceNode;
+  is perturbed by it per fragment (ReflectionKind). Its color can be the
+  entity's (Parms: the glass materials' Parm0..2), a maskcolor stage's
+  alpha weighs it (glass showed the whole bright cube map without). }
+function ReflectionAppearanceCore(const M: TD3Material; const Parms: TD3EntityParms): TAppearanceNode;
 var
   Urls: array [0..5] of String;
   Cube: TComposedCubeMapTextureNode;
@@ -1770,8 +1799,9 @@ var
   Mat: TMaterialNode;
   Blend: TBlendModeNode;
   Effect: TEffectNode;
-  Part: TEffectPartNode;
+  Part, VertexPart: TEffectPartNode;
   R: TReflectColor;
+  Masked: Boolean;
 
   function Face(const I: Integer): TImageTextureNode;
   begin
@@ -1791,36 +1821,61 @@ begin
   Cube.Front := Face(4);
   Cube.Back := Face(5);
 
+  Masked := (M.ReflectMaskImage <> '') and (ImageProgramUrl(M.ReflectMaskImage, ikColor) <> '');
   Result := TAppearanceNode.Create;
   if ReflectionKind(M) = ssBumpyReflection then
   begin
-    { a lit material only for CGE's bump mapping (its normal map, the
-      tangents from the surface's texture coordinates); the effect
-      replaces the lit color }
-    Mat := TMaterialNode.Create;
-    Mat.DiffuseColor := TVector3.Zero;
-    Mat.AmbientIntensity := 0;
-    Mat.SpecularColor := TVector3.Zero;
-    Mat.EmissiveColor := TVector3.Zero;
-    Mat.NormalTexture := MakeTexture(ImageProgramUrl(M.BumpImage, ikNormal));
-    Result.Material := Mat;
+    VertexPart := nil;
+    if (M.BumpImage = '') or (ImageProgramUrl(M.BumpImage, ikNormal) = '') then
+    begin
+      { the texture gives the shape its texture coordinates (for the mask),
+        the effect replaces the color }
+      Unlit := TUnlitMaterialNode.Create;
+      Unlit.EmissiveColor := TVector3.Zero;
+      Unlit.EmissiveTexture := MakeTexture(ImageProgramUrl(M.ReflectMaskImage, ikColor));
+      Result.Material := Unlit;
+      VertexPart := TEffectPartNode.Create;
+      VertexPart.ShaderType := stVertex;
+      VertexPart.Contents := PlainReflectionVertexCode;
+    end else
+    begin
+      { a lit material only for CGE's bump mapping (its normal map, the
+        tangents from the surface's texture coordinates); the effect
+        replaces the lit color }
+      Mat := TMaterialNode.Create;
+      Mat.DiffuseColor := TVector3.Zero;
+      Mat.AmbientIntensity := 0;
+      Mat.SpecularColor := TVector3.Zero;
+      Mat.EmissiveColor := TVector3.Zero;
+      Mat.NormalTexture := MakeTexture(ImageProgramUrl(M.BumpImage, ikNormal));
+      Result.Material := Mat;
+    end;
     Effect := TEffectNode.Create;
     Effect.Language := slGLSL;
     Effect.SharedUniforms := True;
     Effect.SetShaderLibraries(['castle-shader:/EyeWorldSpace.glsl']);
     Effect.AddCustomField(TSFNode.Create(Effect, True, 'd3_refl_cube', [TAbstractTextureNode], Cube));
     R.Field := TSFVec4f.Create(Effect, True, 'd3_refl_color',
-      EvalColor(M.ReflectColorExpr, SurfaceContext(0)));
+      EvalColor(M.ReflectColorExpr, ContextFor(Parms, 0)));
     Effect.AddCustomField(R.Field);
     Part := TEffectPartNode.Create;
     Part.ShaderType := stFragment;
-    Part.Contents := BumpyReflectionCode;
-    Effect.SetParts([Part]);
+    if VertexPart <> nil then
+    begin
+      Part.Contents := PlainReflectionCode;
+      Effect.SetParts([VertexPart, Part]);
+    end else
+    begin
+      Part.Contents := BumpyReflectionCode;
+      Effect.SetParts([Part]);
+    end;
     Result.SetEffects([Effect]);
-    if ColorAnimated(M.ReflectColorExpr, nil) then
+    if Masked then
+      AddMaskEffect(Result, M.ReflectMaskImage);
+    if ColorAnimated(M.ReflectColorExpr, Parms) then
     begin
       R.ColorExpr := M.ReflectColorExpr;
-      R.Parms := nil;
+      R.Parms := Parms;
       Effect.AddDestructionNotification({$ifdef FPC}@{$endif} NodeWatcher.NodeDestroyed);
       ReflectColors.Add(R);
     end;
@@ -1830,21 +1885,25 @@ begin
     Result.Material := Unlit;
     Result.Texture := Cube;
     { reflections are added (Doom 3 blends them with gl_one destination) }
-    SetupStage(Result, M.ReflectColorExpr, bmAdd, nil, Unlit);
+    SetupStage(Result, M.ReflectColorExpr, bmAdd, nil, Unlit, Parms);
   end;
   Result.AlphaMode := amBlend;
   Blend := TBlendModeNode.Create;
-  Blend.SrcFactor := bsOne;
+  if Masked then
+    Blend.SrcFactor := bsSrcAlpha
+  else
+    Blend.SrcFactor := bsOne;
   Blend.DestFactor := bdOne;
   Result.BlendMode := Blend;
   Result.ShadowCaster := False;
 end;
 
-function ReflectionAppearance(const MaterialName: String): TAppearanceNode;
+function ReflectionAppearance(const MaterialName: String;
+  const Parms: TD3EntityParms = nil): TAppearanceNode;
 var
   DepthMode: TDepthModeNode;
 begin
-  Result := ReflectionAppearanceCore(Decls.Material(MaterialName));
+  Result := ReflectionAppearanceCore(Decls.Material(MaterialName), Parms);
   if Result = nil then
     Exit;
   { on the same triangles as the surface, see StageDepthMode }
@@ -2145,7 +2204,8 @@ begin
   end;
 end;
 
-function GlassAppearance(const MaterialName: String; out Kind: TD3SpecialShape): TAppearanceNode;
+function GlassAppearance(const MaterialName: String; out Kind: TD3SpecialShape;
+  const Parms: TD3EntityParms = nil): TAppearanceNode;
 var
   M: TD3Material;
   Unlit: TUnlitMaterialNode;
@@ -2157,7 +2217,7 @@ begin
     Kind := ssHaze;
     Exit(HazeAppearance(M));
   end;
-  Result := ReflectionAppearanceCore(M);
+  Result := ReflectionAppearanceCore(M, Parms);
   if Result <> nil then
   begin
     Kind := ReflectionKind(M);

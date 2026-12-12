@@ -13,7 +13,7 @@ uses
   CastleVectors, CastleLog, CastleImages, CastleQuaternions,
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
-  Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes, Doom3DebugDraw,
+  Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes, Doom3DebugDraw, Doom3Scene,
   Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Swf, Doom3SwfMenu, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload,
   CastleProjection;
@@ -3539,7 +3539,7 @@ begin
     Check((Lift <> nil) and (Bar <> nil) and (LightTrig >= 0), 'lift_1, bar_1, light_trig exist');
     if (Game.Script = nil) or (Lift = nil) or (Bar = nil) or (LightTrig < 0) then
       Exit;
-    CheckEquals(60, Game.Script.FunctionCount, 'script functions');
+    CheckEquals(62, Game.Script.FunctionCount, 'script functions');
     CheckNear(4, Lift.Scene.Translation.Y, 'lift starts on the floor');
     Away := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
     { main starts on the first frame: the lift goes up 64 in 2 s (accelerating
@@ -7527,7 +7527,7 @@ begin
   B := TD3BrushEntity.Create;
   M := TD3Mover.Create;
   try
-    B.Scene := TCastleScene.Create(nil);
+    B.Scene := TD3Scene.Create(nil);
     M.Brush := B;
     { cpu's seneca_func_bobbing_13: height 4, speed 4, phase 0.2 }
     M.Kind := mkBobbing;
@@ -10916,6 +10916,7 @@ end;
 {$I test_swf.inc}
 {$I test_installs.inc}
 {$I test_settings.inc}
+{$I test_lookparity.inc}
 
 begin
   if GetEnvironmentVariable('CD3_ROQ_DUMP') <> '' then
@@ -11026,6 +11027,12 @@ begin
   TestSwfMenuSettings;
   TestInstallsAndDemoExtract;
   TestSettings;
+  TestOpenMeshShadows;
+  TestLightBoxes;
+  TestReflectionMaskAndSky;
+  TestNoclipDoorsAndPlayerDef;
+  TestMoversAreasAndLights;
+  TestFogSplit;
   TestPowerups;
   TestMountedFlashlight;
   TestStaminaSkinsKnockback;

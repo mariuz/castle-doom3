@@ -715,6 +715,22 @@ end;
 { The image turned for a cube face: bit 1 flips it left to right, bit 2
   top to bottom, bit 4 transposes it (rows become columns), in that order
   (Doom 3's R_HorizontalFlip, R_VerticalFlip, R_RotatePic). }
+procedure TintImage(const Image: TCastleImage; const Tint: TVector3);
+var
+  X, Y, K: Integer;
+  P: PByteArray;
+begin
+  if not ((Image is TRGBImage) or (Image is TRGBAlphaImage)) then
+    Exit;
+  for Y := 0 to Image.Height - 1 do
+    for X := 0 to Image.Width - 1 do
+    begin
+      P := PByteArray(Image.PixelPtr(X, Y));
+      for K := 0 to 2 do
+        P^[K] := Round(EnsureRange(P^[K] * Tint.Data[K], 0, 255));
+    end;
+end;
+
 function CubeFace(const Image: TCastleImage; const Transform: Integer): TCastleImage;
 var
   X, Y, SX, SY, W, H: Integer;
@@ -750,6 +766,7 @@ var
   Func: String;
   A, B: TCastleImage;
   Scale: Single;
+  Tint: TVector3;
 begin
   Result := nil;
   Func := Lexer.NextStr;
@@ -778,14 +795,26 @@ begin
     if Func = 'castlecubeface' then
     begin
       { (this port's) castlecubeface( transform, image ): a camera cube
-        map's face flipped / transposed for CGE's background (CubeFace) }
+        map's face flipped / transposed for CGE's background (CubeFace),
+        or castlecubeface( transform, image, r, g, b ) times a color }
       Scale := Lexer.ReadFloat;
       Lexer.Check(',');
       A := Evaluate(Lexer, Kind);
+      Tint := Vector3(1, 1, 1);
+      if Lexer.Check(',') then
+      begin
+        Tint.X := Lexer.ReadFloat;
+        Lexer.Check(',');
+        Tint.Y := Lexer.ReadFloat;
+        Lexer.Check(',');
+        Tint.Z := Lexer.ReadFloat;
+      end;
       Lexer.Check(')');
       if A <> nil then
       begin
         Result := CubeFace(A, Round(Scale));
+        if not TVector3.PerfectlyEquals(Tint, Vector3(1, 1, 1)) then
+          TintImage(Result, Tint);
         A.Free;
       end;
     end else

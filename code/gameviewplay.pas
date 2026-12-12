@@ -42,7 +42,10 @@ type
     FadeRect: TCastleRectangleControl;
   private
     FGame: TD3Game;
-    FSky: TCastleBackground;
+    { the map's skies, and the one that shows (Map.VisibleSky) }
+    FSkies: array of TCastleBackground;
+    FSkyMaterials: TStringArray;
+    FSky: Integer;
     FNoclip: Boolean;
     { autotest / demo scripts }
     FDemoCommands: TStringList;
@@ -509,6 +512,7 @@ type
       shader programs it started (InternalParallelShaderCompile). }
     procedure WaitForShaderPrograms;
     procedure SetupSky;
+    procedure UpdateSky;
     procedure PlaceCamera(const FeetPos: TVector3; const YawDeg: Single);
     procedure HandleMessage(const Msg: String);
     procedure HandleFlashlight(const Value: Boolean);
@@ -651,6 +655,10 @@ type
     procedure Render; override;
     procedure RenderOverChildren; override;
   strict private
+    { Doom 3 BFG's g_viewNodalX, g_viewNodalZ: how far the eye is ahead of
+      and over the neck the view turns around }
+    FViewNodalX, FViewNodalZ: Single;
+    function ViewNodalOffset(const Angles: TVector3): TVector3;
     procedure ApplyViewBob;
     procedure RemoveViewBob;
   end;
@@ -677,7 +685,7 @@ function GuiKey(const Gui: TD3Gui; const Event: TInputPressRelease): Boolean;
 implementation
 
 uses
-  Math, TypInfo, Doom3Materials, CastleProjection,
+  Doom3Scene, Math, TypInfo, Doom3Materials, CastleProjection,
   CastleWindow, CastleLog, CastleUtils, CastleStringUtils, CastleRenderOptions,
   CastleInternalRenderer,
   CastleSoundEngine, CastleInternalOpenAL, CastleInternalEFX, CastleGLUtils, CastleGL,
@@ -813,6 +821,8 @@ begin
   MapName := 'testmap';
   FUseReverb := True;
   FEnvProbeScale := 0.5;
+  FViewNodalX := 3;
+  FViewNodalZ := 6;
   FUsePdaGui := True;
   FUseHudGui := True;
   FUseHudGpu := GetEnvironmentVariable('CD3_HUD_GPU') <> '0';
@@ -1690,22 +1700,62 @@ end;
 procedure TViewPlay.SetupSky;
 var
   Urls: TCastleStringArray6;
+  Sky: TCastleBackground;
+  I: Integer;
 begin
-  if not Map.SkyboxUrls(Urls) then
+  MainViewport.Background := nil;
+  for I := 0 to High(FSkies) do
+    FreeAndNil(FSkies[I]);
+  FSkies := nil;
+  FSkyMaterials := Map.SkyMaterials;
+  FSky := -1;
+  SetLength(FSkies, Length(FSkyMaterials));
+  for I := 0 to High(FSkies) do
   begin
-    MainViewport.Background := nil;
-    Exit;
+    if not Map.SkyboxUrls(FSkyMaterials[I], Urls) then
+      Continue;
+    Sky := TCastleBackground.Create(Self);
+    Sky.TexturePositiveX := Urls[0];
+    Sky.TextureNegativeX := Urls[1];
+    Sky.TexturePositiveY := Urls[2];
+    Sky.TextureNegativeY := Urls[3];
+    Sky.TexturePositiveZ := Urls[4];
+    Sky.TextureNegativeZ := Urls[5];
+    FSkies[I] := Sky;
+    if FSky < 0 then
+    begin
+      FSky := I;
+      MainViewport.Background := Sky;
+    end;
+    WritelnLog('GameViewPlay', 'Sky "%s"', [FSkyMaterials[I]]);
   end;
-  if FSky = nil then
-    FSky := TCastleBackground.Create(Self);
-  FSky.TexturePositiveX := Urls[0];
-  FSky.TextureNegativeX := Urls[1];
-  FSky.TexturePositiveY := Urls[2];
-  FSky.TextureNegativeY := Urls[3];
-  FSky.TexturePositiveZ := Urls[4];
-  FSky.TextureNegativeZ := Urls[5];
-  MainViewport.Background := FSky;
-  WritelnLog('GameViewPlay', 'Sky "%s"', [Map.SkyMaterial]);
+end;
+
+procedure TViewPlay.UpdateSky;
+var
+  S: String;
+  I: Integer;
+begin
+  if FSky < 0 then
+    Exit;
+  if Length(FSkies) > 1 then
+  begin
+    S := Map.VisibleSky(FSkyMaterials[FSky]);
+    if (S <> '') and not SameText(S, FSkyMaterials[FSky]) then
+      for I := 0 to High(FSkies) do
+        if SameText(S, FSkyMaterials[I]) and (FSkies[I] <> nil) then
+        begin
+          FSky := I;
+          MainViewport.Background := FSkies[I];
+          WritelnLog('GameViewPlay', 'Sky now "%s"', [S]);
+          Break;
+        end;
+  end;
+  { "texgen wobblesky" (RB_T_RenderShaderPasses' ad hoc transform): hell's
+    skies turn around the vertical axis }
+  if Decls.Material(FSkyMaterials[FSky]).SkyRotateSpeed <> 0 then
+    FSkies[FSky].Rotation := Vector4(0, 1, 0,
+      Decls.Material(FSkyMaterials[FSky]).SkyRotateSpeed * 2 * Pi / 60 * FGame.Time);
 end;
 
 procedure TViewPlay.HandleMessage(const Msg: String);
@@ -2764,9 +2814,21 @@ begin
   end;
 end;
 
+function TViewPlay.ViewNodalOffset(const Angles: TVector3): TVector3;
+var
+  M: TMatrix3;
+begin
+  { idPlayer::GetViewPos of Doom 3 BFG (the 2004 game has none) }
+  if not D3BfgLook or ((FViewNodalX = 0) and (FViewNodalZ = 0)) then
+    Exit(TVector3.Zero);
+  M := AnglesMatrix(Angles);
+  Result := D3ToCge(Vector3(M.Data[0, 0], M.Data[0, 1], M.Data[0, 2]) * FViewNodalX +
+    Vector3(M.Data[2, 0], M.Data[2, 1], M.Data[2, 2] - 1) * FViewNodalZ);
+end;
+
 procedure TViewPlay.ApplyViewBob;
 var
-  Angles, Pos, ViewPos: TVector3;
+  Angles, Pos, ViewPos, Nodal: TVector3;
   D: TVector3;
   M: TMatrix3;
 begin
@@ -2782,7 +2844,10 @@ begin
     Angles := Vector3(-15, Angles.Y, 40)
   else
     Angles := Angles + FGame.ViewBobAngles;
-  Pos := Camera.Translation + FGame.ViewBobOffset;
+  Nodal := TVector3.Zero;
+  if not FGame.PlayerDead and not FGame.ThirdPersonActive then
+    Nodal := ViewNodalOffset(Angles);
+  Pos := Camera.Translation + FGame.ViewBobOffset + Nodal;
   { pm_thirdPerson: behind the player (idPlayer::OffsetThirdPersonView) }
   if FGame.ThirdPersonActive then
   begin
@@ -2792,7 +2857,7 @@ begin
     FGame.ThirdPersonView(Pos, Angles, ViewPos);
     Pos := ViewPos;
   end else
-  if Angles.IsZero(0.0001) and FGame.ViewBobOffset.IsZero then
+  if Angles.IsZero(0.0001) and FGame.ViewBobOffset.IsZero and Nodal.IsZero then
     Exit;
   { a bob that isn't finite would make the whole view black (every shape
     culled): left out, logged once }
@@ -4004,6 +4069,46 @@ begin
     FGame.Fire(Camera.Translation, Camera.Direction);
 end;
 
+function ShapeTextureUrls(const Shape: TShape): String; forward;
+
+{ Console "pickall": every shape whose box the ray crosses within Range,
+  pickable or not (decals, overlays, translucent surfaces: what "pick"
+  looks through), with its scene, whether it is drawn and its textures. }
+procedure LogShapesAlongRay(const T: TCastleTransform; const RayOrigin, RayDirection: TVector3;
+  const Range: Single; var Count: Integer);
+var
+  I: Integer;
+  List: TShapeList;
+  Box: TBox3D;
+  Distance: Single;
+begin
+  if not T.Exists then
+    Exit;
+  if T is TCastleScene then
+  begin
+    List := TCastleScene(T).Shapes.TraverseList(True);
+    for I := 0 to List.Count - 1 do
+    begin
+      Box := List[I].BoundingBox.Transform(T.WorldTransform);
+      if Box.IsEmpty then
+        Continue;
+      if Box.Contains(RayOrigin) then
+        Distance := 0
+      else
+      if not Box.TryRayClosestIntersection(Distance, RayOrigin, RayDirection) then
+        Continue;
+      if Distance > Range then
+        Continue;
+      Inc(Count);
+      WritelnLog('PickAll', '%s (visible %s) box at %.1f, size %s, textures%s',
+        [T.Name, BoolToStr(T.Visible, '1', '0'), Distance, Box.Size.ToString,
+         ShapeTextureUrls(List[I])]);
+    end;
+  end;
+  for I := 0 to T.Count - 1 do
+    LogShapesAlongRay(T.Items[I], RayOrigin, RayDirection, Range, Count);
+end;
+
 { The texture URLs of a shape's appearance (the material's images), for
   console "pick". }
 function ShapeTextureUrls(const Shape: TShape): String;
@@ -4145,7 +4250,7 @@ begin
   begin
     Console.Print('map <name>, maps, noclip, god, notarget, flashlight, kill, health <n>,');
     Console.Print('give [all|weapons|<weapon>|<stat> <amount>], inventory, weapon <slot>, weapnext, weapprev, reload, pm_bob [0|1], hurt <damage def> [amount] [up], pos, setviewpos x y z [yaw], fps, lightscale <f>, decls,');
-    Console.Print('r_useportals [0|1], r_lightvolumes [0|1], r_shadows [0|1], r_md5ShadowTris <n>, r_md5ShadowClosed [0|1], r_prelightShadows [0|1], r_shadowLights <n>, r_useScissor [0|1], r_useDepthBounds [0|1],');
+    Console.Print('r_useportals [0|1], r_lightvolumes [0|1], r_shadows [0|1], r_md5ShadowTris <n>, r_md5ShadowClosed [0|1], r_prelightShadows [0|1], r_openShadows [0|1], r_shadowLights <n>, r_useScissor [0|1], r_useDepthBounds [0|1],');
     Console.Print('r_showLights [0|1|2], g_showTriggers [0|1], g_showCollisionWorld [0|1], g_showCollisionModels [0|1], r_debugLinesFront [0|1], r_debugLinesRange <units>,');
     Console.Print('portals, lights, lightsat, ent <name>, pick, guidump <gui file>, guis, objectives, pda [name], scripts, g_stopTime [0|1],');
     Console.Print('stamina [n], pm_stamina <s>, pm_staminarate <r>, pm_staminathreshold <s>, pm_thirdPerson [0|1], pm_thirdPersonRange / Height / Angle <n>, pm_thirdPersonClip [0|1], pm_thirdPersonDeath [0|1], crouch [0|1], ragdoll [0|1], g_showBrass [0|1],');
@@ -5241,6 +5346,15 @@ begin
       Console.Print('r_prelightShadows ' + BoolToStr(Map.PrelightShadows, '1', '0') +
         ' (lights also cast the shadow volumes precomputed in the .proc file)');
   end else
+  if Cmd = 'r_openshadows' then
+  begin
+    if Args <> '' then
+      D3OpenShadows := Args <> '0';
+    Console.Print('r_openShadows ' + BoolToStr(D3OpenShadows, '1', '0') +
+      ' (models with open edges cast shadows too, like in Doom 3)');
+    WritelnLog('GameViewPlay', 'Open meshes'' shadows %s: %d volumes built, %d triangles drawn since the start',
+      [BoolToStr(D3OpenShadows, '1', '0'), D3OpenVolumesBuilt, D3OpenVolumeTriangles]);
+  end else
   if Cmd = 'r_md5shadowclosed' then
   begin
     if Args <> '' then
@@ -5380,6 +5494,13 @@ begin
     Console.Print(S);
     WritelnLog('Pick', S);
   end else
+  if Cmd = 'pickall' then
+  begin
+    I := 0;
+    LogShapesAlongRay(Map, Camera.Translation, Camera.Direction, StrToFloatDef(Args, 300), I);
+    Console.Print(Format('pickall: %d shapes (see the log)', [I]));
+    WritelnLog('PickAll', '%d shapes along the view ray', [I]);
+  end else
   if Cmd = 'activate' then
   begin
     { as if a trigger targeted it }
@@ -5415,7 +5536,7 @@ begin
   if (Cmd = 'r_showlights') or (Cmd = 'g_showtriggers') or (Cmd = 'g_showcollisionworld') or
      (Cmd = 'g_showcollisionmodels') or (Cmd = 'r_debuglinesfront') or (Cmd = 'r_debuglinesrange') then
   begin
-    { debug views of lights and physics (Doom3DebugDraw): colored lines }
+    { debug views of lights and physics (Doom3Scene, Doom3DebugDraw): colored lines }
     EnsureDebugDraw;
     if Cmd = 'r_showlights' then
     begin
@@ -5688,6 +5809,14 @@ begin
       end;
     end;
   end else
+  if (Cmd = 'g_viewnodalx') or (Cmd = 'g_viewnodalz') then
+  begin
+    if Cmd = 'g_viewnodalx' then
+      FViewNodalX := StrToFloatDef(Args, FViewNodalX)
+    else
+      FViewNodalZ := StrToFloatDef(Args, FViewNodalZ);
+    Console.Print(Format('g_viewNodalX %.1f, g_viewNodalZ %.1f (Doom 3 BFG data)', [FViewNodalX, FViewNodalZ]));
+  end else
   if Cmd = 'lights' then
   begin
     for I := 0 to Map.LightCount - 1 do
@@ -5768,6 +5897,17 @@ begin
        Map.Portals.PortalCount]));
     WritelnLog('Portals', 'area %d, %d of %d areas visible',
       [Map.AreaAt(Camera.Translation), Map.VisibleAreaCount, Map.AreaCount]);
+    { the eye area's portals: where each leads, closed or not, and whether
+      the area behind it is drawn }
+    for I := 0 to Map.Portals.PortalCount - 1 do
+      if (Map.Portals.PortalArea(I, 0) = Map.AreaAt(Camera.Translation)) or
+         (Map.Portals.PortalArea(I, 1) = Map.AreaAt(Camera.Translation)) then
+        WritelnLog('Portals', 'portal %d: areas %d and %d, at %s%s; the other area %s',
+          [I, Map.Portals.PortalArea(I, 0), Map.Portals.PortalArea(I, 1),
+           CgeToD3(Map.Portals.PortalCenter(I)).ToString,
+           Iff(Map.Portals.PortalClosed[I], ', closed', ''),
+           Iff(Map.Portals.AreaVisible[Map.Portals.PortalArea(I, 0) + Map.Portals.PortalArea(I, 1) -
+             Map.AreaAt(Camera.Translation)], 'visible', 'not visible')]);
   end else
   if Cmd = 'fps' then
     LabelFps.Exists := not LabelFps.Exists
@@ -8799,7 +8939,12 @@ begin
   if FGame.Skipping then
     RunSkippedCinematic;
   PartTimer := Timer;
+  { what the eye that is drawn from sees (with the bob and Doom 3 BFG's
+    neck: in a doorway it can be past the door's portal) }
+  ApplyViewBob;
   Map.UpdateVisibility(Camera);
+  RemoveViewBob;
+  UpdateSky;
   UpdatePortalSky;
   UpdateDebugDraw;
   FPartVisibility := TimerSeconds(Timer, PartTimer);
