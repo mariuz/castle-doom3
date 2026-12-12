@@ -105,7 +105,8 @@ if ($Route) {
     $Move = @("O:route_walk 1")
     if (-not $PSBoundParameters.ContainsKey('Speed')) { $Speed = 220 }
   }
-  $Steps = @("W:3", "O:skipcinematic", "W:2", "O:god") + $Move + $Setup + @("O:route all", "R:$Speed $ShotEvery", "W:3", "O:endlevel", "W:25", "S", "Q")
+  # the flight crosses walls, where the game draws every area like Doom 3: slow, not what is measured
+  $Steps = @("W:3", "O:skipcinematic", "W:2", "O:god") + $Move + $Setup + @("O:r_outsideAllAreas 0") + @("O:route all", "R:$Speed $ShotEvery", "W:3", "O:endlevel", "W:25", "S", "Q")
   if ($Fight) {
     $FightMode = if ($Hunt) { 2 } else { 1 }
     $Steps = @("W:3", "O:skipcinematic", "W:2") + $Move + $Setup + @("O:fight $FightMode", "O:route all", "R:$Speed $ShotEvery", "W:3", "O:endlevel", "W:25", "S", "Q")
