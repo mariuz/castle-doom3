@@ -382,7 +382,9 @@ Shot again (`chocolate_fix16`) at the same views: median luma difference 10% -> 
 
 What changed: mirrored bumps, md5 seams, crowded surfaces, lights behind closed doors, Doom 3 BFG's YCoCg diffuse maps and highlights, fog lights as lights, lamps' flares, every material stage, doors' keys and lamps, the panels' animated materials. Found by this run and fixed after it: a fog light turned upside down (phobos3's light_52651, views 7 and 11; also erebus1 and erebus2 have one) fades in over its bottom.
 
-Not differences of this port, shot several times to make sure: admin's 1, comm1's 5, enpro's 1 (a burst of steam), mars_city2's 11, phobos1's 15 and 17, phobos2's 2 (`lights/square_strobe`: one frame in twelve), caverns1's 22 (a swinging lamp) flicker or move and match in another moment. hellhole's 6 is an eye outside the level (the reference shows what the last view left in its frame buffer, dhewm3 black). mars_city1's 5: the script's intro switches the room's lights on, the reference was taken before. le_enpro1's 11 to 13 are white flashes in the reference, recycling1's 9 steam.
+Not differences of this port, shot several times to make sure: admin's 1, comm1's 5, enpro's 1 (a burst of steam), mars_city2's 11, phobos1's 15 and 17, phobos2's 2 (`lights/square_strobe`: one frame in twelve), caverns1's 22 (a swinging lamp) flicker or move and match in another moment. hellhole's 6 is an eye outside the level (the reference shows what the last view left in its frame buffer, dhewm3 black). mars_city1's 5: the script's intro switches the room's lights on, the reference was taken before. le_enpro1's 11 to 13 are white flashes in the reference, recycling1's 9 steam. comm1's 8 is a machine in another part of its swing, its 19 an indoor wall the reference draws over the sky; cpuboss's 13 and commoutside's 12 pulse.
+
+Eight of the maps after the fog at the eye and the lamps' sounds (`chocolate_fix17`): 21 views better by over 0.5, 2 worse (admin's 11 flickers, hellhole's 5); median luma difference 5%, recycling1 11% -> 4%, recycling2 18% -> 6%; erebus3's fogged pixels are within one step of 255 of the reference's.
 
 ## What differs
 
