@@ -1813,7 +1813,10 @@ var
     Geometry.Solid := not M.TwoSided and not Tube;
     { stages with "vertexColor" are modulated by the model's vertex colors }
     if S.HasColors and StageUsesVertexColors(M, Overlay, Inverse) then
+    begin
       Geometry.Color := VertexColorNode(S.Colors, Inverse);
+      AddVertexColorSpecular(App);
+    end;
     Result := TShapeNode.Create;
     Result.Geometry := Geometry;
     Result.Appearance := App;

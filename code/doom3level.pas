@@ -1736,7 +1736,10 @@ var
     if ((Overlay >= -1) or (Overlay = LayerTwoOverlay)) and
        (Length(Surf.Colors) = Length(Surf.Vertexes)) and
        StageUsesVertexColors(M, Overlay, Inverse) then
+    begin
       (Result.Geometry as TIndexedTriangleSetNode).Color := VertexColorNode(Surf.Colors, Inverse);
+      AddVertexColorSpecular(App);
+    end;
     if Tube then
       RegisterTubeSurface(TCoordinateNode((Result.Geometry as TIndexedTriangleSetNode).Coord),
         Coords, Indexes);
