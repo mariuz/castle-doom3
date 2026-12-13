@@ -1796,9 +1796,15 @@ begin
       V.Compute(EyeA, 0, ViewPlanes(EyeA, Vector3(1, 0, 0)));
       CheckEquals(2, V.FlowCalls, 'the flow does not come back through the doorway');
       V.UseSides := False;
+      { (without Doom 3's portal stack, which stops it on its own) }
+      V.UseStack := False;
       V.Compute(EyeA, 0, ViewPlanes(EyeA, Vector3(1, 0, 0)));
       CheckEquals(2, V.VisibleCount, 'the flow through every portal sees the same');
       Check(V.FlowCalls > 2, 'the flow through every portal comes back');
+      V.UseStack := True;
+      V.Compute(EyeA, 0, ViewPlanes(EyeA, Vector3(1, 0, 0)));
+      CheckEquals(2, V.VisibleCount, 'with the portal stack the same areas');
+      CheckEquals(2, V.FlowCalls, 'with the portal stack it never comes back');
       V.UseSides := True;
       { all around (the dormancy set): the eye in CGE coordinates }
       Around := nil;
@@ -2789,7 +2795,7 @@ begin
     Map.SpawnModels := False;
     Check(Map.LoadMap('testmap'), 'load testmap for shadow lights');
     P := D3ToCge(Vector3(-160, -160, 40));
-    CheckEquals(4, Map.ShadowLightsMax, 'four shadow lights by default');
+    CheckEquals(8, Map.ShadowLightsMax, 'eight shadow lights by default');
     Map.ShadowLightsMax := 1;
     Map.UpdateShadowLight(P);
     CheckEquals(1, Length(Map.ShadowLights), 'one shadow light');
@@ -3633,6 +3639,7 @@ var
   Blob: TD3ModelEntity;
   Light5: Integer;
   Light5On: Boolean;
+  FullColor: TVector3;
   Walk: Single;
 begin
   Anim := TD3CameraAnim.Create;
@@ -3761,12 +3768,19 @@ begin
     Game.Update(0.1, Away);
     CheckNear(1, Map.Light(I).Parms.Parms[7], 'a break light breaks on its first toggle (parm7 1)');
     Check(Map.Light(I).StartOn, 'a broken light stays on');
+    FullColor := Map.Light(I).Color;
     Check(Map.Light(Light5).StartOn <> Light5On, 'breaking fires its targets (light_trig)');
     Light5On := Map.Light(Light5).StartOn;
     Game.Activate(Map.Light(I).Entity);
     Game.Update(0.1, Away);
-    Check(not Map.Light(I).StartOn, 'the next toggle switches it off');
+    Check(Map.Light(I).StartOn and (Map.Light(I).Level = 1), 'the next toggle dims it to level 1 of 2');
+    CheckNear(FullColor.Z / 2, Map.Light(I).Color.Z, 'half as bright');
     Check(Map.Light(Light5).StartOn = Light5On, 'and fires no targets');
+    Game.Activate(Map.Light(I).Entity);
+    Check(not Map.Light(I).StartOn, 'the last level switches it off');
+    Game.Activate(Map.Light(I).Entity);
+    Check(Map.Light(I).StartOn and (Map.Light(I).Level = 2), 'then on again');
+    CheckNear(FullColor.Z, Map.Light(I).Color.Z, 'at its full level');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
@@ -11124,6 +11138,9 @@ begin
   TestSurfaceParticles;
   TestFlaresAndLitStages;
   TestDropBackSides;
+  TestDropModelBackSides;
+  TestStaticModelNormals;
+  TestNoSelfShadow;
   TestMd5MirroredMesh;
   TestGuiMaterialStages;
   TestGuiModelWindow;

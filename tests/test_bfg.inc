@@ -728,7 +728,9 @@ begin
   W.LitWord(7);
   for I := 0 to 13 do
     W.LitWord(Word(Coefs[I]));
-  W.BigInt(0); { amplitude }
+  W.BigInt(2); { amplitude: 60 a second }
+  W.Bool(True);
+  W.Bool(False);
   W.BigInt(Length(Blocks));
   W.BigInt(1);
   W.BigInt(NumSamples);
@@ -996,7 +998,16 @@ begin
       FreeAndNil(Img);
     end;
 
-    { a sound }
+    { a sound: its amplitudes (the table that drives the lights) }
+    Stream := Fs.OpenGenerated('sound/test/bfgtone.wav');
+    try
+      Bytes := nil;
+      if Stream <> nil then
+        Bytes := BfgSoundAmplitude(Stream);
+      Check((Length(Bytes) = 2) and (Bytes[0] = 1) and (Bytes[1] = 0), 'an .idwav''s amplitudes');
+    finally
+      FreeAndNil(Stream);
+    end;
     Stream := Fs.OpenFile('sound/test/bfgtone.wav');
     try
       Check((Stream <> nil) and (Stream.Size = 44 + 16 * 2), 'an ADPCM .idwav reads as a PCM .wav');

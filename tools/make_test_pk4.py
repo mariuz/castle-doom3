@@ -2177,9 +2177,10 @@ def map_text():
         {'classname': 'light', 'name': 'light_trig', 'origin': '840 300 180',
          'light_radius': '180 180 160', '_color': '1 0.2 0.2', 'start_off': '1'},
         # "break": the first toggle breaks it (idLight::BecomeBroken: parm7
-        # 1, its sound's altSound, its targets fired), the later ones toggle
+        # 1, its sound's altSound, its targets fired), the later ones
+        # dim it by one of its "levels", then switch it off
         {'classname': 'light', 'name': 'light_break_1', 'origin': '760 -60 150',
-         'light_radius': '96 96 96', '_color': '0.8 0.8 1', 'break': '1',
+         'light_radius': '96 96 96', '_color': '0.8 0.8 1', 'break': '1', 'levels': '2',
          's_shader': 'test_breakable', 'target': 'light_trig'},
         # waits until activated, then throws homing balls (create_missile /
         # launch_missile frame commands and the attackMissile event)
@@ -2930,6 +2931,7 @@ models/mapobjects/test/barrel
 
 models/test/blob
 {
+	noSelfShadow
 	diffusemap	models/test/blob_d.tga
 	bumpmap		heightmap(models/test/blob_bmp.tga, 4)
 	specularmap	makeIntensity(models/test/blob_d.tga)

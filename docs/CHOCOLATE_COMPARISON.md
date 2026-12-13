@@ -386,6 +386,65 @@ Not differences of this port, shot several times to make sure: admin's 1, comm1'
 
 Eight of the maps after the fog at the eye and the lamps' sounds (`chocolate_fix17`): 21 views better by over 0.5, 2 worse (admin's 11 flickers, hellhole's 5); median luma difference 5%, recycling1 11% -> 4%, recycling2 18% -> 6%; erebus3's fogged pixels are within one step of 255 of the reference's.
 
+## After light levels, normals and stage colors (2026-12-13)
+
+Shot again (`chocolate_fix21`) at the same views: median luma difference 7% -> 5%, views within 15% of the luma 508 -> 550, median image difference 1.4 -> 1.1, views under an image difference of 5 663 -> 673 of 720. Then with eight shadow lights chosen by the view, `noSelfShadow` and lamps' glow following their light (`chocolate_fix22`, the table below): 4%, 556, 1.0, 675 (60 views closer, 21 further off, all of those flicker: shot 10 times, each has shots as close as before).
+
+| Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| admin | 14 | 24.0 | 26.2 | 4% | 12 | 1.2 | 13 | 0 |
+| alphalabs1 | 15 | 15.3 | 13.9 | 3% | 12 | 0.9 | 14 | 3 |
+| alphalabs2 | 12 | 11.6 | 11.2 | 2% | 11 | 0.6 | 12 | 3 |
+| alphalabs3 | 8 | 18.6 | 17.8 | 2% | 7 | 0.8 | 8 | 3 |
+| alphalabs4 | 21 | 21.9 | 22.3 | 3% | 18 | 0.9 | 19 | 1 |
+| caverns1 | 19 | 21.1 | 21.0 | 2% | 18 | 0.5 | 19 | 4 |
+| caverns2 | 8 | 11.4 | 13.0 | 3% | 7 | 0.2 | 7 | 2 |
+| comm1 | 19 | 18.7 | 14.7 | 23% | 7 | 2.1 | 14 | 1 |
+| commoutside | 26 | 15.2 | 16.9 | 6% | 20 | 1.3 | 25 | 4 |
+| cpu | 13 | 19.6 | 9.1 | 10% | 7 | 1.5 | 11 | 2 |
+| cpuboss | 13 | 24.8 | 24.5 | 4% | 12 | 1.4 | 13 | 3 |
+| delta1 | 26 | 17.0 | 17.9 | 5% | 18 | 1.4 | 26 | 2 |
+| delta2a | 14 | 19.9 | 21.2 | 13% | 7 | 1.9 | 13 | 2 |
+| delta2b | 17 | 16.2 | 15.2 | 3% | 15 | 0.9 | 17 | 3 |
+| delta3 | 16 | 24.6 | 25.4 | 3% | 15 | 1.0 | 16 | 1 |
+| delta4 | 2 | 13.9 | 15.2 | 4% | 2 | 0.8 | 2 | 1 |
+| delta5 | 4 | 14.0 | 14.4 | 3% | 4 | 0.7 | 4 | 3 |
+| deltax | 3 | 12.2 | 20.6 | 20% | 1 | 2.2 | 2 | 4 |
+| enpro | 17 | 19.9 | 19.7 | 4% | 16 | 0.8 | 16 | 1 |
+| erebus1 | 6 | 4.7 | 4.7 | 2% | 6 | 0.2 | 6 | 4 |
+| erebus2 | 13 | 4.9 | 6.6 | 10% | 10 | 0.5 | 13 | 0 |
+| erebus3 | 12 | 23.9 | 25.9 | 3% | 11 | 1.3 | 11 | 4 |
+| erebus4 | 10 | 32.7 | 34.6 | 4% | 8 | 1.9 | 10 | 1 |
+| erebus5 | 17 | 25.3 | 23.7 | 6% | 13 | 1.2 | 16 | 2 |
+| erebus6 | 11 | 12.9 | 12.1 | 7% | 8 | 0.6 | 11 | 3 |
+| hell1 | 30 | 11.3 | 11.3 | 3% | 25 | 0.5 | 29 | 5 |
+| hell | 19 | 13.6 | 12.8 | 8% | 12 | 1.4 | 19 | 2 |
+| hellhole | 6 | 13.0 | 17.6 | 8% | 4 | 0.5 | 5 | 5 |
+| le_enpro1 | 22 | 21.7 | 19.4 | 23% | 10 | 1.9 | 15 | 0 |
+| le_enpro2 | 18 | 8.4 | 12.4 | 5% | 13 | 0.6 | 16 | 0 |
+| le_exis1 | 11 | 31.3 | 31.9 | 5% | 9 | 1.4 | 11 | 0 |
+| le_exis2 | 12 | 26.0 | 26.4 | 6% | 11 | 1.2 | 12 | 1 |
+| le_hell | 24 | 16.4 | 16.9 | 4% | 21 | 0.6 | 23 | 7 |
+| le_hell_post | 20 | 20.3 | 24.3 | 7% | 13 | 1.5 | 18 | 4 |
+| le_underground2 | 19 | 16.9 | 16.7 | 4% | 19 | 0.7 | 19 | 0 |
+| le_underground | 10 | 15.4 | 15.8 | 6% | 8 | 1.0 | 10 | 1 |
+| mars_city1 | 5 | 25.2 | 27.2 | 8% | 3 | 1.4 | 4 | 2 |
+| mars_city2 | 14 | 32.8 | 32.8 | 4% | 12 | 1.4 | 13 | 2 |
+| mc_underground | 22 | 19.1 | 18.9 | 4% | 16 | 1.6 | 20 | 1 |
+| monorail | 26 | 17.1 | 16.8 | 4% | 21 | 0.6 | 25 | 9 |
+| phobos1 | 22 | 14.8 | 17.2 | 15% | 11 | 1.4 | 20 | 1 |
+| phobos2 | 19 | 22.6 | 28.2 | 5% | 15 | 1.3 | 17 | 2 |
+| phobos3 | 21 | 22.0 | 15.4 | 7% | 15 | 1.5 | 20 | 2 |
+| phobos4 | 11 | 4.4 | 6.1 | 18% | 5 | 0.8 | 11 | 0 |
+| recycling1 | 20 | 18.5 | 19.4 | 3% | 18 | 0.5 | 18 | 3 |
+| recycling2 | 18 | 13.6 | 13.2 | 4% | 17 | 0.5 | 18 | 2 |
+| site3 | 15 | 22.6 | 22.1 | 5% | 13 | 1.3 | 14 | 1 |
+| **all** | 720 | | | 4% | 556 | 1.0 | 675 | 107 |
+
+What changed: eight shadow lights chosen by the view (phobos1's 9 and delta1's 11 had lamps whose shadows were missing), `noSelfShadow` materials (characters, lamp grates), a lamp's glow with its light's shader (phobos1's 9: the vent lamp's flare stayed lit while its light strobed off), lit stages' colors (`rgb .5`: cpuboss' walls were twice as bright), models' own normals, the loudness of Doom 3 BFG's own sounds for flickering lamps (delta2a), two sided models lit once (recycling2's lift fence), precomputed shadow volumes as they are, one level per light for its lamp and its room.
+
+Views still over an image difference of 5 or 15% of the luma, each shot 10 times about 0.4 s apart (`partcheck`'s flicker script): nearly all have shots as close as Chocolate DOOM-3-BFG's, which is one shot of a flickering, strobing or pulsing light (phobos2's 2: `lights/square_strobe` is on a quarter of the time, 6 times a second; cpu's 2 pulses). Steady differences left: highlights up close (erebus5's 5, a panel 103 here against 84; mc_underground's 22, 56 against 39), and the views explained in the sections above (cutscenes in the reference, our eye in a wall, a different state of the level).
+
 ## What differs
 
 - **The view's state**: our route takes its screenshots mid-game (doors it opened, lights a trigger switched, a damage tint, monsters), Chocolate DOOM-3-BFG a fresh load seconds after the map starts. Most of the image differences over 5 are views where something else is open, on or alive. Comparing fresh loads (our port at Chocolate DOOM-3-BFG's views, `setviewpos`, eye height minus 68) removes most of it.

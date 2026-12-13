@@ -100,6 +100,13 @@ type
     StageColor: TVector4;
     AlphaTest: Single;
     Translucent, TwoSided, NonSolid, NoShadows, PlayerClip, MonsterClip: Boolean;
+    { "noSelfShadow": the shadows of surfaces with it don't darken surfaces
+      with it, only the others (characters, weapons, many models) }
+    NoSelfShadow: Boolean;
+    { a "renderbump" line: models' own normals are ignored, smooth ones are
+      made; "unsmoothedTangents": a vertex has the normal of its largest
+      triangle (TD3StaticSurface.ComputeNormals) }
+    RenderBump, UnsmoothedTangents: Boolean;
     { Doom 3's surface type (idMaterial::GetSurfaceType, the keywords
       metal, stone, flesh, wood, cardboard, liquid, glass, plastic,
       ricochet, surftype10..15); '' none. It picks a hit's effects:
@@ -249,6 +256,10 @@ type
     Diffuse2Image, Bump2Image, Specular2Image: String;
     Diffuse2TexOps: TD3TexOps;
     Diffuse2VertexColor, Diffuse2InverseVertexColor: Boolean;
+    { the colors (rgb, red, colored...) of the diffuse and specular stages
+      of both sets, clamped to 0..1 when drawn (RB_SetupInteractionStage:
+      the dark trims' "rgb .5"); nil means 1; owned }
+    DiffuseColorExpr, SpecularColorExpr, Diffuse2ColorExpr, Specular2ColorExpr: array [0..3] of TD3Expr;
     { Has a mirrorRenderMap stage (MirrorWidth and MirrorHeight set)? }
     function HasMirror: Boolean;
     { Has an xrayRenderMap stage? }
@@ -584,6 +595,10 @@ begin
   for I := 0 to 3 do
   begin
     FreeAndNil(StageColorExpr[I]);
+    FreeAndNil(DiffuseColorExpr[I]);
+    FreeAndNil(SpecularColorExpr[I]);
+    FreeAndNil(Diffuse2ColorExpr[I]);
+    FreeAndNil(Specular2ColorExpr[I]);
     FreeAndNil(ReflectColorExpr[I]);
     FreeAndNil(MirrorColorExpr[I]);
     FreeAndNil(XrayColorExpr[I]);
@@ -1835,8 +1850,23 @@ begin
           (Result.DiffuseImage <> '') and (Result.Diffuse2Image = '') and
           (StageMap <> '') and (StageVC or StageInvVC) and
           (Result.DiffuseVertexColor or Result.DiffuseInverseVertexColor);
+        { another lit set that isn't drawn: what fades from the first to it
+          (death_fade: the player's phantasm) would go black, so the first
+          keeps its full color }
+        if (Special = 'diffusemap') and not IsLayer2 and (Result.DiffuseImage <> '') then
+          for I := 0 to 3 do
+            if (Result.DiffuseColorExpr[I] <> nil) and not Result.DiffuseColorExpr[I].IsConstant then
+            begin
+              FreeAndNil(Result.DiffuseColorExpr[I]);
+              FreeAndNil(Result.SpecularColorExpr[I]);
+            end;
         if IsLayer2 then
         begin
+          for I := 0 to 3 do
+          begin
+            Result.Diffuse2ColorExpr[I] := Regs[I];
+            Regs[I] := nil;
+          end;
           Result.Diffuse2Image := StageMap;
           if BumpSinceDiffuse <> '' then
             Result.Bump2Image := BumpSinceDiffuse
@@ -1849,7 +1879,14 @@ begin
         end else
         if (Special = 'specularmap') and (Result.Diffuse2Image <> '') and
            (Result.Specular2Image = '') then
+        begin
+          for I := 0 to 3 do
+          begin
+            Result.Specular2ColorExpr[I] := Regs[I];
+            Regs[I] := nil;
+          end;
           Result.Specular2Image := StageMap;
+        end;
         if Special = 'bumpmap' then
           BumpSinceDiffuse := StageMap
         else
@@ -1872,6 +1909,8 @@ begin
         begin
           Result.BumpImage := '';
           Result.SpecularImage := '';
+          for I := 0 to 3 do
+            FreeAndNil(Result.SpecularColorExpr[I]);
           FreeTexOps(BumpOps);
           BumpOps := nil;
         end;
@@ -1915,7 +1954,15 @@ begin
         if Special = 'diffusemap' then
         begin
           if Result.DiffuseImage = '' then
+          begin
             Result.DiffuseImage := StageMap;
+            for I := 0 to 3 do
+            begin
+              FreeAndNil(Result.DiffuseColorExpr[I]);
+              Result.DiffuseColorExpr[I] := Regs[I];
+              Regs[I] := nil;
+            end;
+          end;
           if StageAlphaTest >= 0 then
             Result.AlphaTest := StageAlphaTest;
         end else
@@ -1927,7 +1974,15 @@ begin
         if Special = 'specularmap' then
         begin
           if Result.SpecularImage = '' then
+          begin
             Result.SpecularImage := StageMap;
+            for I := 0 to 3 do
+            begin
+              FreeAndNil(Result.SpecularColorExpr[I]);
+              Result.SpecularColorExpr[I] := Regs[I];
+              Regs[I] := nil;
+            end;
+          end;
         end else
         { "map _white" without a blend: the stage's color, opaque (drawn
           without a texture) and "map _quadratic" (the lamps' flares: the
@@ -1991,6 +2046,9 @@ begin
       else
       if L = 'noshadows' then
         Result.NoShadows := True
+      else
+      if L = 'noselfshadow' then
+        Result.NoSelfShadow := True
       else
       if L = 'backsided' then
         Result.BackSided := True
@@ -2087,7 +2145,13 @@ begin
       if L = 'spectrum' then
         Result.Spectrum := StrToIntDef(Trim(Lexer.RestOfLine), 0)
       else
-      if (L = 'description') or (L = 'renderbump') then
+      if L = 'unsmoothedtangents' then
+        Result.UnsmoothedTangents := True
+      else
+      if L = 'renderbump' then
+        Result.RenderBump := Trim(Lexer.RestOfLine) <> ''
+      else
+      if L = 'description' then
         Lexer.SkipLine;
     end;
     { light interactions without a diffuse map, and stages that aren't lit

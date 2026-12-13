@@ -162,6 +162,9 @@ type
     Radius: Single;
     Location: TVector3;
     StartOn: Boolean;
+    { "levels" (1: on or off) and the one now: each activation dims the
+      light by one, the last one switches it off (SetLightLevel) }
+    Levels, Level: Integer;
     { Areas the light reaches (empty: always on) }
     Areas: TD3IntArray;
     { The light shader (nil: Doom 3's default, "colored") and the
@@ -430,6 +433,7 @@ type
     FGuiViewKnown: Boolean;
     FGuiViewPos: TVector3;
     FGuiFrustum: TFrustum;
+    FGuiViewDir, FGuiViewUp: TVector3;
     FGuiRenders: Integer;
     FGuisOnGpu: Boolean;
     FLights: array of TD3LightInfo;
@@ -450,6 +454,14 @@ type
     procedure SetShadowMaps(const Value: Boolean);
     procedure UpdateShadowLights(const P: TVector3);
     procedure ApplyLightColor(const I: Integer; const C: TVector3);
+    { What a light's level and fade leave of its color (0..1) }
+    function LightStrength(const I: Integer): Single;
+    { The light's own model shows its color too, black when it is off
+      (idLight::SetLightLevel): its first three shader parameters are the
+      color of the light shader's first stage (renderEntity.referenceShader,
+      R_SetupDrawSurfShader), so a lamp and its flare flicker with the
+      light. }
+    procedure UpdateLightModel(const I: Integer);
     function LightShaderColor(const I: Integer): TVector3;
     { the light shader's expression registers: the light's parameters at
       its time (shaderParm4 the time offset) }
@@ -515,6 +527,8 @@ type
       and the parts of the ones left out were black. Splits such surfaces
       of an area into pieces that at most D3CrowdedLights lights reach. }
     procedure SplitCrowdedSurfaces(const Model: TD3ProcModel; const Area: Integer);
+    { the portals, and the areas each light reaches }
+    procedure BuildLightAreas;
     { the fog lights whose box touches Box; a fog light on a mover is in
       reach of everything within FogReach }
     function BoxFogs(const Box: TBox3D): TD3IntArray;
@@ -741,6 +755,11 @@ type
     { Switch a light on or off (like idLight::On / Off); portal visibility
       still turns it off in hidden areas. }
     procedure SetLightOn(const I: Integer; const Value: Boolean);
+    { Show each light's color on its model. }
+    procedure UpdateLightModels;
+    { Dim a light to one of its Levels (0: off), like idLight's
+      currentLevel and SetLightLevel. }
+    procedure SetLightLevel(const I, Value: Integer);
     { Set a light's shader parameter (0..2 are its color), like
       idLight::SetShaderParm / SetColor. }
     procedure SetLightParm(const I, Parm: Integer; const Value: Single);
@@ -1153,7 +1172,7 @@ begin
     a frame at Mars City 1's and caverns1's starts (19 -> 22.5 ms), and
     Doom 3 shadows every light: erebus5's views matched Chocolate
     DOOM-3-BFG only with several }
-  FShadowLightsMax := 4;
+  FShadowLightsMax := 8;
   FShadowMapSize := 512;
   FLightScale := 1;
   FFogLightsOn := True;
@@ -2196,6 +2215,8 @@ begin
     FLights[N].BaseColor := LightColor;
     FLights[N].Radius := R;
     FLights[N].StartOn := Node.IsOn;
+    FLights[N].Levels := Max(1, E.IntValue('levels', 1));
+    FLights[N].Level := Ord(Node.IsOn) * FLights[N].Levels;
     if Node is TPointLightNode then
       FLights[N].Location := TPointLightNode(Node).Location
     else
@@ -2353,6 +2374,8 @@ begin
     FLights[N].Node := Point;
     FLights[N].Location := Point.Location;
     FLights[N].StartOn := Point.IsOn;
+    FLights[N].Levels := Max(1, E.IntValue('levels', 1));
+    FLights[N].Level := Ord(Point.IsOn) * FLights[N].Levels;
     FLights[N].Matrix := TMatrix4.Identity;
     FLights[N].NoShadows := True;
     FLights[N].Tint := Vector3(1, 1, 1);
@@ -2511,6 +2534,46 @@ var
       Split(BestHalves[K]);
   end;
 
+  { Halving the boxes cuts more than the lights need: pieces that few enough
+    lights reach together are one again (each piece is a draw) }
+  procedure JoinPieces;
+  var
+    I, J, K, Best, BestCount, N: Integer;
+    MinP, MaxP, OtherMin, OtherMax: TVector3;
+  begin
+    I := 0;
+    while I < High(Pieces) do
+    begin
+      Bounds(Pieces[I], MinP, MaxP);
+      Best := -1;
+      BestCount := MaxInt;
+      for J := I + 1 to High(Pieces) do
+      begin
+        Bounds(Pieces[J], OtherMin, OtherMax);
+        for K := 0 to 2 do
+        begin
+          OtherMin.Data[K] := Min(OtherMin.Data[K], MinP.Data[K]);
+          OtherMax.Data[K] := Max(OtherMax.Data[K], MaxP.Data[K]);
+        end;
+        N := LightsIn(OtherMin, OtherMax);
+        if (N <= D3CrowdedLights) and (N < BestCount) then
+        begin
+          Best := J;
+          BestCount := N;
+        end;
+      end;
+      if Best < 0 then
+        Inc(I)
+      else
+      begin
+        Pieces[I].AddRange(Pieces[Best]);
+        Pieces[Best].Free;
+        Pieces[Best] := Pieces[High(Pieces)];
+        SetLength(Pieces, Length(Pieces) - 1);
+      end;
+    end;
+  end;
+
   { The surface of some of Surf's triangles, with the vertexes they use }
   function PieceSurface(const Triangles: TInt32List): TD3ProcSurface;
   var
@@ -2552,10 +2615,14 @@ var
   I, J, K, SurfaceCount: Integer;
   M: TD3Material;
   All: TInt32List;
-  Areas: TD3AreaList;
+  Reaches: Boolean;
 begin
   if SplitCrowded < 0 then
+  begin
     SplitCrowded := Ord(GetEnvironmentVariable('CD3_SPLIT_CROWDED') <> '0');
+    if StrToIntDef(GetEnvironmentVariable('CD3_SPLIT_CROWDED'), 1) > 1 then
+      D3CrowdedLights := StrToInt(GetEnvironmentVariable('CD3_SPLIT_CROWDED'));
+  end;
   if SplitCrowded = 0 then
     Exit;
   Boxes := nil;
@@ -2563,15 +2630,17 @@ begin
   begin
     if FLights[I].Fog >= 0 then
       Continue;
-    Areas := FProc.BoxAreas(FLights[I].VolumeMin, FLights[I].VolumeMax);
-    for J := 0 to High(Areas) do
-      if Areas[J] = Area then
-      begin
-        SetLength(Boxes, Length(Boxes) + 1);
-        Boxes[High(Boxes)].MinP := FLights[I].VolumeMin;
-        Boxes[High(Boxes)].MaxP := FLights[I].VolumeMax;
-        Break;
-      end;
+    { a light lights only the areas it flows into (BuildLightAreas), one
+      riding with a mover everything (ApplyLightMasks) }
+    Reaches := (Length(FLights[I].Areas) = 0) or (FLights[I].Entity.Value('bind') <> '');
+    for J := 0 to High(FLights[I].Areas) do
+      Reaches := Reaches or (FLights[I].Areas[J] = Area);
+    if Reaches then
+    begin
+      SetLength(Boxes, Length(Boxes) + 1);
+      Boxes[High(Boxes)].MinP := FLights[I].VolumeMin;
+      Boxes[High(Boxes)].MaxP := FLights[I].VolumeMax;
+    end;
   end;
   if Length(Boxes) <= D3CrowdedLights then
     Exit;
@@ -2590,6 +2659,7 @@ begin
     for J := 0 to Length(Surf.Indexes) div 3 - 1 do
       All.Add(J);
     Split(All);
+    JoinPieces;
     if Length(Pieces) > 1 then
     begin
       Inc(FCrowdedSurfaces);
@@ -2745,7 +2815,7 @@ begin
       C.W := 500;
     for K := 0 to 2 do
       if FLights[L].StartOn then
-        C.Data[K] := Max(0, C.Data[K] * FLights[L].Fade)
+        C.Data[K] := Max(0, C.Data[K] * LightStrength(L))
       else
         C.Data[K] := 0;
   end;
@@ -3717,11 +3787,11 @@ var
 begin
   if FLights[I].Shader = nil then
     Exit(Vector3(FLights[I].Parms.Parms[0], FLights[I].Parms.Parms[1], FLights[I].Parms.Parms[2]) *
-      FLights[I].Fade * FLights[I].Tint);
+      LightStrength(I) * FLights[I].Tint);
   { each stage adds its light: the color is their sum (the shader shares
     it out between the stages' images, SetLightStageWeights) }
   LightStageColors(I, C1, C2);
-  Result := (C1 + C2) * FLights[I].Fade * FLights[I].Tint;
+  Result := (C1 + C2) * LightStrength(I) * FLights[I].Tint;
 end;
 
 procedure TDoom3Map.LightStageColors(const I: Integer; out C1, C2: TVector3);
@@ -3891,18 +3961,13 @@ begin
   end;
 end;
 
-procedure TDoom3Map.BuildWorld;
+procedure TDoom3Map.BuildLightAreas;
 var
-  Root, RootNonSolid, LightRoot: TX3DRootNode;
-  I, Area: Integer;
-  M: TD3ProcModel;
-  Surf: TD3ProcSurface;
-  Sprites, J: Integer;
+  I, J: Integer;
   BspAreas: TD3AreaList;
   Flowed: TD3IntArray;
   FlowLights, FlowCut: Integer;
   C0, C1: TVector3;
-  AreaBox: TBox3D;
 
   function InFlow(const A: Integer): Boolean;
   var
@@ -3915,6 +3980,60 @@ var
   end;
 
 begin
+  FPortals := TD3PortalVisibility.Create(FProc);
+  WritelnLog('Doom3Level', 'Portals: %d between %d areas, the sides of %d known',
+    [FPortals.PortalCount, FPortals.AreaCount, FPortals.KnownSideCount]);
+  FlowLights := 0;
+  FlowCut := 0;
+  for I := 0 to High(FLights) do
+  begin
+    { like Doom 3, a light belongs to all areas its volume touches (its
+      origin is often inside the fixture, outside any area) }
+    BspAreas := FProc.BoxAreas(FLights[I].VolumeMin, FLights[I].VolumeMax);
+    FLights[I].OriginArea := AreaAt(FLights[I].Location);
+    FLights[I].CenterArea := FLights[I].OriginArea;
+    FLights[I].AreasLocation := FLights[I].Location;
+    { R_CreateLightRefs: a light with a precomputed shadow volume reaches
+      only the areas it flows into through portals from its center
+      (FlowLightThroughPortals); its shadow darkens the rest in Doom 3,
+      and here only one light casts shadows. Env CD3_LIGHT_PORTAL_FLOW=0:
+      every light gets all the areas its volume touches. }
+    Flowed := nil;
+    if (FLights[I].OriginArea >= 0) and (GetEnvironmentVariable('CD3_LIGHT_PORTAL_FLOW') <> '0') and
+       (FProc.FindShadowModel('_prelight_' + FLights[I].Entity.Name) <> nil) then
+    begin
+      C0 := D3ToCge(FLights[I].VolumeMin);
+      C1 := D3ToCge(FLights[I].VolumeMax);
+      Flowed := FPortals.LightFlowAreas(FLights[I].Location, FLights[I].OriginArea,
+        Vector3(Min(C0.X, C1.X), Min(C0.Y, C1.Y), Min(C0.Z, C1.Z)),
+        Vector3(Max(C0.X, C1.X), Max(C0.Y, C1.Y), Max(C0.Z, C1.Z)));
+      Inc(FlowLights);
+    end;
+    FLights[I].Areas := nil;
+    for J := 0 to High(BspAreas) do
+      if (Flowed = nil) or InFlow(BspAreas[J]) then
+      begin
+        SetLength(FLights[I].Areas, Length(FLights[I].Areas) + 1);
+        FLights[I].Areas[High(FLights[I].Areas)] := BspAreas[J];
+      end else
+        Inc(FlowCut);
+    if (FLights[I].OriginArea < 0) and (Length(FLights[I].Areas) > 0) then
+      FLights[I].OriginArea := FLights[I].Areas[0];
+  end;
+  WritelnLog('Doom3Level', 'Light areas: %d lights with a precomputed shadow flow through portals, %d light areas fewer',
+    [FlowLights, FlowCut]);
+end;
+
+procedure TDoom3Map.BuildWorld;
+var
+  Root, RootNonSolid, LightRoot: TX3DRootNode;
+  I, Area: Integer;
+  M: TD3ProcModel;
+  Surf: TD3ProcSurface;
+  Sprites, J: Integer;
+  AreaBox: TBox3D;
+
+begin
   { one solid and one non-solid scene per area, so portal visibility can
     hide areas; shapes stay per material inside them }
   SetLength(FAreaScenes, FProc.NumAreas);
@@ -3924,6 +4043,7 @@ begin
   { before the areas: their surfaces are split by the lights they reach }
   LightRoot := TX3DRootNode.Create;
   BuildLights(LightRoot);
+  BuildLightAreas;
   FCrowdedSurfaces := 0;
   FCrowdedPieces := 0;
   SetLength(FAreaFogs, FProc.NumAreas);
@@ -4016,49 +4136,6 @@ begin
   if FCrowdedSurfaces > 0 then
     WritelnLog('Doom3Level', 'Surfaces with over %d lights: %d, split into %d (at most %d lights each are drawn)',
       [D3CrowdedLights, FCrowdedSurfaces, FCrowdedPieces, D3MaxLightsPerShape]);
-
-  FPortals := TD3PortalVisibility.Create(FProc);
-  WritelnLog('Doom3Level', 'Portals: %d between %d areas, the sides of %d known',
-    [FPortals.PortalCount, FPortals.AreaCount, FPortals.KnownSideCount]);
-  FlowLights := 0;
-  FlowCut := 0;
-  for I := 0 to High(FLights) do
-  begin
-    { like Doom 3, a light belongs to all areas its volume touches (its
-      origin is often inside the fixture, outside any area) }
-    BspAreas := FProc.BoxAreas(FLights[I].VolumeMin, FLights[I].VolumeMax);
-    FLights[I].OriginArea := AreaAt(FLights[I].Location);
-    FLights[I].CenterArea := FLights[I].OriginArea;
-    FLights[I].AreasLocation := FLights[I].Location;
-    { R_CreateLightRefs: a light with a precomputed shadow volume reaches
-      only the areas it flows into through portals from its center
-      (FlowLightThroughPortals); its shadow darkens the rest in Doom 3,
-      and here only one light casts shadows. Env CD3_LIGHT_PORTAL_FLOW=0:
-      every light gets all the areas its volume touches. }
-    Flowed := nil;
-    if (FLights[I].OriginArea >= 0) and (GetEnvironmentVariable('CD3_LIGHT_PORTAL_FLOW') <> '0') and
-       (FProc.FindShadowModel('_prelight_' + FLights[I].Entity.Name) <> nil) then
-    begin
-      C0 := D3ToCge(FLights[I].VolumeMin);
-      C1 := D3ToCge(FLights[I].VolumeMax);
-      Flowed := FPortals.LightFlowAreas(FLights[I].Location, FLights[I].OriginArea,
-        Vector3(Min(C0.X, C1.X), Min(C0.Y, C1.Y), Min(C0.Z, C1.Z)),
-        Vector3(Max(C0.X, C1.X), Max(C0.Y, C1.Y), Max(C0.Z, C1.Z)));
-      Inc(FlowLights);
-    end;
-    FLights[I].Areas := nil;
-    for J := 0 to High(BspAreas) do
-      if (Flowed = nil) or InFlow(BspAreas[J]) then
-      begin
-        SetLength(FLights[I].Areas, Length(FLights[I].Areas) + 1);
-        FLights[I].Areas[High(FLights[I].Areas)] := BspAreas[J];
-      end else
-        Inc(FlowCut);
-    if (FLights[I].OriginArea < 0) and (Length(FLights[I].Areas) > 0) then
-      FLights[I].OriginArea := FLights[I].Areas[0];
-  end;
-  WritelnLog('Doom3Level', 'Light areas: %d lights with a precomputed shadow flow through portals, %d light areas fewer',
-    [FlowLights, FlowCut]);
 end;
 
 function TDoom3Map.SkyMaterials: TStringArray;
@@ -4260,6 +4337,7 @@ var
   ME: TD3ModelEntity;
   Area, ViewArea, L: Integer;
   On, WorldPrelit: Boolean;
+  Pos: TVector3;
 begin
   ViewArea := -1;
   if Camera <> nil then
@@ -4267,6 +4345,7 @@ begin
     FGuiViewKnown := True;
     FGuiViewPos := Camera.WorldTranslation;
     FGuiFrustum := Camera.Frustum;
+    Camera.GetWorldView(Pos, FGuiViewDir, FGuiViewUp);
   end;
   if FPortals = nil then
     Exit;
@@ -4892,6 +4971,7 @@ begin
       of the unpaired edges too, and at a T-junction the quads of both sides
       cover the same strip in opposite directions. }
     Scene.RenderOptions.WholeSceneManifold := True;
+    Scene.IsShadowVolume := D3PrelightAsIs;
     Scene.Collides := False;
     Scene.Pickable := False;
     Scene.CastShadows := True;
@@ -4974,6 +5054,9 @@ begin
 end;
 
 procedure TDoom3Map.UpdateShadowLights(const P: TVector3);
+const
+  ShadowLightsAlways = 4;
+  ShadowLightMinimum = 0.1;
 var
   Candidates: TD3IntArray;
   Scores: array of Single;
@@ -4982,9 +5065,61 @@ var
   TI: Integer;
   NewLights: TD3IntArray;
   Same: Boolean;
+  Samples: array [0..14] of TVector3;
+  SampleCount: Integer;
+
+  { How much light I matters in the view: its greatest strength at the eye
+    and at places ahead of it }
+  function ViewStrength(const L: Integer): Single;
+  var
+    Q: Integer;
+  begin
+    Result := LightStrengthAt(L, P);
+    for Q := 0 to SampleCount - 1 do
+      Result := Max(Result, LightStrengthAt(L, Samples[Q]));
+  end;
+
+  procedure MakeSamples;
+  const
+    Sides: array [0..4] of array [0..1] of Single =
+      ((0, 0), (-0.6, -0.35), (0.6, -0.35), (-0.6, 0.35), (0.6, 0.35));
+    Distances: array [0..2] of Single = (64, 160, 320);
+  var
+    Side: TVector3;
+    Q, D: Integer;
+  begin
+    SampleCount := 0;
+    if not FGuiViewKnown then
+      Exit;
+    Side := TVector3.CrossProduct(FGuiViewDir, FGuiViewUp);
+    for Q := 0 to High(Sides) do
+      for D := 0 to High(Distances) do
+      begin
+        Samples[SampleCount] := P + (FGuiViewDir + Side * Sides[Q][0] + FGuiViewUp * Sides[Q][1]) * Distances[D];
+        Inc(SampleCount);
+      end;
+  end;
+
+  { Nothing the light reaches can be seen }
+  function OutOfView(const L: Integer): Boolean;
+  var
+    Box: TBox3D;
+  begin
+    { one that moves with something may have turned out of its box }
+    if (FLights[L].Node is TAbstractPositionalLightNode) and
+       TAbstractPositionalLightNode(FLights[L].Node).InternalVolumeBox.IsEmpty then
+      Exit(False);
+    Box := TBox3D.Empty;
+    Box.Include(D3ToCge(FLights[L].VolumeMin));
+    Box.Include(D3ToCge(FLights[L].VolumeMax));
+    Result := FGuiViewKnown and not FGuiFrustum.Box3DCollisionPossibleSimple(Box);
+  end;
+
 begin
-  { Lights that are on (their areas are visible), strongest at the player
-    first, then the nearest: each casts its own shadow volumes. }
+  { Lights that are on (their areas are visible) and reach something in
+    view, the strongest there first, then the nearest: each casts its own
+    shadow volumes. }
+  MakeSamples;
   SetLength(Candidates, Length(FLights));
   SetLength(Scores, Length(FLights));
   CandidateCount := 0;
@@ -4994,11 +5129,11 @@ begin
       Continue;
     if (FLights[I].Shader <> nil) and FLights[I].Shader.IsAmbientLight then
       Continue;
-    if FLights[I].NoShadows then
+    if FLights[I].NoShadows or OutOfView(I) then
       Continue;
     Candidates[CandidateCount] := I;
     { strength dominates, distance (Doom 3 units) breaks ties }
-    Scores[CandidateCount] := LightStrengthAt(I, P) * 1e6 - Min(PointsDistance(P, FLights[I].Location), 10000);
+    Scores[CandidateCount] := ViewStrength(I) * 1e6 - Min(PointsDistance(P, FLights[I].Location), 10000);
     Inc(CandidateCount);
   end;
   { partial selection sort: the best FShadowLightsMax }
@@ -5010,6 +5145,10 @@ begin
         T := Scores[I]; Scores[I] := Scores[J]; Scores[J] := T;
         TI := Candidates[I]; Candidates[I] := Candidates[J]; Candidates[J] := TI;
       end;
+  { past the first ones only those that light something there: each costs a
+    pass (monorail's yard: 50 ms a frame with 4, 98 with 8) }
+  while (N > ShadowLightsAlways) and (Scores[N - 1] < ShadowLightMinimum * 1e6) do
+    Dec(N);
   NewLights := Copy(Candidates, 0, N);
   Same := Length(NewLights) = Length(FShadowLights);
   if Same then
@@ -6528,9 +6667,64 @@ begin
     Result := -1;
 end;
 
+function TDoom3Map.LightStrength(const I: Integer): Single;
+begin
+  Result := FLights[I].Fade;
+  { off is the node's IsOn }
+  if (FLights[I].Level > 0) and (FLights[I].Level < FLights[I].Levels) then
+    Result := Result * FLights[I].Level / FLights[I].Levels;
+end;
+
+procedure TDoom3Map.UpdateLightModel(const I: Integer);
+var
+  B: TD3BrushEntity;
+  K: Integer;
+  Strength: Single;
+  C: TVector4;
+begin
+  if FLights[I].Entity = nil then
+    Exit;
+  B := FindBrush(FLights[I].Entity.Name);
+  if (B = nil) or (B.Parms = nil) then
+    Exit;
+  Strength := 0;
+  if FLights[I].StartOn then
+    Strength := LightStrength(I);
+  if FLights[I].Shader <> nil then
+    C := FLights[I].Shader.EvalLightStageColor(0, LightExprContext(I))
+  else
+    C := Vector4(FLights[I].Parms.Parms[0], FLights[I].Parms.Parms[1], FLights[I].Parms.Parms[2], 1);
+  for K := 0 to 2 do
+    B.Parms.Parms[K] := Max(0, C.Data[K]) * Strength;
+  B.Parms.Sound := FLights[I].Parms.Sound;
+end;
+
+procedure TDoom3Map.UpdateLightModels;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FLights) do
+    UpdateLightModel(I);
+end;
+
+procedure TDoom3Map.SetLightLevel(const I, Value: Integer);
+begin
+  SetLightOn(I, Value > 0);
+  if (Value <= 0) or (Value >= FLights[I].Levels) then
+    Exit;
+  FLights[I].Level := Value;
+  ApplyLightColor(I, LightShaderColor(I));
+  UpdateLightModel(I);
+end;
+
 procedure TDoom3Map.SetLightOn(const I: Integer; const Value: Boolean);
 begin
   FLights[I].StartOn := Value;
+  { idLight::On: the full level again }
+  FLights[I].Level := Ord(Value) * FLights[I].Levels;
+  if Value and (FLights[I].Levels > 1) then
+    ApplyLightColor(I, LightShaderColor(I));
+  UpdateLightModel(I);
   { applied by UpdateVisibility, also when the light's areas are visible }
   FLights[I].Node.IsOn := Value and
     ((FPortals = nil) or (not FPortalCulling) or AnyAreaVisible(FPortals, FLights[I].Areas));
@@ -6544,6 +6738,7 @@ begin
     Exit;
   FLights[I].Parms.Parms[Parm] := Value;
   ApplyLightColor(I, LightShaderColor(I));
+  UpdateLightModel(I);
 end;
 
 procedure TDoom3Map.CollectGuiTexture(Node: TX3DNode);
@@ -6971,6 +7166,7 @@ begin
     Exit;
   FLights[I].Fade := Value;
   ApplyLightColor(I, LightShaderColor(I));
+  UpdateLightModel(I);
 end;
 
 function TDoom3Map.FindBrush(const AName: String): TD3BrushEntity;
@@ -7286,7 +7482,10 @@ begin
       begin
         C := LightShaderColor(I);
         if not TVector3.Equals(C, FLights[I].Color, 0.002) then
+        begin
           ApplyLightColor(I, C);
+          UpdateLightModel(I);
+        end;
       end;
     { light shaders whose image scrolls or rotates (fan blades) }
     for I := 0 to High(FLights) do

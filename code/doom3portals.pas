@@ -48,6 +48,8 @@ type
     { area -> portals touching it }
     FAreaPortals: array of TD3IntArray;
     FFlowCalls: Integer;
+    { the portals the flow is going through now }
+    FInFlow: array of Boolean;
     { the portal's plane, and on which side of it the portal's positive
       area is (1 the normal's, -1 the other, 0 unknown) }
     FPlanes: array of TVector4;
@@ -68,6 +70,11 @@ type
     CheckSides: Boolean;
     { Per portal: closed (a closed door). }
     PortalClosed: array of Boolean;
+    { Never through a portal the flow is already going through, like Doom 3
+      (idRenderWorldLocal::FloodViewThroughArea_r's portal stack). Without it
+      an eye near a portal bounced between its areas up to the limit of
+      calls: 10 ms a frame. False to compare. }
+    UseStack: Boolean;
     { Result of Compute, per area. }
     AreaVisible: array of Boolean;
     { Number of visible areas after Compute. }
@@ -220,6 +227,7 @@ begin
   SetLength(FPlanes, Count);
   SetLength(FSides, Count);
   SetLength(PortalClosed, Count);
+  SetLength(FInFlow, Count);
   SetLength(FAreaPortals, FAreaCount);
   SetLength(AreaVisible, FAreaCount);
   for I := 0 to Count - 1 do
@@ -254,6 +262,7 @@ begin
     end;
   end;
   UseSides := True;
+  UseStack := True;
   CheckSides := GetEnvironmentVariable('CD3_PORTAL_CHECK') = '1';
   AllVisible;
 end;
@@ -342,7 +351,7 @@ begin
   for K := 0 to High(FAreaPortals[Area]) do
   begin
     P := FAreaPortals[Area][K];
-    if PortalClosed[P] then
+    if PortalClosed[P] or (UseStack and FInFlow[P]) then
       Continue;
     if FAreas[P][0] = Area then
       Other := FAreas[P][1]
@@ -389,7 +398,9 @@ begin
        { more edges than planes fit (never seen): the view stays as wide }
        (Poly.Count > Length(NewPlanes.P)) then
     begin
+      FInFlow[P] := True;
       Flow(Eye, Other, Planes, Depth + 1);
+      FInFlow[P] := False;
       Continue;
     end;
 
@@ -409,7 +420,9 @@ begin
         Normal := -Normal;
       NewPlanes.P[J] := Vector4(Normal, -TVector3.DotProduct(Normal, Eye));
     end;
+    FInFlow[P] := True;
     Flow(Eye, Other, NewPlanes, Depth + 1);
+    FInFlow[P] := False;
   end;
 end;
 

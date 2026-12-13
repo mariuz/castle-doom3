@@ -118,3 +118,19 @@ The five maps without the global ambient light (`CD3_GLOBAL_AMBIENT=0`, before t
 | **all** | 76 | | | 12% | 45 | 1.3 | 72 | 4 |
 
 Found here and fixed after it: lights driven by the sound of the lamp that targets them (admin's views 8 and 9 were black) and the fog at the eye (recycling1's views: 7.0 against 7.0, 6.7 against 6.9, 9.0 against 8.8, 13.4 against 13.3, 9.2 against 9.4 of luma after it). The rest are doors that are open here at the player's start, flickering lamps and a box that fell differently (enpro's view 5).
+
+## Eight maps after the light levels, normals and self-shadows (2026-12-13)
+
+The same tour (`tour_look4`, env `CD3_GLOBAL_AMBIENT=0`) after lit stages' colors, models' own normals, one level per light, eight shadow lights chosen by the view, `noSelfShadow` and lamps' glow with their light: 73 of 76 views under an image difference of 5 (72 on 2026-12-12), median luma difference 9% (12%), 53 within 15% (45), median image difference 1.0 (1.3). admin's 8 is its flickering offices (their lamps follow their sound: 8.9 one run, 1.3 the next, 13.9 in dhewm3).
+
+| Map | Views | Luma here | Luma dhewm3 | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
+|---|---|---|---|---|---|---|---|---|
+| admin | 10 | 10.7 | 12.8 | 20% | 4 | 2.5 | 8 | 0 |
+| alphalabs1 | 10 | 4.2 | 3.5 | 7% | 8 | 0.7 | 10 | 0 |
+| alphalabs3 | 8 | 7.2 | 7.0 | 8% | 6 | 0.9 | 7 | 2 |
+| delta1 | 9 | 9.0 | 9.1 | 2% | 7 | 1.1 | 9 | 1 |
+| enpro | 10 | 9.1 | 7.8 | 20% | 4 | 0.6 | 10 | 0 |
+| hell1 | 10 | 8.3 | 8.2 | 6% | 10 | 0.5 | 10 | 0 |
+| mars_city2 | 10 | 21.6 | 21.0 | 13% | 6 | 1.9 | 10 | 0 |
+| recycling1 | 9 | 8.2 | 8.4 | 8% | 8 | 0.4 | 9 | 1 |
+| **all** | 76 | | | 9% | 53 | 1.0 | 73 | 4 |
