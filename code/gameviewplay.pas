@@ -8461,6 +8461,7 @@ var
   Parts: TStringArray;
   Mon: TD3Monster;
   Dir: TVector3;
+  Seconds: Single;
 begin
   if FQuitting then
     Exit;
@@ -8483,6 +8484,24 @@ begin
     Param := '';
   end;
 
+  if Action = 'WTF' then
+  begin
+    { WT, and if that time is more than 0.5 s past (a skipped cinematic
+      took longer), also until the screen's fade is over (at most 10 s
+      of waiting here): a view shot on time shows a fade like the reference's, one
+      shot late shows no fade the reference didn't have
+      (tools/dhewm3_compare.py ours) }
+    Seconds := StrToFloatDef(Param, 0);
+    if FGame.Time < Seconds then
+      Exit;
+    if (FGame.Time > Seconds + 0.5) and (FGame.FadeColor.W > 0.002) then
+    begin
+      FDemoTimer := FDemoTimer + SecondsPassed;
+      if FDemoTimer < 10 then
+        Exit;
+    end;
+    FDemoTimer := 0;
+  end else
   if Action = 'WT' then
   begin
     { until the game's clock says Param seconds (the time a dhewm3 census

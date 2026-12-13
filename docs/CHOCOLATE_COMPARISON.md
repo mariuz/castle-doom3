@@ -485,3 +485,7 @@ After the light shader time fix and the lamp sounds' own start points: 680 of 72
 ## chocolate_fix32 (2026-12-13)
 
 With the near clip plane at Doom 3's 3: 684 of 720 views under 5 (680), 582 within 15% of the luma (577), median 0.9. 11 views went under 5 (alphalabs1's 6 by the near plane, 5.5 -> 1.6; the others lamps), 7 over: shot again, phobos1's 16 is 0.6 to 1.5, mc_underground's 7 has been 3.0 to 11.5 over the last six runs (a lamp), le_hell's 24 is 34.8 to 56.2 of luma from run to run against Chocolate's 36.7 (the lava floor and its spikes move); with the near plane back at 2, mc_underground's 7 and le_hell's 24 score the same.
+
+## chocolate_fix34 (2026-12-13)
+
+Our views at Chocolate DOOM-3-BFG's game times (2.05 s after the cfg's first wait, then every 1.017 s; before, a skipped cinematic and the waits after it put them up to 2 s later): 684 of 720 under 5 (684), mean 1.85 (1.88). cpu's 2 is the fade in after its opening camera, mid way in the reference: 7.1 -> 0.5; caverns1's 5, delta3's 11 and le_hell's 24 went under 5, comm1's 12, delta2a's 15, deltax's 5, hell1's 25 and phobos2's 2 over (delta2a's 15 is lit only by `mal_light_955`, a lamp following its neon buzz, whose start is random in Doom 3). A first run (`chocolate_fix33`, 667) shot enpro's and le_enpro1's first views in the white flash after their skipped cinematics: the demo step `WTF:` now waits for the fade when it is late.

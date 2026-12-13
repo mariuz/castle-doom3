@@ -231,11 +231,20 @@ def ours_demo(args):
                 waits.append(int(w[1]))
     start = waits[0] / 60.0 if waits else 5.0
     view_wait = max(1.0, waits[1] / 60.0) if len(waits) > 1 else 1.5
-    steps = ['W:3', 'O:skipcinematic', 'W:2', 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0', 'WT:%.1f' % start]
+    # without the reference's times: when Chocolate DOOM-3-BFG shoots them
+    # (measured with tools/chocolate_timed.ps1 on five maps: the first view
+    # 2.05 s after the first wait, as the map's load runs game time too, then
+    # a view every wait plus the screenshot's frame); a skipped cinematic
+    # must not push them later (cpu's fade in after its opening camera)
+    if not times:
+        times = [start + 2.05 + k * (view_wait * 60 + 1) / 60.0 for k in range(len(views))]
+    steps = ['W:3', 'O:skipcinematic', 'W:0.5', 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0', 'WT:%.1f' % start]
     for k, (x, y, z, yaw) in enumerate(views):
         steps.append('O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw))
         if k < len(times):
-            steps += ['WT:%.3f' % times[k], 'S']
+            # a few frames at the place first, even when that time is past;
+            # late (after a skipped cinematic), also until a fade is over
+            steps += ['W:0.2', 'WTF:%.3f' % times[k], 'S']
         else:
             steps += ['W:%g' % view_wait, 'S']
     steps.append('Q')
