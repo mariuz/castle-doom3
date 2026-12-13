@@ -971,10 +971,19 @@ begin
       'vec3 d3_tl_qf;' + LineEnding +
       'mat3 d3_tl_tbn;' + LineEnding +
       'vec3 d3_tl_vf;' + LineEnding +
+      'vec3 d3_tl_fn;' + LineEnding +
       'float d3_tl_shin;' + LineEnding +
       'vec3 d3_tl_lt_' + N + ';' + LineEnding +
       'float d3_tl_ok_' + N + ' = 0.0;' + LineEnding;
+    { Doom 3 lights only the triangles facing the light (R_CreateLightTris,
+      unless two sided): a bump map doesn't catch a light behind its
+      triangle (cpu: a wall panel lit by the lamp behind it). d3_tl_fn is
+      the triangle's plane (VertexLightDirEffect); the light is out where
+      it and the eye are on opposite sides (a two sided surface's back is
+      lit from its back). }
     VertexDirCode :=
+      '  if (d3_tl_on > 0.5 && dot(d3_tl_fn, light_dir) * dot(d3_tl_fn, -castle_vertex_eye.xyz) < 0.0)' + LineEnding +
+      '  { scale = 0.0; return; }' + LineEnding +
       '  if (d3_tl_on > 0.5 && d3_light_org_' + N + '.w > 0.5)' + LineEnding +
       '  {' + LineEnding +
       '    vec3 wv = position_eye_to_world_space(castle_vertex_eye).xyz;' + LineEnding +
