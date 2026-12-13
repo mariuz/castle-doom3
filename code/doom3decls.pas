@@ -1808,7 +1808,7 @@ begin
            HasStageColor and (StageMap <> '') and
            { built-in images aren't drawn, but for the x-ray view's (_scratch2) }
            ((Copy(StageMap, 1, 1) <> '_') or SameText(StageMap, '_scratch2') or
-            SameText(StageMap, '_quadratic') or (SameText(StageMap, '_white') and not HasBlend)) then
+            SameText(StageMap, '_quadratic') or SameText(StageMap, '_white')) then
         begin
           SetLength(Result.ExtraStages, Length(Result.ExtraStages) + 1);
           Result.ExtraStages[High(Result.ExtraStages)].Image := StageMap;
@@ -1990,12 +1990,12 @@ begin
             end;
           end;
         end else
-        { "map _white" without a blend: the stage's color, opaque (drawn
-          without a texture) and "map _quadratic" (the lamps' flares: the
+        { "map _white": the stage's color, opaque or blended (drawn
+          without a texture: the BFG ammo's green glass, "blend add") and "map _quadratic" (the lamps' flares: the
           flare's shader makes it); other built-in images aren't drawn }
         if (Special <> 'none') and (StageMap <> '') and (Result.StageImage = '') and
            ((Copy(StageMap, 1, 1) <> '_') or SameText(StageMap, '_quadratic') or
-            (SameText(StageMap, '_white') and not HasBlend)) then
+            SameText(StageMap, '_white')) then
         begin
           Result.StageImage := StageMap;
           Result.StageBlend := StageBlendMode;
