@@ -17283,7 +17283,7 @@ begin
   FFadeStart := FTime;
   FFadeTime := Max(0, Seconds);
   if not TVector4.PerfectlyEquals(FFadeFrom, FFadeTo) then
-    WritelnLog('Doom3World', 'Fade to %s in %.2f s', [FFadeTo.ToString, FFadeTime]);
+    WritelnLog('Doom3World', 'Fade to %s in %.2f s (at %.2f s)', [FFadeTo.ToString, FFadeTime, FTime]);
 end;
 
 function TD3Game.FadeColor: TVector4;
