@@ -213,6 +213,14 @@ function StageUsesVertexColors(const M: TD3Material; const Overlay: Integer;
   Inverse), for TAbstractComposedGeometryNode.Color. }
 function VertexColorNode(const Colors: array of TVector4; const Inverse: Boolean): TColorRGBANode;
 
+{ Doom 3 weighs the whole interaction by a stage's vertexColor /
+  inverseVertexColor, its highlights too; CGE's colors per vertex weigh
+  only the diffuse color: this effect weighs the specular color of a lit
+  appearance by them too (hell's rocks: their lava set's highlights at
+  full strength over the rock made it a third too bright). Without colors
+  per vertex it does nothing. Once per appearance. }
+procedure AddVertexColorSpecular(const App: TAppearanceNode);
+
 { "deform tube": the quads of a surface (4 vertexes, 6 indexes each) are
   turned around their long axis to face the viewer every frame
   (R_TubeDeform). Register the shape's coordinate node with the original
@@ -2058,6 +2066,35 @@ begin
   finally
     List.Free;
   end;
+end;
+
+procedure AddVertexColorSpecular(const App: TAppearanceNode);
+const
+  Code =
+    '#ifndef GL_ES' + LineEnding +
+    'varying vec4 castle_ColorPerVertexFragment;' + LineEnding +
+    '#endif' + LineEnding +
+    'void PLUG_material_specular(inout vec3 specular)' + LineEnding +
+    '{' + LineEnding +
+    '  specular *= castle_ColorPerVertexFragment.rgb;' + LineEnding +
+    '}' + LineEnding;
+var
+  Effect: TEffectNode;
+  Part: TEffectPartNode;
+  I: Integer;
+begin
+  if (App = nil) or not (App.Material is TMaterialNode) then
+    Exit;
+  for I := 0 to App.FdEffects.Count - 1 do
+    if App.FdEffects[I].X3DName = 'D3VertexColorSpecular' then
+      Exit;
+  Effect := TEffectNode.Create('D3VertexColorSpecular');
+  Effect.Language := slGLSL;
+  Part := TEffectPartNode.Create;
+  Part.ShaderType := stFragment;
+  Part.Contents := Code;
+  Effect.SetParts([Part]);
+  App.FdEffects.Add(Effect);
 end;
 
 function HazeAppearance(const M: TD3Material): TAppearanceNode; forward;
