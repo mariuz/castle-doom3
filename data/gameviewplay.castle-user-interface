@@ -23,7 +23,7 @@
           {
             "$$ClassName" : "TCastleCamera",
             "Name" : "Camera",
-            "ProjectionNear" : 2.0000000000000000E+000,
+            "ProjectionNear" : 3.0000000000000000E+000,
             "Perspective" : {
               "$$ClassName" : "TCastlePerspective",
               "FieldOfView" : 1.5707963267948966E+000,

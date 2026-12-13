@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The near clip plane is Doom 3's** (`r_znear` 3, it was 2): a wall closer to the eye than that is cut away like in Doom 3, so an eye against a wall sees past it the same way (alphalabs1's Chocolate DOOM-3-BFG view 6: 5.5 -> 1.3).
 ## 0.21.0
 
 Closer to Doom 3 BFG's look, checked against Chocolate DOOM-3-BFG at 720 views of 47 maps (680 within an image difference of 5): eight shadow lights, light at Doom 3's angle and only on the triangles facing it, flickering and buzzing lamps that follow their tables and sounds like Doom 3's, sky surfaces that hide what is behind them, fog lights, vertex blended rock and Doom 3 BFG's own sounds and images. The player walks, jumps and climbs ladders like Doom 3 and pushes and stands on moveables; monsters walk around each other and kick moveables out of their way; animations cross-fade; an autosave at each level's start; gamma.
