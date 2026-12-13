@@ -6253,12 +6253,12 @@ begin
   end;
   if ShadowName = '' then
     ShadowName := 'none';
-  WritelnLog('GameViewPlay', 'Screenshot "%s" (%.1f FPS, eye %s, yaw %.0f, area %d, visible areas %d, shapes %d of %d, programs %d, dormant %d, capture %.2f s, waited %.2f s, shadows %s%s)',
+  WritelnLog('GameViewPlay', 'Screenshot "%s" (%.1f FPS, eye %s, yaw %.0f, area %d, visible areas %d, shapes %d of %d, programs %d, dormant %d, capture %.2f s, waited %.2f s, time %.3f (map %.3f), shadows %s%s)',
     [Path, Container.Fps.RealFps, CgeToD3(Camera.Translation).ToString, CameraYaw,
      Map.AreaAt(Camera.Translation), Map.VisibleAreaCount,
      MainViewport.Statistics.ShapesRendered, MainViewport.Statistics.ShapesVisible,
      InternalProgramsLinked, FGame.DormantCount,
-     CaptureTime, SaveTime, ShadowName,
+     CaptureTime, SaveTime, FGame.Time, Map.Time, ShadowName,
      Iff(FGame.CinematicName <> '', ', cinematic ' + FGame.CinematicName, '')]);
 end;
 

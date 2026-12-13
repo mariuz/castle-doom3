@@ -206,6 +206,15 @@ def compare(args):
 def ours_demo(args):
     # a demo script for this port with the reference views of a cfg: our
     # setviewpos takes the feet (the eye is 68 higher)
+    # --times <file>: the game time of each reference screenshot
+    # (tools/chocolate_timed.ps1): each view waits for it (WT:) instead of
+    # a fixed time, so lamps and other time driven things match
+    times = []
+    if '--times' in args:
+        i = args.index('--times')
+        with open(args[i + 1]) as f:
+            times = [float(t) for t in f.read().split()]
+        del args[i:i + 2]
     cfg, = args
     # no gun and no HUD, like the cfg's ui_showGun 0 and g_showHud 0;
     # the views at the reference's game times: its waits count frames, 60 a
@@ -223,8 +232,12 @@ def ours_demo(args):
     start = waits[0] / 60.0 if waits else 5.0
     view_wait = max(1.0, waits[1] / 60.0) if len(waits) > 1 else 1.5
     steps = ['W:3', 'O:skipcinematic', 'W:2', 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0', 'WT:%.1f' % start]
-    for x, y, z, yaw in views:
-        steps += ['O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw), 'W:%g' % view_wait, 'S']
+    for k, (x, y, z, yaw) in enumerate(views):
+        steps.append('O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw))
+        if k < len(times):
+            steps += ['WT:%.3f' % times[k], 'S']
+        else:
+            steps += ['W:%g' % view_wait, 'S']
     steps.append('Q')
     print(','.join(steps))
 

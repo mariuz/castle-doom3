@@ -32,7 +32,13 @@ if ($Screen.Width -lt 1640 -or $Screen.Height -lt 940) {
   throw "The screen is $($Screen.Width) x $($Screen.Height): the 1600 x 900 window doesn't fit (is the monitor on?)"
 }
 foreach ($Map in $Maps) {
-  $Demo = python tools/dhewm3_compare.py ours (Join-Path $Cfgs "ref_$Map.cfg")
+  # a timed reference run (tools/chocolate_timed.ps1): the views at its game times
+  $Times = Join-Path (Join-Path $RefDir $Map) "times.txt"
+  if (Test-Path $Times) {
+    $Demo = python tools/dhewm3_compare.py ours (Join-Path $Cfgs "ref_$Map.cfg") --times $Times
+  } else {
+    $Demo = python tools/dhewm3_compare.py ours (Join-Path $Cfgs "ref_$Map.cfg")
+  }
   if ($Extra -ne "") { $Demo = $Demo -replace "^W:3,", "W:3,$Extra," }
   $OursDir = Join-Path $OutDir "${Map}_ours"
   New-Item -ItemType Directory -Force $OursDir | Out-Null
