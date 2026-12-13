@@ -2770,6 +2770,9 @@ uses
   CastleInternalSoundFile;
 
 var
+  { env CD3_DOOR_NEEDS_MOVE=0: an awake monster in a door's trigger opens it
+    even standing still (before 2026-12-14) }
+  DoorNeedsMove: Boolean = True;
   { env CD3_AVOID_OBSTACLES=0: monsters walk into each other and moveables
     (before 2026-12-11); -1 until read }
   AvoidObstaclesOn: Integer = -1;
@@ -10470,10 +10473,14 @@ begin
        Mover.TriggerBox.Contains(PlayerEye) and DoorRequirementMet(Mover) then
       OpenTeam(Mover);
     { monsters open doors too (idDoor's trigger touched by an actor): the
-      AAS routes them through doorways }
+      AAS routes them through doorways; like the other triggers only in a
+      frame the monster moved (idAI::AnimMove's TouchTriggers): an idle
+      one beside a door doesn't keep it open (commoutside's
+      monster_demon_imp_19 by da_func_door_26) }
     if (Mover.Kind = mkDoor) and not Mover.NoTouch and not Mover.Disabled and (Mover.State <> dsOpen) then
       for Mon in FMonsters do
         if (Mon.State <> msDead) and Mon.Model.Holder.Exists and Mon.Model.Awakened and not Mon.Model.Dormant and
+           (Mon.Moved or not DoorNeedsMove) and
            Mover.TriggerBox.Contains(Mon.Center) then
         begin
           if Mover.State = dsClosed then
@@ -20152,6 +20159,7 @@ end;
 {$I doom3world_save.inc}
 
 initialization
+  DoorNeedsMove := GetEnvironmentVariable('CD3_DOOR_NEEDS_MOVE') <> '0';
   CinematicScripts := GetEnvironmentVariable('CD3_CINEMATIC_SCRIPTS') <> '0';
   ScriptedMonsterObjects := ['monster_zombie', 'monster_zombie_bernie', 'monster_zombie_security_pistol',
     'monster_demon_imp', 'monster_test',
