@@ -480,4 +480,4 @@ le_hell's 13 (20.7 against 27.3, the same in every run since `chocolate_fix10`):
 
 ## chocolate_fix31 (0.21.0, 2026-12-13)
 
-After the light shader time fix and the lamp sounds' own start points: 680 of 720 views under 5 (680 in `chocolate_fix30`), 577 within 15% of the luma (582), median 0.9. 37 views moved by more than 1, both ways (lamps at other points of their tables and sounds); of the six that went over 5, phobos2's 7 shot five times 0.7 s apart is 1.9 to 5.6, cpuboss's 3 is 1.6 to 5.1.
+After the light shader time fix and the lamp sounds' own start points: 680 of 720 views under 5 (680 in `chocolate_fix30`), 577 within 15% of the luma (582), median 0.9. 37 views moved by more than 1, both ways (lamps at other points of their tables and sounds); of the six that went over 5, phobos2's 7 shot five times 0.7 s apart is 1.9 to 5.6, cpuboss's 3 is 1.6 to 5.1. The others, the same way: comm1's 2 1.7 to 3.7, comm1's 17 1.1 to 4.4, deltax's 5 2.2 to 5.4, delta2a's 7 0.7 to 4.7 (lamps that flicker or follow a sound).
