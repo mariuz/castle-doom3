@@ -301,6 +301,10 @@ var
   { The menu's bump map switch (Doom 3's r_skipBump): lit surfaces built
     from now on (the next map) get no normal map, so they light flat. }
   D3SkipBump: Boolean;
+  { Doom 3's light direction for the diffuse light: per vertex, in the
+    vertex's tangent space, interpolated (VertexLightDirEffect; env
+    CD3_VERTEX_LIGHT_DIR=0: per pixel) }
+  D3VertexLightDir: Boolean = True;
   { Anisotropic filtering of the map's textures (Doom 3's
     image_anisotropy; Doom 3 BFG's default is 8): textures made from now
     on (the next map). 1 is plain mipmapping, like before 2026-12-08. }
@@ -1142,6 +1146,68 @@ begin
   Part.ShaderType := stFragment;
   Part.Contents := CompressedNormalDecodeCode;
   Result.SetParts([Part]);
+end;
+
+{ Doom 3 computes the vector to the light per vertex, in the vertex's
+  tangent space (interaction.vertex: dot(tangent, toLight)...), and the
+  rasterizer interpolates it: on a large triangle with smoothed normals
+  near a light, that differs from the per pixel direction (erebus5's door,
+  26 units from its lamp: up to 1.5 times as bright per pixel). The
+  interpolated vector is interp(TBN)^T * light - interp(TBN^T * vertex)
+  (the light is the same for every vertex), so this effect passes the
+  vertex's TBN and TBN^T * vertex (eye space) on, and each light's code
+  (Doom3LightEffects, d3_tl_on) scales its light by Doom 3's cosine over
+  CGE's. No uniforms: every appearance shares the programs. }
+function VertexLightDirEffect: TEffectNode;
+const
+  VertexCode =
+    '#ifndef GL_ES' + LineEnding +
+    'attribute vec4 castle_Tangent;' + LineEnding +
+    'uniform mat3 castle_NormalMatrix;' + LineEnding +
+    '#endif' + LineEnding +
+    'varying vec3 d3_tl_q;' + LineEnding +
+    'varying vec3 d3_tl_t;' + LineEnding +
+    'varying vec3 d3_tl_b;' + LineEnding +
+    'varying vec3 d3_tl_n;' + LineEnding +
+    'void PLUG_vertex_eye_space_extended(const in vec4 vertex_eye, const in vec3 normal_eye, const in vec3 normal_object)' + LineEnding +
+    '{' + LineEnding +
+    '  vec3 t = castle_NormalMatrix * castle_Tangent.xyz;' + LineEnding +
+    '  vec3 b = castle_NormalMatrix * (cross(normal_object, castle_Tangent.xyz) * castle_Tangent.w);' + LineEnding +
+    '  vec3 n = castle_NormalMatrix * normal_object;' + LineEnding +
+    '  t = dot(t, t) > 1e-8 ? normalize(t) : vec3(0.0);' + LineEnding +
+    '  b = dot(b, b) > 1e-8 ? normalize(b) : vec3(0.0);' + LineEnding +
+    '  n = dot(n, n) > 1e-8 ? normalize(n) : vec3(0.0);' + LineEnding +
+    '  d3_tl_t = t;' + LineEnding +
+    '  d3_tl_b = b;' + LineEnding +
+    '  d3_tl_n = n;' + LineEnding +
+    '  d3_tl_q = vec3(dot(t, vertex_eye.xyz), dot(b, vertex_eye.xyz), dot(n, vertex_eye.xyz));' + LineEnding +
+    '}' + LineEnding;
+  FragmentCode =
+    'varying vec3 d3_tl_q;' + LineEnding +
+    'varying vec3 d3_tl_t;' + LineEnding +
+    'varying vec3 d3_tl_b;' + LineEnding +
+    'varying vec3 d3_tl_n;' + LineEnding +
+    'float d3_tl_on;' + LineEnding +
+    'vec3 d3_tl_qf;' + LineEnding +
+    'mat3 d3_tl_tbn;' + LineEnding +
+    'void PLUG_fragment_eye_space(const vec4 vertex_eye, inout vec3 normal_eye_fragment)' + LineEnding +
+    '{' + LineEnding +
+    '  d3_tl_qf = d3_tl_q;' + LineEnding +
+    '  d3_tl_tbn = mat3(d3_tl_t, d3_tl_b, d3_tl_n);' + LineEnding +
+    '  d3_tl_on = (dot(d3_tl_t, d3_tl_t) > 0.25 && dot(d3_tl_n, d3_tl_n) > 0.25) ? 1.0 : 0.0;' + LineEnding +
+    '}' + LineEnding;
+var
+  V, F: TEffectPartNode;
+begin
+  Result := TEffectNode.Create;
+  Result.Language := slGLSL;
+  V := TEffectPartNode.Create;
+  V.ShaderType := stVertex;
+  V.Contents := VertexCode;
+  F := TEffectPartNode.Create;
+  F.ShaderType := stFragment;
+  F.Contents := FragmentCode;
+  Result.SetParts([V, F]);
 end;
 
 function MakeTexture(const Url: String): TImageTextureNode;
@@ -2714,6 +2780,8 @@ begin
       Inc(NormalMapsPlain);
     end;
   end;
+  if (Mat.NormalTexture <> nil) and D3VertexLightDir then
+    App.FdEffects.Add(VertexLightDirEffect);
   Url := ImageProgramUrl(SpecularImage, ikColor);
   if Url <> '' then
   begin
@@ -2835,6 +2903,7 @@ initialization
   OldTranslucentBlend := GetEnvironmentVariable('CD3_TRANSLUCENT_ADD') = '0';
   SpecularMapScale := StrToFloatDef(GetEnvironmentVariable('CD3_SPECULAR_SCALE'), 2);
   D3DrawParticleDeformSurfaces := GetEnvironmentVariable('CD3_PARTICLE_DEFORM_SURFACES') <> '0';
+  D3VertexLightDir := GetEnvironmentVariable('CD3_VERTEX_LIGHT_DIR') <> '0';
   AnimatedSurfaces := specialize TList<TAnimatedSurface>.Create;
   LitSurfaces := specialize TList<TLitSurface>.Create;
   HazeScrolls := specialize TList<THazeScroll>.Create;

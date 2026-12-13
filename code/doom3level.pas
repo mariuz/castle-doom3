@@ -2163,7 +2163,7 @@ begin
         Point.Radius := LightRadius.Length + LightCenter.Length + 1;
       end;
       SetLightVolume(Point, FSharedLightEffects, N, LightMatrix, Profile,
-        E.BoolValue('nospecular'));
+        E.BoolValue('nospecular'), True);
       Node := Point;
     end else
     if Projected then
