@@ -4317,6 +4317,7 @@ var
   HitDistance: Single;
   HitNormal: TVector3;
   RayOrigin, RayDirection: TVector3;
+  FaceNormal: TVector3;
   Found: Boolean;
   T: TD3Trigger;
   Total: Single;
@@ -5548,7 +5549,10 @@ begin
         (1 - StrToFloatDef(Words[1], 0.5)) * MainViewport.EffectiveHeight), True, RayOrigin, RayDirection);
       Hit := Map.World.WorldRay(RayOrigin, RayDirection);
     end else
+    begin
+      RayOrigin := Camera.Translation;
       Hit := Map.World.WorldRay(Camera.Translation, Camera.Direction);
+    end;
     try
       if (Hit = nil) or (Hit.Count = 0) then
         S := 'nothing'
@@ -5561,6 +5565,20 @@ begin
           S := S + Format(', shape %s, geometry %s', [Hit[0].Triangle^.Shape.Node.X3DName,
             Hit[0].Triangle^.Shape.Geometry.X3DName]);
           S := S + ', textures ' + ShapeTextureUrls(TShape(Hit[0].Triangle^.InternalShape));
+          { ray casts ignore face culling: say which side was hit (a back
+            face of a one sided shape isn't drawn) }
+          FaceNormal := Hit[0].Item.LocalToWorldDirection(Hit[0].Triangle^.SceneSpace.Triangle.Normal);
+          if (Hit[0].Triangle^.Shape.Geometry is TAbstractComposedGeometryNode) and
+             not TAbstractComposedGeometryNode(Hit[0].Triangle^.Shape.Geometry).Ccw then
+            FaceNormal := -FaceNormal;
+          if TVector3.DotProduct(FaceNormal, Hit[0].Point - RayOrigin) < 0 then
+            S := S + ', front face'
+          else
+          if (Hit[0].Triangle^.Shape.Geometry is TAbstractComposedGeometryNode) and
+             not TAbstractComposedGeometryNode(Hit[0].Triangle^.Shape.Geometry).Solid then
+            S := S + ', back face (two sided)'
+          else
+            S := S + ', back face (culled, not drawn)';
         end;
         for I := 1 to Hit.Count - 1 do
           S := S + ' < ' + Hit[I].Item.Name;
