@@ -3505,7 +3505,12 @@ begin
   begin
     if not FSounds.ContainsKey(Key) then
     begin
-      WritelnLog('Doom3World', 'Sound shader "%s" not found', [ShaderName]);
+      { Doom 3 BFG has shaders without files (the fat zombie's
+        attackmelee_1): silent there too }
+      if Shader <> nil then
+        WritelnLog('Doom3World', 'Sound shader "%s" has no sound files', [ShaderName])
+      else
+        WritelnLog('Doom3World', 'Sound shader "%s" not found', [ShaderName]);
       FSounds.Add(Key, nil);
     end;
     Exit;
