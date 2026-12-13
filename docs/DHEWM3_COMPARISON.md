@@ -121,7 +121,7 @@ Found here and fixed after it: lights driven by the sound of the lamp that targe
 
 ## Eight maps after the light levels, normals and self-shadows (2026-12-13)
 
-The same tour (`tour_look4`, env `CD3_GLOBAL_AMBIENT=0`) after lit stages' colors, models' own normals, one level per light, eight shadow lights chosen by the view, `noSelfShadow` and lamps' glow with their light: 73 of 76 views under an image difference of 5 (72 on 2026-12-12), median luma difference 9% (12%), 53 within 15% (45), median image difference 1.0 (1.3). admin's 8 is its flickering offices (their lamps follow their sound: 8.9 one run, 1.3 the next, 13.9 in dhewm3).
+The same tour (`tour_look4`, env `CD3_GLOBAL_AMBIENT=0`) after lit stages' colors, models' own normals, one level per light, eight shadow lights chosen by the view, `noSelfShadow` and lamps' glow with their light: 73 of 76 views under an image difference of 5 (72 on 2026-12-12), median luma difference 9% (12%), 53 within 15% (45), median image difference 1.0 (1.3). admin's 8 is its flickering offices (their lamps follow their sound: 8.9 one run, 1.3 the next, 13.9 in dhewm3). Shot again on 2026-12-13 after Doom 3's light direction per vertex (`tour_look5`): views 1 and 8 over 5; ten shots of view 8 0.5 s apart give 2.2 to 12.0 here and 2.1 to 12.5 in dhewm3 (30 frames apart): the office's `light_2918` follows `light_2919`'s `breakable_light_flicker_off` sound in both, and view 1 is the start's door, open here after the tour's first walk.
 
 | Map | Views | Luma here | Luma dhewm3 | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
 |---|---|---|---|---|---|---|---|---|
