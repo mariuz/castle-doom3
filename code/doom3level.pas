@@ -5029,10 +5029,11 @@ begin
       if Prelight <> nil then
       begin
         Prelight.Exists := True;
-        { the sun shines from outside the sky: the brushes there would
-          shadow it }
-        if FLights[L].Entity.BoolValue('parallel') then
-          FPrelitLights.Add(FLights[L].Node);
+        { the world's shadow from this light is its volume only, like with
+          one shadow light (UpdateShadowLight's WorldPrelit): the .cm's
+          brushes don't cast for it (the sun shines from outside the sky,
+          recycling1's canyon light from above its clip hull) }
+        FPrelitLights.Add(FLights[L].Node);
         Inc(Volumes);
       end;
     end;
