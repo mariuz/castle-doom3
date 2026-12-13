@@ -390,7 +390,7 @@ Eight of the maps after the fog at the eye and the lamps' sounds (`chocolate_fix
 
 ## After light levels, normals and stage colors (2026-12-13)
 
-Shot again (`chocolate_fix21`) at the same views: median luma difference 7% -> 5%, views within 15% of the luma 508 -> 550, median image difference 1.4 -> 1.1, views under an image difference of 5 663 -> 673 of 720. Then with eight shadow lights chosen by the view, `noSelfShadow` and lamps' glow following their light (`chocolate_fix22`, the table below): 4%, 556, 1.0, 675 (60 views closer, 21 further off, all of those flicker: shot 10 times, each has shots as close as before).
+Shot again (`chocolate_fix21`) at the same views: median luma difference 7% -> 5%, views within 15% of the luma 508 -> 550, median image difference 1.4 -> 1.1, views under an image difference of 5 663 -> 673 of 720. Then with eight shadow lights chosen by the view, `noSelfShadow` and lamps' glow following their light (`chocolate_fix22`, the table below): 4%, 556, 1.0, 675 (60 views closer, 21 further off, all of those flicker: shot 10 times, each has shots as close as before). With Doom 3's light direction per vertex (`chocolate_fix23`): views within 15% of the luma 556 -> 567, views under 5 675 -> 678 (erebus5's 5 9.3 -> 5.3, erebus3's 9 8.1 -> 3.5, phobos1's 14 6.4 -> 0.6; the two that got further off, enpro's 1 and delta3's 11, shot 10 times are as close as before: a flickering lamp and the map's first frames).
 
 | Map | Views | Luma here | Luma chocolate | Median luma difference | Views within 15% | Median image difference | Views under 5 | Left out (outside areas) |
 |---|---|---|---|---|---|---|---|---|
