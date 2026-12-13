@@ -41,11 +41,19 @@ type
       Stages with "vertexColor" are modulated by them (BuildNode). }
     Colors: array of TVector4;
     Indexes: array of Int32;      { counter-clockwise from the front }
+    { The model's own normals, one per position (LWO: from the surfaces'
+      smoothing angles, ASE: MESH_NORMALS), empty without any. }
+    Normals: array of TVector3;
+    { They are Doom 3 BFG's render vertexes: used as they are. }
+    NormalsFinal: Boolean;
+    { Without normals of its own: not smooth over texture seams. }
+    SeamNormals: Boolean;
     { Has vertex colors for every vertex? }
     function HasColors: Boolean;
     function TriangleCount: Integer;
-    { Smooth normals like Doom 3: vertexes with the same position and
-      texture coordinate share a normal (Doom 3 coordinates). }
+    { Doom 3's normals (idRenderModelStatic::ConvertLWOToModelSurfaces,
+      R_DeriveNormalsAndTangents; Doom 3 coordinates): the model's own, or,
+      for a material with a "renderbump" line, smooth ones. }
     function ComputeNormals: TVector3List;
   end;
 
@@ -151,21 +159,52 @@ begin
 end;
 
 function TD3StaticSurface.ComputeNormals: TVector3List;
+const
+  { r_slopNormal: normals this near (the cosine) are one }
+  SameNormal = 0.98;
 var
   Keys: specialize TDictionary<String, Integer>;
-  Group: array of Integer;
+  Group, Next, First: array of Integer;
   Sums: array of TVector3;
+  Areas: array of Single;
   I, T, G: Integer;
   Key: String;
   N: TVector3;
+  Explicit_, Unsmoothed: Boolean;
+  M: TD3Material;
 begin
+  Result := TVector3List.Create;
+  Result.Count := Length(Positions);
+  Explicit_ := (Length(Normals) > 0) and (Length(Normals) = Length(Positions));
+  Unsmoothed := False;
+  if Explicit_ and NormalsFinal then
+  begin
+    for I := 0 to High(Positions) do
+      Result[I] := Normals[I];
+    Exit;
+  end;
+  if Decls <> nil then
+  begin
+    M := Decls.Material(Material);
+    Unsmoothed := M.UnsmoothedTangents;
+    if M.RenderBump then
+      Explicit_ := False;
+  end;
+  { some parts without }
+  if Explicit_ then
+    for I := 0 to High(Normals) do
+      if Normals[I].IsZero then
+        Explicit_ := False;
   Keys := specialize TDictionary<String, Integer>.Create;
   try
     SetLength(Group, Length(Positions));
     for I := 0 to High(Positions) do
     begin
-      Key := Format('%.2f %.2f %.2f %.4f %.4f', [Positions[I].X, Positions[I].Y, Positions[I].Z,
-        TexCoords[I].X, TexCoords[I].Y]);
+      Key := Format('%.2f %.2f %.2f', [Positions[I].X, Positions[I].Y, Positions[I].Z]);
+      { Doom 3's vertexes: a position and a texture coordinate; the normals
+        it makes are smooth over all the vertexes of a position }
+      if Explicit_ or Unsmoothed or SeamNormals then
+        Key := Key + Format(' %.4f %.4f', [TexCoords[I].X, TexCoords[I].Y]);
       if not Keys.TryGetValue(Key, G) then
       begin
         G := Keys.Count;
@@ -173,19 +212,55 @@ begin
       end;
       Group[I] := G;
     end;
+
+    if Explicit_ and not Unsmoothed then
+    begin
+      { the model's own: a vertex takes the first normal near its own }
+      SetLength(First, Keys.Count);
+      for G := 0 to High(First) do
+        First[G] := -1;
+      SetLength(Next, Length(Positions));
+      for I := 0 to High(Positions) do
+      begin
+        N := Normals[I];
+        G := First[Group[I]];
+        while (G >= 0) and (TVector3.DotProduct(Result[G], N) <= SameNormal) do
+          G := Next[G];
+        if G >= 0 then
+          N := Result[G]
+        else
+        begin
+          Next[I] := First[Group[I]];
+          First[Group[I]] := I;
+        end;
+        Result[I] := N;
+      end;
+      Exit;
+    end;
+
     SetLength(Sums, Keys.Count);
+    SetLength(Areas, Keys.Count);
     T := 0;
     while T + 2 < Length(Indexes) do
     begin
       { counter-clockwise from the front, right-handed: (b - a) x (c - a) }
       N := TVector3.CrossProduct(Positions[Indexes[T + 1]] - Positions[Indexes[T]],
         Positions[Indexes[T + 2]] - Positions[Indexes[T]]);
-      for I := 0 to 2 do
-        Sums[Group[Indexes[T + I]]] := Sums[Group[Indexes[T + I]]] + N;
+      if N.Length > 1e-8 then
+        for I := 0 to 2 do
+        begin
+          G := Group[Indexes[T + I]];
+          if not Unsmoothed then
+            Sums[G] := Sums[G] + N.Normalize
+          else
+          if N.Length > Areas[G] then
+          begin
+            Areas[G] := N.Length;
+            Sums[G] := N;
+          end;
+        end;
       Inc(T, 3);
     end;
-    Result := TVector3List.Create;
-    Result.Count := Length(Positions);
     for I := 0 to High(Positions) do
     begin
       N := Sums[Group[I]];
@@ -330,7 +405,8 @@ type
     HasUV: array of Boolean;
     Colors: array of TVector4;  { per polygon-vertex colors (VMAD RGB / RGBA) }
     HasColor: array of Boolean;
-    Tag: Integer;
+    Tag, SmoothGroup: Integer;
+    Normal: TVector3;
   end;
 var
   R: TLwoReader;
@@ -345,6 +421,10 @@ var
   AnyColor: Boolean;
   { the surfaces' own colors, by the index of their tag }
   SurfColors: array of TVector4;
+  { and their greatest smoothing angles (SMAN), radians }
+  SurfSmooth: array of Single;
+  Smooth: Single;
+  PointPolys: array of array of Integer;
   SubId, SurfName: String;
   SubEnd: Integer;
   SurfColor: TVector4;
@@ -355,6 +435,23 @@ var
   Surf: TD3StaticSurface;
   Base, K: Integer;
   PosLw: TVector3;
+
+  { lwGetVertNormals: a polygon's normal and those of the polygons at the
+    point in the same smoothing group whose angle to it is small enough }
+  function CornerNormal(const Poly, Point: Integer; const MaxAngle: Single): TVector3;
+  var
+    H: Integer;
+  begin
+    Result := Polys[Poly].Normal;
+    if MaxAngle <= 0 then
+      Exit;
+    for H in PointPolys[Point] do
+      if (H <> Poly) and (Polys[H].SmoothGroup = Polys[Poly].SmoothGroup) and
+         (ArcCos(Clamped(TVector3.DotProduct(Polys[H].Normal, Polys[Poly].Normal), -1, 1)) <= MaxAngle) then
+        Result := Result + Polys[H].Normal;
+    Result := Result.Normalize;
+  end;
+
 begin
   AnyColor := False;
   Result := False;
@@ -506,6 +603,17 @@ begin
                 end;
                 SurfColors[I] := Color;
               end;
+          end else
+          if (SubId = 'SMAN') and (Count >= 4) then
+          begin
+            Smooth := R.F4;
+            for I := 0 to Tags.Count - 1 do
+              if Tags[I] = SurfName then
+              begin
+                if Length(SurfSmooth) <= I then
+                  SetLength(SurfSmooth, I + 1);
+                SurfSmooth[I] := Smooth;
+              end;
           end;
           R.Pos := SubEnd;
         end;
@@ -539,7 +647,10 @@ begin
           P := PolyBase + R.VX;
           Tag := R.U2;
           if (PtagType = 'SURF') and (P < Length(Polys)) and (Polys[P].Tag <> -2) then
-            Polys[P].Tag := Tag;
+            Polys[P].Tag := Tag
+          else
+          if (PtagType = 'SMGP') and (P < Length(Polys)) then
+            Polys[P].SmoothGroup := Tag;
         end;
       end;
       { chunks are padded to an even size }
@@ -551,6 +662,25 @@ begin
       if not TVector4.PerfectlyEquals(SurfColors[I], Vector4(1, 1, 1, 1)) then
         AnyColor := True;
 
+    SetLength(PointPolys, Length(Points));
+    for I := 0 to High(Polys) do
+      if (Polys[I].Tag <> -2) and (Length(Polys[I].Verts) >= 3) then
+      begin
+        for J := 0 to High(Polys[I].Verts) do
+        begin
+          V := Polys[I].Verts[J];
+          if V >= Length(Points) then
+            V := 0;
+          SetLength(PointPolys[V], Length(PointPolys[V]) + 1);
+          PointPolys[V][High(PointPolys[V])] := I;
+          Polys[I].Verts[J] := V;
+        end;
+        { outwards: turned, like the triangles below }
+        Polys[I].Normal := TVector3.CrossProduct(
+          Points[Polys[I].Verts[High(Polys[I].Verts)]] - Points[Polys[I].Verts[0]],
+          Points[Polys[I].Verts[1]] - Points[Polys[I].Verts[0]]).Normalize;
+      end;
+
     { polygons -> triangle fans per surface, reversed: counter-clockwise
       from the front }
     for I := 0 to High(Polys) do
@@ -561,6 +691,10 @@ begin
       Base := Length(Surf.Positions);
       SetLength(Surf.Positions, Base + Length(Polys[I].Verts));
       SetLength(Surf.TexCoords, Base + Length(Polys[I].Verts));
+      SetLength(Surf.Normals, Base + Length(Polys[I].Verts));
+      Smooth := 0;
+      if Polys[I].Tag <= High(SurfSmooth) then
+        Smooth := SurfSmooth[Polys[I].Tag];
       if Polys[I].Tag <= High(SurfColors) then
         SurfColor := SurfColors[Polys[I].Tag]
       else
@@ -575,6 +709,7 @@ begin
         if V >= Length(Points) then
           V := 0;
         Surf.Positions[Base + J] := Points[V];
+        Surf.Normals[Base + J] := CornerNormal(I, V, Smooth);
         if Polys[I].HasUV[J] then
           Surf.TexCoords[Base + J] := Polys[I].UVs[J]
         else
@@ -697,6 +832,11 @@ var
   TFaces: array of array [0..2] of Integer;
   CFaces: array of array [0..2] of Integer;
   MtlIds: array of Integer;
+  { MESH_NORMALS, per face corner }
+  Normals: array of array [0..2] of TVector3;
+  Rows: array [0..2] of TVector3;
+  NormalFace: Integer;
+  V3: TVector3;
   MaterialRef, Depth, I, K, N, Base: Integer;
   InMesh: Boolean;
   Mat: TAseMaterial;
@@ -725,6 +865,8 @@ var
       SetLength(Surf.Positions, Base + 3);
       SetLength(Surf.TexCoords, Base + 3);
       SetLength(Surf.Indexes, Base + 3);
+      if Length(Normals) > 0 then
+        SetLength(Surf.Normals, Base + 3);
       if HasColors or (Length(Surf.Colors) > 0) then
         SetLength(Surf.Colors, Base + 3);
       for C := 0 to 2 do
@@ -738,6 +880,8 @@ var
         Surf.TexCoords[Base + C] := Vector2(UV.X * Mat.UTiling + Mat.UOffset,
           UV.Y * Mat.VTiling + Mat.VOffset);
         Surf.Indexes[Base + C] := Base + C;
+        if F < Length(Normals) then
+          Surf.Normals[Base + C] := Normals[F][C];
         if Length(Surf.Colors) > 0 then
         begin
           Surf.Colors[Base + C] := Vector4(1, 1, 1, 1);
@@ -749,6 +893,7 @@ var
     Faces := nil;
     TFaces := nil;
     CFaces := nil;
+    Normals := nil;
     MtlIds := nil;
     Verts := nil;
     TVerts := nil;
@@ -760,6 +905,7 @@ begin
   L := TDoom3Lexer.Create(Text);
   try
     MaterialRef := 0;
+    NormalFace := -1;
     InMesh := False;
     Depth := 0;
     while L.Next(Tok) do
@@ -781,6 +927,39 @@ begin
         FlushObject;
         MaterialRef := 0;
         InMesh := True;
+        NormalFace := -1;
+        Rows[0] := Vector3(1, 0, 0);
+        Rows[1] := Vector3(0, 1, 0);
+        Rows[2] := Vector3(0, 0, 1);
+      end else
+      if InMesh and (SameText(Tok, '*TM_ROW0') or SameText(Tok, '*TM_ROW1') or SameText(Tok, '*TM_ROW2')) then
+      begin
+        I := Ord(Tok[Length(Tok)]) - Ord('0');
+        Rows[I].X := L.ReadFloat;
+        Rows[I].Y := L.ReadFloat;
+        Rows[I].Z := L.ReadFloat;
+      end else
+      if InMesh and SameText(Tok, '*MESH_FACENORMAL') then
+      begin
+        NormalFace := L.ReadInt;
+        L.ReadFloat;
+        L.ReadFloat;
+        L.ReadFloat;
+        if Length(Normals) < Length(Faces) then
+          SetLength(Normals, Length(Faces));
+      end else
+      if InMesh and SameText(Tok, '*MESH_VERTEXNORMAL') then
+      begin
+        N := L.ReadInt;
+        V3.X := L.ReadFloat;
+        V3.Y := L.ReadFloat;
+        V3.Z := L.ReadFloat;
+        { turned by the object's matrix (ASE_KeyMESH_NORMALS) }
+        V3 := (Rows[0] * V3.X + Rows[1] * V3.Y + Rows[2] * V3.Z).Normalize;
+        if (NormalFace >= 0) and (NormalFace < Length(Normals)) then
+          for K := 0 to 2 do
+            if Faces[NormalFace][K] = N then
+              Normals[NormalFace][K] := V3;
       end else
       if InMesh and SameText(Tok, '*MESH_NUMVERTEX') then
         SetLength(Verts, L.ReadInt)
@@ -1457,6 +1636,7 @@ var
     end;
     HasColors := Length(M.Colors) > 0;
     Surf := SurfaceFor(Mat);
+    Surf.SeamNormals := True;
     Base := Length(Surf.Positions);
     SetLength(Surf.Positions, Base + Length(M.Faces) * 3);
     SetLength(Surf.TexCoords, Length(Surf.Positions));
@@ -1831,10 +2011,9 @@ begin
   finally
     R.Free;
   end;
+  DropModelBackSides(Brm, @TwoSidedMaterial);
   for I := 0 to High(Brm.Surfaces) do
   begin
-    if TwoSidedMaterial(Brm.Surfaces[I].Material) then
-      DropBackSides(Brm.Surfaces[I]);
     N := Length(Brm.Surfaces[I].Verts);
     if (N = 0) or (Length(Brm.Surfaces[I].Indexes) < 3) then
       Continue;
@@ -1843,10 +2022,13 @@ begin
     Surf.Material := Brm.Surfaces[I].Material;
     SetLength(Surf.Positions, N);
     SetLength(Surf.TexCoords, N);
+    SetLength(Surf.Normals, N);
+    Surf.NormalsFinal := True;
     Colored := False;
     for J := 0 to N - 1 do
     begin
       Surf.Positions[J] := Brm.Surfaces[I].Verts[J].Position;
+      Surf.Normals[J] := Brm.Surfaces[I].Verts[J].Normal;
       Surf.TexCoords[J] := Vector2(Brm.Surfaces[I].Verts[J].ST.X, 1 - Brm.Surfaces[I].Verts[J].ST.Y);
       if PCardinal(@Brm.Surfaces[I].Verts[J].Color[0])^ <> $FFFFFFFF then
         Colored := True;

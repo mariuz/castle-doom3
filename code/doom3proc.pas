@@ -372,10 +372,9 @@ begin
             Continue;
           end;
           M := nil;
+          DropModelBackSides(Brm, @TwoSidedMaterial);
           for I := 0 to High(Brm.Surfaces) do
           begin
-            if TwoSidedMaterial(Brm.Surfaces[I].Material) then
-              DropBackSides(Brm.Surfaces[I]);
             N := Length(Brm.Surfaces[I].Verts);
             if (N = 0) or (Length(Brm.Surfaces[I].Indexes) = 0) then
               Continue;

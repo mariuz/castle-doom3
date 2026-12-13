@@ -2197,7 +2197,15 @@ var
   Coord: TCoordinateNode;
   Unlit: TUnlitMaterialNode;
   Transform: TMatrixTransformNode;
+  MaterialName: String;
+  NoSelfShadow: Boolean;
 begin
+  { the boxes stand for the body: without self-shadows when its materials
+    have none (the boxes are fatter than the body, so they darken it) }
+  NoSelfShadow := False;
+  for MaterialName in MeshMaterials do
+    if Decls.Material(MaterialName).CastsShadows and Decls.Material(MaterialName).NoSelfShadow then
+      NoSelfShadow := True;
   for J := 0 to High(FModel.Joints) do
   begin
     { the joint-space positions of the weights the joint dominates }
@@ -2239,6 +2247,7 @@ begin
     Shape := TShapeNode.Create;
     Shape.Geometry := Geometry;
     Shape.Material := Unlit;
+    SetNoSelfShadow(Shape.Appearance, NoSelfShadow);
     { a shadow-only caster: not rendered (it would show where the body is
       thinner than the box), CGE still casts its shadow volumes }
     Shape.Visible := False;

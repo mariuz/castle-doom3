@@ -835,7 +835,9 @@ begin
         try
           SpawnParms.FromKeys(B.Entity.Pairs);
           for C := 0 to 11 do
-            if Abs(SpawnParms.Parms[C] - B.Parms.Parms[C]) > 0.0001 then
+            { a lamp's color is its light's (UpdateLightModel) }
+            if ((C > 2) or (FMap.FindLight(B.Entity.Name) < 0)) and
+               (Abs(SpawnParms.Parms[C] - B.Parms.Parms[C]) > 0.0001) then
               Add(['parm', B.Entity.Name, IntToStr(C), SaveFloat(B.Parms.Parms[C])]);
         finally
           SpawnParms.Free;
@@ -918,7 +920,7 @@ begin
       if FMap.Light(I).Entity <> nil then
       begin
         Info := FMap.Light(I);
-        Add(['light', Info.Entity.Name, IntToStr(Ord(Info.StartOn))]);
+        Add(['light', Info.Entity.Name, IntToStr(Ord(Info.StartOn)), IntToStr(Info.Level)]);
         S := '';
         for C := 0 to High(Info.Parms.Parms) do
           S := S + SaveFloat(Info.Parms.Parms[C]) + ' ';
@@ -1499,6 +1501,9 @@ begin
             I := FMap.FindLight(Name);
             if (I >= 0) and (FMap.Light(I).StartOn <> (FieldInt(2) <> 0)) then
               FMap.SetLightOn(I, FieldInt(2) <> 0);
+            { the level of a dimmed light (saves before it: none) }
+            if (I >= 0) and (FieldInt(2) <> 0) and (FieldInt(3) > 0) and (FMap.Light(I).Level <> FieldInt(3)) then
+              FMap.SetLightLevel(I, FieldInt(3));
           end;
         'hidden':
           begin

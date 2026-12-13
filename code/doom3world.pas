@@ -350,6 +350,9 @@ type
     destructor Destroy; override;
   end;
 
+  { a sound's loudness (0..1 and over), 60 values a second }
+  TD3Envelope = array of Single;
+
   { A light's s_shader sound, for its shader's "sound" (its amplitude):
     not played (a thousand buzzing lights would take the sound sources
     from the fight), only its time }
@@ -359,7 +362,7 @@ type
       (LinkLightSounds) }
     Source: Integer;
     { the sound's peak amplitude per 1/60 s (SoundEnvelope) }
-    Envelope: TBytes;
+    Envelope: TD3Envelope;
     Looping: Boolean;
     StartTime: Single;
   end;
@@ -1105,7 +1108,7 @@ type
       several: idSoundShader's random choice) }
     FSoundLastFile: specialize TDictionary<String, Integer>;
     { SoundEnvelope's results by sound URL }
-    FSoundEnvelopes: specialize TDictionary<String, TBytes>;
+    FSoundEnvelopes: specialize TDictionary<String, TD3Envelope>;
     FScriptLights: specialize TObjectList<TD3ScriptLight>;
     FLightSounds: array of TD3LightSound;
     { sound occlusion: each portal's shortest way to the listener (crossing
@@ -1516,7 +1519,7 @@ type
       22 kHz file) from that time, idSoundWorldLocal::FindAmplitude's
       window (AMPLITUDE_SAMPLES, MIXBUFFER_SAMPLES / 8); cached, empty if
       the file doesn't decode. }
-    function SoundEnvelope(const Url: String): TBytes;
+    function SoundEnvelope(const Url: String): TD3Envelope;
     { lights whose shader follows their sound ("sound"): their amplitude now }
     procedure UpdateLightSounds;
     procedure SpawnScriptLight(const E: TD3MapEntity);
@@ -2751,7 +2754,7 @@ uses
   CastleLog, CastleUtils, CastleQuaternions,
   Generics.Defaults,
   CastleShapes, CastleTriangles,
-  Doom3Files, Doom3VorbisSound, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
+  Doom3Files, Doom3Bfg, Doom3VorbisSound, Doom3Collision, Doom3Lexer, Doom3Expressions, Doom3StaticModels, Doom3Scene,
   Doom3AF, Doom3Images, Doom3LightEffects, Doom3Settings,
   CastleInternalSoundFile;
 
@@ -3162,7 +3165,7 @@ begin
   FSpeakers := specialize TObjectList<TD3Speaker>.Create(True);
   FSounds := specialize TObjectDictionary<String, TCastleSound>.Create([doOwnsValues]);
   FSoundLastFile := specialize TDictionary<String, Integer>.Create;
-  FSoundEnvelopes := specialize TDictionary<String, TBytes>.Create;
+  FSoundEnvelopes := specialize TDictionary<String, TD3Envelope>.Create;
   FTriggers := specialize TObjectList<TD3Trigger>.Create(True);
   FRouteIgnoredDamage := TStringList.Create;
   FEntities := specialize TDictionary<String, TD3MapEntity>.Create;
@@ -3541,8 +3544,10 @@ begin
   FSounds.Add(Key, Result);
 end;
 
-function TD3Game.SoundEnvelope(const Url: String): TBytes;
+function TD3Game.SoundEnvelope(const Url: String): TD3Envelope;
 var
+  Table: TBytes;
+  Stream: TStream;
   F: TSoundFile;
   Samples: PSmallInt;
   Frames, Block, Window, Blocks, B, I, High_, Low_, V: Integer;
@@ -3553,6 +3558,28 @@ begin
     Exit;
   if FSoundEnvelopes.TryGetValue(Url, Result) then
     Exit;
+  { Doom 3 BFG's sounds have their amplitudes with them
+    (idSoundSample_XAudio2::GetAmplitude: 255 is 1) }
+  if D3Fs.IsBfg and (Copy(Url, 1, 6) = 'd3fs:/') then
+  begin
+    Stream := D3Fs.OpenGenerated(Copy(Url, 7, MaxInt));
+    if Stream <> nil then
+    begin
+      try
+        Table := BfgSoundAmplitude(Stream);
+      finally
+        FreeAndNil(Stream);
+      end;
+      if Length(Table) > 0 then
+      begin
+        SetLength(Result, Length(Table));
+        for B := 0 to High(Table) do
+          Result[B] := Table[B] / 255;
+        FSoundEnvelopes.Add(Url, Result);
+        Exit;
+      end;
+    end;
+  end;
   try
     F := TSoundFile.Create(Url);
     try
@@ -3576,7 +3603,11 @@ begin
           if V < Low_ then
             Low_ := V;
         end;
-        Result[B] := Min(255, (High_ - Low_) * 127 div 32767);
+        { idSoundWorldLocal::FindAmplitude: atan of the samples' range over
+          full scale, 1 at 45 degrees; the samples' own level, not scaled by
+          the shader's volume (light_flicker_117 is -30 dB and lights its
+          room fully) }
+        Result[B] := ArcTan(Min(255, (High_ - Low_) * 127 div 32767) / 127) / (Pi / 4);
       end;
     finally
       F.Free;
@@ -3601,15 +3632,20 @@ begin
   if N < 0 then
     Exit;
   Snd := SoundFromShader(E.Value('s_shader'));
-  if Snd = nil then
+  { Doom 3 BFG plays a default sound for a missing one: its amplitude is 1
+    (idSoundSample_XAudio2::GetAmplitude) }
+  if (Snd = nil) and not (D3Fs.IsBfg and (E.Value('s_shader') <> '')) then
     Exit;
   Shader := Decls.SoundShader(E.Value('s_shader'));
   I := Length(FLightSounds);
   SetLength(FLightSounds, I + 1);
   FLightSounds[I].Light := N;
   FLightSounds[I].Source := N;
-  FLightSounds[I].Envelope := SoundEnvelope(Snd.Url);
-  FLightSounds[I].Looping := (Shader <> nil) and (Shader.Looping or E.BoolValue('s_looping'));
+  if Snd <> nil then
+    FLightSounds[I].Envelope := SoundEnvelope(Snd.Url)
+  else
+    FLightSounds[I].Envelope := [1.0];
+  FLightSounds[I].Looping := E.BoolValue('s_looping') or ((Shader <> nil) and Shader.Looping);
   FLightSounds[I].StartTime := FTime;
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
@@ -3788,11 +3824,7 @@ begin
       if FLightSounds[I].Looping then
         Index := Index mod Length(FLightSounds[I].Envelope);
       if Index < Length(FLightSounds[I].Envelope) then
-        { idSoundWorldLocal::FindAmplitude: atan of the samples' range
-          over full scale, 1 at 45 degrees; the samples' own level, not
-          scaled by the shader's volume (light_flicker_117 is -30 dB and
-          lights its room fully) }
-        Amplitude := ArcTan(FLightSounds[I].Envelope[Index] / 127) / (Pi / 4);
+        Amplitude := FLightSounds[I].Envelope[Index];
     end;
     FMap.SetLightSound(FLightSounds[I].Light, Amplitude);
   end;
@@ -9110,6 +9142,7 @@ begin
         SpawnMisc(E);
     end;
   LinkLightSounds;
+  FMap.UpdateLightModels;
   SpawnEmitters;
   SpawnParticleDeforms;
   SpawnFuncPortals;
@@ -9618,8 +9651,15 @@ begin
     I := FMap.FindLight(E.Name);
     if I >= 0 then
     begin
-      FMap.SetLightOn(I, not FMap.Light(I).StartOn);
-      WritelnLog('Doom3World', 'Light %s %s', [E.Name, BoolToStr(FMap.Light(I).StartOn, 'on', 'off')]);
+      { on at its full level, then down by one level at a time }
+      if FMap.Light(I).StartOn then
+        FMap.SetLightLevel(I, FMap.Light(I).Level - 1)
+      else
+        FMap.SetLightOn(I, True);
+      if FMap.Light(I).StartOn and (FMap.Light(I).Level < FMap.Light(I).Levels) then
+        WritelnLog('Doom3World', 'Light %s dimmed to level %d of %d', [E.Name, FMap.Light(I).Level, FMap.Light(I).Levels])
+      else
+        WritelnLog('Doom3World', 'Light %s %s', [E.Name, BoolToStr(FMap.Light(I).StartOn, 'on', 'off')]);
     end;
     Exit;
   end;

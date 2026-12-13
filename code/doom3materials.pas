@@ -28,10 +28,16 @@ type
     changing it (setShaderParm, setColor) shows at once. }
   TD3EntityParms = class
     Parms: array [0..11] of Single;
+    { the amplitude of the entity's sound (a lamp's: its light's) }
+    Sound: Single;
     constructor Create;
     { _color (parms 0..2) and shaderParmN keys. }
     procedure FromKeys(const Keys: TStrings);
   end;
+
+{ Marks an appearance of a material with "noSelfShadow" (CGE change AM;
+  without it nothing changes; env CD3_NO_SELF_SHADOW=0 neither). }
+procedure SetNoSelfShadow(const App: TAppearanceNode; const Value: Boolean);
 
 { A new appearance for a material (nodes must not be shared between scenes;
   textures are still shared through CGE's URL cache). Parms: the entity's
@@ -315,6 +321,7 @@ var
   { env CD3_SHADOW_RULE=old: surfaces cast unless noShadows (before
     2026-12-08), not Doom 3's whole rule }
   OldShadowRule: Boolean;
+  IgnoreNoSelfShadow: Boolean;
   { env CD3_TRANSLUCENT_ADD=0: translucent lit materials alpha blended
     (before 2026-12-08), not added like Doom 3's interactions }
   OldTranslucentBlend: Boolean;
@@ -333,6 +340,15 @@ type
     Unlit: TUnlitMaterialNode; { nil when the color is constant }
     Blend: TD3BlendMode;
     Parms: TD3EntityParms; { nil: the world's }
+  end;
+
+  { A lit material whose diffuse or specular stage has a color that
+    changes (hell's symbols: "red (fireballTable[ time * .2 ]) * parm0"). }
+  TLitSurface = record
+    Material: TMaterialNode;
+    Diffuse, Specular: TColorExprs;
+    DiffuseScale, SpecularScale: TVector3;
+    Parms: TD3EntityParms;
   end;
 
   { A shape drawn while a stage condition holds. }
@@ -405,6 +421,7 @@ type
 
 var
   AnimatedSurfaces: specialize TList<TAnimatedSurface>;
+  LitSurfaces: specialize TList<TLitSurface>;
   HazeScrolls: specialize TList<THazeScroll>;
   XraySurfaces: specialize TList<TXraySurface>;
   XrayScale: Single = 1;
@@ -464,6 +481,8 @@ begin
   if Parms <> nil then
     for I := 0 to 11 do
       Result.Parms[I] := Parms.Parms[I];
+  if Parms <> nil then
+    Result.Sound := Parms.Sound;
 end;
 
 procedure TNodeWatcher.NodeDestroyed(const Node: TX3DNode);
@@ -473,6 +492,9 @@ begin
   for I := AnimatedSurfaces.Count - 1 downto 0 do
     if (AnimatedSurfaces[I].Transform = Node) or (AnimatedSurfaces[I].Unlit = Node) then
       AnimatedSurfaces.Delete(I);
+  for I := LitSurfaces.Count - 1 downto 0 do
+    if LitSurfaces[I].Material = Node then
+      LitSurfaces.Delete(I);
   for I := HazeScrolls.Count - 1 downto 0 do
     if HazeScrolls[I].Field.ParentNode = Node then
       HazeScrolls.Delete(I);
@@ -611,6 +633,34 @@ begin
     XraySurfaces[I].Color.Send(XrayStageColor(XraySurfaces[I], Time, Panes and XraySurfaces[I].Window));
 end;
 
+{ A lit stage's color: each register clamped to 0..1, the material's field
+  set only when it changes. }
+procedure ApplyLitColor(const S: TLitSurface; const Time: Single);
+var
+  Ctx: TD3ExprContext;
+
+  function Color(const Exprs: TColorExprs; const Scale: TVector3): TVector3;
+  var
+    I: Integer;
+  begin
+    Result := Scale;
+    for I := 0 to 2 do
+      if Exprs[I] <> nil then
+        Result.Data[I] := Scale.Data[I] * Clamped(Exprs[I].Eval(Ctx), 0, 1);
+  end;
+
+var
+  C: TVector3;
+begin
+  Ctx := ContextFor(S.Parms, Time);
+  C := Color(S.Diffuse, S.DiffuseScale);
+  if not TVector3.Equals(C, S.Material.DiffuseColor, 0.002) then
+    S.Material.DiffuseColor := C;
+  C := Color(S.Specular, S.SpecularScale);
+  if not TVector3.Equals(C, S.Material.SpecularColor, 0.002) then
+    S.Material.SpecularColor := C;
+end;
+
 procedure UpdateAnimatedSurfaces(const Time: Single);
 var
   I, K: Integer;
@@ -648,6 +698,9 @@ begin
     if (S.Unlit <> nil) and SceneShown(S.Unlit) then
       ApplyStageColor(S.ColorExpr, S.Unlit, S.Blend, ECtx);
   end;
+  for I := 0 to LitSurfaces.Count - 1 do
+    if SceneShown(LitSurfaces[I].Material) then
+      ApplyLitColor(LitSurfaces[I], Time);
   for I := 0 to HazeScrolls.Count - 1 do
   begin
     H := HazeScrolls[I];
@@ -1020,6 +1073,7 @@ end;
 procedure ClearAnimatedSurfaces;
 begin
   AnimatedSurfaces.Clear;
+  LitSurfaces.Clear;
   HazeScrolls.Clear;
   XraySurfaces.Clear;
   Inc(XrayGenerationNow);
@@ -2613,9 +2667,11 @@ end;
   images (image programs; the compressed normal map's effect is added to
   App). }
 function LitMaterialNode(const App: TAppearanceNode;
-  const DiffuseImage, BumpImage, SpecularImage: String): TMaterialNode;
+  const DiffuseImage, BumpImage, SpecularImage: String;
+  const DiffuseColor, SpecularColor: TColorExprs; const Parms: TD3EntityParms): TMaterialNode;
 var
   Url: String;
+  Lit: TLitSurface;
   Mat: TMaterialNode;
 begin
   Mat := TMaterialNode.Create;
@@ -2666,7 +2722,26 @@ begin
     Mat.SpecularTexture := MakeTexture(Url);
   end else
     Mat.SpecularColor := Vector3(DefaultSpecular, DefaultSpecular, DefaultSpecular);
+  Lit.Material := Mat;
+  Lit.Diffuse := DiffuseColor;
+  Lit.Specular := SpecularColor;
+  Lit.DiffuseScale := Mat.DiffuseColor;
+  Lit.SpecularScale := Mat.SpecularColor;
+  Lit.Parms := Parms;
+  ApplyLitColor(Lit, 0);
+  if ColorAnimated(DiffuseColor, Parms) or ColorAnimated(SpecularColor, Parms) then
+  begin
+    Mat.AddDestructionNotification({$ifdef FPC}@{$endif} NodeWatcher.NodeDestroyed);
+    LitSurfaces.Add(Lit);
+  end;
   Result := Mat;
+end;
+
+procedure SetNoSelfShadow(const App: TAppearanceNode; const Value: Boolean);
+begin
+  {$if declared(ShadowVolumesNoSelfShadow)}
+  App.InternalNoSelfShadow := Value and not IgnoreNoSelfShadow;
+  {$endif}
 end;
 
 { The second interaction set of a material (TD3Material.Diffuse2Image):
@@ -2682,7 +2757,9 @@ begin
   Result := TAppearanceNode.Create;
   Inc(Layer2Shapes);
   Result.ShadowCaster := False;
-  Mat := LitMaterialNode(Result, M.Diffuse2Image, M.Bump2Image, M.Specular2Image);
+  SetNoSelfShadow(Result, M.NoSelfShadow);
+  Mat := LitMaterialNode(Result, M.Diffuse2Image, M.Bump2Image, M.Specular2Image,
+    M.Diffuse2ColorExpr, M.Specular2ColorExpr, Parms);
   { the global ambient once, with the first set }
   Mat.AmbientIntensity := 0;
   Result.Material := Mat;
@@ -2711,10 +2788,12 @@ begin
     Result.ShadowCaster := not M.NoShadows
   else
     Result.ShadowCaster := M.CastsShadows;
+  SetNoSelfShadow(Result, M.NoSelfShadow);
 
   if M.DiffuseImage <> '' then
   begin
-    Result.Material := LitMaterialNode(Result, M.DiffuseImage, M.BumpImage, M.SpecularImage);
+    Result.Material := LitMaterialNode(Result, M.DiffuseImage, M.BumpImage, M.SpecularImage,
+      M.DiffuseColorExpr, M.SpecularColorExpr, Parms);
     SetupStage(Result, M.StageColorExpr, M.StageBlend, M.DiffuseTexOps, nil, Parms);
     if M.AlphaTest >= 0 then
     begin
@@ -2752,10 +2831,12 @@ end;
 
 initialization
   OldShadowRule := GetEnvironmentVariable('CD3_SHADOW_RULE') = 'old';
+  IgnoreNoSelfShadow := GetEnvironmentVariable('CD3_NO_SELF_SHADOW') = '0';
   OldTranslucentBlend := GetEnvironmentVariable('CD3_TRANSLUCENT_ADD') = '0';
   SpecularMapScale := StrToFloatDef(GetEnvironmentVariable('CD3_SPECULAR_SCALE'), 2);
   D3DrawParticleDeformSurfaces := GetEnvironmentVariable('CD3_PARTICLE_DEFORM_SURFACES') <> '0';
   AnimatedSurfaces := specialize TList<TAnimatedSurface>.Create;
+  LitSurfaces := specialize TList<TLitSurface>.Create;
   HazeScrolls := specialize TList<THazeScroll>.Create;
   XraySurfaces := specialize TList<TXraySurface>.Create;
   ConditionalShapes := specialize TList<TConditionalShape>.Create;
@@ -2767,6 +2848,7 @@ initialization
   NodeWatcher := TNodeWatcher.Create;
 finalization
   FreeAndNil(AnimatedSurfaces);
+  FreeAndNil(LitSurfaces);
   FreeAndNil(HazeScrolls);
   FreeAndNil(XraySurfaces);
   FreeAndNil(ConditionalShapes);

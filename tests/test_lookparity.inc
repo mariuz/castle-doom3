@@ -48,6 +48,9 @@ var
   Edges: TD3ShadowEdges;
   Open: Boolean;
   V: TVector4List;
+  Geometry: TIndexedTriangleSetNode;
+  Coord: TCoordinateNode;
+  Caster: TD3OpenCaster;
 
   procedure Volume(const Light: TVector3; const Box: TBox3D);
   begin
@@ -80,6 +83,21 @@ begin
     V.Clear;
     D3ShadowVolume(TetraPoints, TetraIndexes, Edges, TMatrix4.Identity, Vector3(0.1, 0.1, 10), TBox3D.Empty, V);
     Check((V.Count > 0) and VolumeClosed(V), 'the tetrahedron''s volume is closed');
+
+    { a precomputed volume ("_prelight_...") is drawn as it is }
+    Geometry := TIndexedTriangleSetNode.Create;
+    Coord := TCoordinateNode.Create;
+    Coord.SetPoint(TetraPoints);
+    Geometry.Coord := Coord;
+    Geometry.SetIndex(TetraIndexes);
+    Caster := TD3OpenCaster.Create(Geometry, True);
+    try
+      Check(Caster.IsVolume and (Length(Caster.Indexes) = Length(TetraIndexes)) and (Length(Caster.Edges) = 0),
+        'a shadow volume keeps its triangles, no silhouette');
+    finally
+      FreeAndNil(Caster);
+      FreeAndNil(Geometry);
+    end;
   finally
     FreeAndNil(V);
   end;
@@ -611,6 +629,23 @@ begin
   CheckEquals('', M.DiffuseImage, 'a translucent one shows what is behind it');
   M.Free;
 
+  { the colors of lit stages (xiantex3_dark's rgb .5) }
+  M := Decls.ParseMaterial('test/inline_dark', 'bumpmap l_local.tga' + LineEnding +
+    '{ blend diffusemap map l_d.tga' + LineEnding + 'rgb .5' + LineEnding + '}' + LineEnding +
+    '{ blend specularmap map l_s.tga' + LineEnding + 'red parm0' + LineEnding + '}');
+  Check((M.DiffuseColorExpr[0] <> nil) and M.DiffuseColorExpr[2].IsConstant and
+    (M.SpecularColorExpr[0] <> nil) and (M.SpecularColorExpr[1] = nil), 'lit stages'' colors');
+  if M.DiffuseColorExpr[0] <> nil then
+    CheckNear(0.5, M.DiffuseColorExpr[0].Eval(Default(TD3ExprContext)), 'rgb .5');
+  M.Free;
+  { two lit sets without vertex colors: only the first is drawn, so it
+    doesn't fade away }
+  M := Decls.ParseMaterial('test/inline_fade', '{ blend diffusemap map l_d.tga' + LineEnding +
+    'rgb 1 - time' + LineEnding + '}' + LineEnding +
+    '{ blend diffusemap map l_d2.tga' + LineEnding + 'rgb time' + LineEnding + '}');
+  Check(M.DiffuseColorExpr[0] = nil, 'a fade to a set that isn''t drawn is left out');
+  M.Free;
+
   { a LWO surface's own color is its vertex color }
   Stream := ColoredLwo;
   Model := TD3StaticModel.Create;
@@ -630,6 +665,124 @@ begin
   end;
 
   CheckNear(0, DefaultSpecular, 'no highlights without a specular map');
+end;
+
+{ Static models' normals: their own, smooth ones without any. }
+procedure TestStaticModelNormals;
+const
+  Ase =
+    '*MATERIAL_LIST { *MATERIAL_COUNT 1 *MATERIAL 0 { *MATERIAL_NAME "a" *MAP_DIFFUSE {' +
+    ' *BITMAP "//base/textures/test/normals.tga" *UVW_U_TILING 1 *UVW_V_TILING 1 } } }' + LineEnding +
+    '*GEOMOBJECT { *NODE_TM { *TM_ROW0 0 1 0 *TM_ROW1 -1 0 0 *TM_ROW2 0 0 1 } *MESH {' + LineEnding +
+    ' *MESH_NUMVERTEX 3 *MESH_NUMFACES 1' + LineEnding +
+    ' *MESH_VERTEX_LIST { *MESH_VERTEX 0 0 0 0 *MESH_VERTEX 1 1 0 0 *MESH_VERTEX 2 0 1 0 }' + LineEnding +
+    ' *MESH_FACE_LIST { *MESH_FACE 0: A: 0 B: 1 C: 2 AB: 1 BC: 1 CA: 1 *MESH_SMOOTHING 1 *MESH_MTLID 0' + LineEnding +
+    ' } *MESH_NORMALS { *MESH_FACENORMAL 0 0 0 1' + LineEnding +
+    ' *MESH_VERTEXNORMAL 0 1 0 0 *MESH_VERTEXNORMAL 2 0 1 0 *MESH_VERTEXNORMAL 1 0 0 1 } }' + LineEnding +
+    ' *MATERIAL_REF 0 }';
+var
+  S: TD3StaticSurface;
+  N: TVector3List;
+  Model: TD3StaticModel;
+  M: TD3Material;
+  I: Integer;
+begin
+  { a floor and a wall, meeting at two positions: 0 / 3 and 1 / 5 }
+  S := TD3StaticSurface.Create;
+  try
+    S.Material := 'test/no_such_material';
+    S.Positions := [Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(0, 10, 0),
+      Vector3(0, 0, 0), Vector3(0, 0, 10), Vector3(10, 0, 0)];
+    S.Indexes := [0, 1, 2, 3, 4, 5];
+    SetLength(S.TexCoords, 6);
+    S.TexCoords[3] := Vector2(0.5, 0.5);
+    N := S.ComputeNormals;
+    CheckVec(Vector3(0, 0.7071, 0.7071), N[0], 'smooth across the edge');
+    CheckVec(N[0], N[3], 'over a texture seam too');
+    CheckVec(Vector3(0, 0, 1), N[2], 'the floor''s own corner');
+    N.Free;
+    S.SeamNormals := True;
+    N := S.ComputeNormals;
+    CheckVec(Vector3(0, 0, 1), N[0], 'a seam kept');
+    N.Free;
+
+    SetLength(S.Normals, 6);
+    for I := 0 to 5 do
+      if I < 3 then
+        S.Normals[I] := Vector3(0, 0, 1)
+      else
+        S.Normals[I] := Vector3(0, 1, 0);
+    N := S.ComputeNormals;
+    CheckVec(Vector3(0, 0, 1), N[1], 'the model''s own normals: a hard edge (the floor)');
+    CheckVec(Vector3(0, 1, 0), N[5], 'and the wall');
+    N.Free;
+    S.Normals[5] := Vector3(0, 0.1, 0.995);
+    N := S.ComputeNormals;
+    CheckVec(Vector3(0, 0, 1), N[5], 'nearly the same normal at a vertex: one');
+    N.Free;
+    S.NormalsFinal := True;
+    N := S.ComputeNormals;
+    CheckVec(Vector3(0, 0.1, 0.995), N[5], 'Doom 3 BFG''s are as they are');
+    N.Free;
+  finally
+    S.Free;
+  end;
+
+  Model := TD3StaticModel.Create;
+  try
+    Check(Model.LoadAse(Ase), 'an ASE with normals loads');
+    if (Model.Surfaces.Count = 1) and (Length(Model.Surfaces[0].Normals) = 3) then
+    begin
+      CheckVec(Vector3(0, 1, 0), Model.Surfaces[0].Normals[0], 'its normals are turned by the object''s matrix');
+      CheckVec(Vector3(0, 0, 1), Model.Surfaces[0].Normals[1], 'by vertex number, not order');
+      CheckVec(Vector3(-1, 0, 0), Model.Surfaces[0].Normals[2], 'the third');
+    end else
+      Check(False, 'an ASE''s normals');
+  finally
+    Model.Free;
+  end;
+
+  M := Decls.ParseMaterial('test/inline_renderbump', 'renderbump -size 256 256 a.tga b.lwo' + LineEnding +
+    'unsmoothedTangents' + LineEnding + '{ blend diffusemap map a.tga }');
+  Check(M.RenderBump and M.UnsmoothedTangents and (M.DiffuseImage = 'a.tga'), 'renderbump and unsmoothedTangents');
+  M.Free;
+end;
+
+function AlwaysTwoSided(const MaterialName: String): Boolean;
+begin
+  Result := MaterialName <> 'one';
+end;
+
+procedure TestDropModelBackSides;
+var
+  M: TBfgModel;
+
+  function Surface(const Material: String; const Indexes: array of Int32): TBfgSurface;
+  var
+    I: Integer;
+  begin
+    Result := Default(TBfgSurface);
+    Result.Material := Material;
+    SetLength(Result.Verts, 4);
+    for I := 0 to 3 do
+    begin
+      Result.Verts[I] := Default(TBfgVertex);
+      Result.Verts[I].Position := Vector3(I, I * I, 5);
+    end;
+    SetLength(Result.Indexes, Length(Indexes));
+    for I := 0 to High(Indexes) do
+      Result.Indexes[I] := Indexes[I];
+  end;
+
+begin
+  M := Default(TBfgModel);
+  M.Surfaces := [Surface('fence', [0, 1, 2, 0, 2, 3]), Surface('one', [0, 1, 2]),
+    Surface('fence', [1, 0, 2, 2, 0, 3]), Surface('one', [1, 0, 2]), Surface('fence', [0, 1, 2, 0, 2, 3])];
+  CheckEquals(1, DropModelBackSides(M, @AlwaysTwoSided), 'a back side of its own is taken away');
+  CheckEquals(6, Length(M.Surfaces[0].Indexes), 'the front stays');
+  CheckEquals(0, Length(M.Surfaces[2].Indexes), 'the back is empty');
+  CheckEquals(3, Length(M.Surfaces[3].Indexes), 'one sided materials'' stay');
+  CheckEquals(6, Length(M.Surfaces[4].Indexes), 'one facing the same way stays');
 end;
 
 { Doom 3 BFG's two sided surfaces have a turned copy of themselves
@@ -888,4 +1041,33 @@ begin
     FreeAndNil(Quads);
     FreeAndNil(Gui);
   end;
+end;
+
+{ "noSelfShadow" materials: their appearances say so to the shadow volumes,
+  the interaction sets of one material alike }
+procedure TestNoSelfShadow;
+var
+  M: TD3Material;
+  App: TAppearanceNode;
+  Renderer: TBaseShadowVolumeRenderer;
+begin
+  M := Decls.Material('models/test/blob');
+  Check(M.NoSelfShadow, 'noSelfShadow is read');
+  Check(M.CastsShadows, 'it still casts');
+  Check(not Decls.Material('textures/test/metal').NoSelfShadow, 'others have self-shadows');
+  {$if declared(ShadowVolumesNoSelfShadow)}
+  App := MaterialAppearance('models/test/blob');
+  Check(App.InternalNoSelfShadow, 'its appearance says so');
+  FreeAndNil(App);
+  App := MaterialAppearance('textures/test/metal');
+  Check(not App.InternalNoSelfShadow, 'the other one doesn''t');
+  FreeAndNil(App);
+  Renderer := TBaseShadowVolumeRenderer.Create;
+  try
+    Check(Renderer.CasterWanted(True) and Renderer.CasterWanted(False), 'every caster by default');
+    Renderer.FilterNoSelfShadow := [False];
+    Check(Renderer.CasterWanted(False) and not Renderer.CastersSkipped, 'the first pass: the casters with self-shadows');
+    Check((not Renderer.CasterWanted(True)) and Renderer.CastersSkipped, 'the others ask for a second pass');
+  finally FreeAndNil(Renderer) end;
+  {$endif}
 end;

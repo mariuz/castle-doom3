@@ -117,6 +117,9 @@ function BfgCompressedDds(const Data: TStream; const Coverage: TStream = nil;
 { An .idwav as a 16 bit PCM WAV file in memory (caller frees), nil when it
   can't be read. }
 function BfgDecodeSound(const Data: TStream): TMemoryStream;
+{ The loudness of an .idwav, 60 values a second (0..255: none to full), the
+  table that drives the lights with a sound; nil when it can't be read. }
+function BfgSoundAmplitude(const Data: TStream): TBytes;
 
 { Doom 3 draws a lit two sided surface as two one sided ones: the tools
   added a copy of its vertexes with turned normals and of its triangles
@@ -124,6 +127,13 @@ function BfgDecodeSound(const Data: TStream): TMemoryStream;
   an engine that draws one surface from both sides and turns the normals
   itself. Returns whether there was one. }
 function DropBackSides(var S: TBfgSurface): Boolean;
+type
+  TBfgTwoSidedFunc = function(const MaterialName: String): Boolean;
+{ The same for a whole model: its back sides can also be surfaces of their
+  own, after the others (idRenderModelStatic::FinishSurfaces); those lose
+  their triangles. Both kept, the lift cages' fences were lit twice.
+  Returns the number of back sides taken away. }
+function DropModelBackSides(var M: TBfgModel; const TwoSided: TBfgTwoSidedFunc): Integer;
 
 implementation
 
@@ -1370,6 +1380,43 @@ begin
   Result.Position := 0;
 end;
 
+function BfgSoundAmplitude(const Data: TStream): TBytes;
+var
+  R: TBfgReader;
+  Tag, Count: Integer;
+begin
+  Result := nil;
+  R := TBfgReader.Create(Data, False);
+  try
+    try
+      { the same header as in BfgDecodeSound }
+      R.BigUInt;
+      R.BigInt64;
+      R.Bool;
+      R.BigInt;
+      R.BigInt;
+      Tag := R.LittleWord;
+      R.LittleWord;
+      R.LittleInt;
+      R.LittleInt;
+      R.LittleWord;
+      R.LittleWord;
+      if Tag <> 1 then
+        R.Skip(R.LittleWord);
+      Count := R.BigInt;
+      if (Count <= 0) or (R.Position + Count > R.Size) then
+        Exit;
+      SetLength(Result, Count);
+      Move(R.Here^, Result[0], Count);
+    except
+      on E: Exception do
+        Result := nil;
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
 function DropBackSides(var S: TBfgSurface): Boolean;
 var
   Half, I, J, Count: Integer;
@@ -1405,6 +1452,57 @@ begin
   SetLength(S.Indexes, Count);
   SetLength(S.Verts, Half);
   Result := True;
+end;
+
+function DropModelBackSides(var M: TBfgModel; const TwoSided: TBfgTwoSidedFunc): Integer;
+
+  { Are the triangles of B the ones of A, turned? }
+  function IsBack(const A, B: TBfgSurface): Boolean;
+  var
+    I, J, K: Integer;
+    P, Q: array [0..2] of TVector3;
+    Found: Boolean;
+  begin
+    Result := False;
+    if (Length(A.Indexes) < 3) or (Length(A.Indexes) <> Length(B.Indexes)) then
+      Exit;
+    for I := 0 to Length(A.Indexes) div 3 - 1 do
+    begin
+      for J := 0 to 2 do
+      begin
+        P[J] := A.Verts[A.Indexes[I * 3 + J]].Position;
+        Q[J] := B.Verts[B.Indexes[I * 3 + J]].Position;
+      end;
+      Found := False;
+      for K := 0 to 2 do
+        if TVector3.PerfectlyEquals(P[0], Q[K]) and
+           TVector3.PerfectlyEquals(P[1], Q[(K + 2) mod 3]) and
+           TVector3.PerfectlyEquals(P[2], Q[(K + 1) mod 3]) then
+          Found := True;
+      if not Found then
+        Exit;
+    end;
+    Result := True;
+  end;
+
+var
+  I, J: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(M.Surfaces) do
+    if (Length(M.Surfaces[I].Indexes) > 0) and TwoSided(M.Surfaces[I].Material) then
+    begin
+      if DropBackSides(M.Surfaces[I]) then
+        Inc(Result)
+      else
+        for J := I + 1 to High(M.Surfaces) do
+          if (M.Surfaces[J].Material = M.Surfaces[I].Material) and IsBack(M.Surfaces[I], M.Surfaces[J]) then
+          begin
+            M.Surfaces[J].Indexes := nil;
+            Inc(Result);
+            Break;
+          end;
+    end;
 end;
 
 end.
