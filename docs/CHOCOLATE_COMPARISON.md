@@ -497,3 +497,7 @@ Every map's shot times measured (`tools/chocolate_timed.ps1`, `chocolate_timed/`
 ## chocolate_fix36 (2026-12-14)
 
 Monsters open doors only in a frame they moved (idAI::AnimMove's `TouchTriggers` when the origin changed; env `CD3_DOOR_NEEDS_MOVE=0` the old way): commoutside's idle `monster_demon_imp_19` kept `da_func_door_26` open beside it, shut in Chocolate DOOM-3-BFG. 687 of 720 under 5 (684), 585 within 15% of the luma (578), mean 1.84 (1.85); commoutside's 12 5.6 -> 1.9, deltax's 5 and hell1's 25 under 5 too, none over.
+
+## chocolate_fix37 (2026-12-14)
+
+erebus5's 5 (its cave door, 48 units away, `light_52300` 26 units in front of it) has a dark vertical band of `_prelight_light_52300`, the precomputed volume drawn as it is: extruded again from the light (env `CD3_PRELIGHT_AS_IS=0`) the band goes, but the view is brighter than the reference (6.6), and over all views that is much worse: 668 of 720 under 5 (687), mean 2.22 (1.84), 19 views over 5 (delta1, comm1, le_exis1, phobos1's 6 1.8 -> 14.0), none under. Doom 3 BFG draws these volumes as they are too, with z-fail only when the eye is inside the volume (`R_ViewInsideShadowVolume`); CGE takes z-fail whenever the volume's box is near the view, which a volume that isn't watertight can show as streaks: a possible cause, not checked. Console `castshadows <entity> 0|1` switches one brush entity's or static model's shadows (the door and its frame cast none of the band).
