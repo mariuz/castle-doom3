@@ -1955,7 +1955,10 @@ begin
        M.IsInvisible then
       PendingRemoteViews.AddObject(Entity.Value('cameratarget') + '=' + M.RemoteImage + '|' +
         IntToStr(M.RemoteWidth) + '|' + IntToStr(M.RemoteHeight) + '|' + Entity.Name, nil);
-    if (M.SkyCubeMap <> '') and (SolidGroup <> nil) and (Entity = nil) then
+    { only surfaces the sky's material doesn't draw otherwise (hell's door
+      has a sky stage over its own) }
+    if (M.SkyCubeMap <> '') and M.IsInvisible and (GuiUrl = '') and not M.DrawAsGlass and
+       (SolidGroup <> nil) and (Entity = nil) then
     begin
       SetLength(Coords, Length(Surf.Vertexes));
       for I := 0 to High(Surf.Vertexes) do
