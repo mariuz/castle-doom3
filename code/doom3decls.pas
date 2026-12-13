@@ -1162,8 +1162,14 @@ procedure TD3DeclManager.LoadAll;
   begin
     Files := D3Fs.FindFiles(Dir, Ext);
     try
+      { only the files right in the folder, like Doom 3's decl folders
+        (idFileSystemLocal::GetFileList leaves out subfolders): Doom 3
+        BFG's sound/temp/ and sound/44/temp/ have old sound shaders of the
+        same names, which came first (the imp's sight sound, the player's
+        death and pain sounds were missing) }
       for F in Files do
-        IndexFile(F, DefaultType);
+        if Pos('/', Copy(F, Length(Dir) + 1, MaxInt)) = 0 then
+          IndexFile(F, DefaultType);
     finally
       Files.Free;
     end;
