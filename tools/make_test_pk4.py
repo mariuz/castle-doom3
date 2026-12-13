@@ -14,6 +14,7 @@ Contents (all made here, MIT licensed like the rest of the project):
   models/md5/test/blob.*   a skinned creature: md5mesh + idle / walk md5anims
   def/test.def             model decl and entityDefs
   sound/test.sndshd        sound shaders, sound/test/*.wav
+  sound/temp/test_old.sndshd  old shaders in a subfolder (not read)
   strings/english.lang     string table (#str_...)
   script/doom_main.script  the scriptEvents and defines the test script uses
   maps/testmap.script      the map script: a lift, a turning bar, a trigger call
@@ -6411,6 +6412,9 @@ def main():
     # level's start is "AutoSave: Test Level"
     add('def/test_maps.def', 'mapDef testmap {\n\t"name"\t\t"Test Level"\n\t"singleplayer"\t"1"\n}\n')
     add('sound/test.sndshd', SOUNDS)
+    # Doom 3 reads decls only right in their folder: Doom 3 BFG's
+    # sound/temp/ has old shaders of the same names (this one sorts first)
+    add('sound/temp/test_old.sndshd', 'test_pain {\n\tsound/test/old_pain.wav\n}\n\ntest_old_only {\n\tsound/test/old_pain.wav\n}\n')
     add('strings/english.lang', LANG)
     add('particles/test.prt', PARTICLES)
     add('fx/test.fx', FX)

@@ -372,7 +372,7 @@ var
   S: TStream;
   Maps: TStringList;
 begin
-  CheckEquals(127, D3Fs.FileCount, 'PK4 file count');
+  CheckEquals(128, D3Fs.FileCount, 'PK4 file count');
   Check(D3Fs.FileExists('maps/testmap.proc'), 'maps/testmap.proc exists');
   Check(D3Fs.FileExists('MAPS\TestMap.PROC'), 'lookups are case-insensitive, accept backslashes');
   Check(not D3Fs.FileExists('maps/mars_city1.proc'), 'no Doom 3 data in the test PK4');
@@ -411,6 +411,10 @@ begin
   Check(Decls.Skin('skins/test/player_berserk.skin') = Decls.Skin('skins/test/player_berserk'),
     'a skin name with its file''s extension');
   CheckEquals(16, Decls.DeclCount(dtSound), 'sound shader count');
+  { decls in a subfolder of sound/ aren't read, like Doom 3's
+    (sound/temp/test_old.sndshd redefines test_pain and sorts first) }
+  Check(Decls.SoundShader('test_old_only') = nil, 'a sound shader in a subfolder is not read');
+  CheckEquals('sound/test/pain.wav', Decls.SoundShader('test_pain').Files[0], 'test_pain from sound/test.sndshd');
   CheckEquals(3, Decls.DeclCount(dtTable), 'table count');
 
   M := Decls.Material('textures/test/floor');
