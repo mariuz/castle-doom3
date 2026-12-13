@@ -1180,7 +1180,11 @@ begin
       Check((TMaterialNode(App.Material).NormalTexture is TImageTextureNode) and
         (TImageTextureNode(TMaterialNode(App.Material).NormalTexture).FdUrl.Items[0] = Url),
         'the door''s normal map is the compressed copy');
-    CheckEquals(1, App.FdEffects.Count, 'the door has the decoding effect');
+    { the decoding effect, and Doom 3's per vertex light direction
+      (VertexLightDirEffect: a vertex and a fragment part) }
+    CheckEquals(2, App.FdEffects.Count, 'the door has the decoding and light direction effects');
+    if App.FdEffects.Count = 2 then
+      CheckEquals(2, TEffectNode(App.FdEffects[1]).FdParts.Count, 'the light direction effect has two parts');
     if App.FdEffects.Count = 1 then
       Check(Pos('PLUG_bump_mapping_normal',
         (TEffectNode(App.FdEffects[0]).FdParts[0] as TEffectPartNode).Contents) > 0,

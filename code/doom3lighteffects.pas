@@ -115,7 +115,7 @@ type
   Otherwise its own Effect (CreateLightEffect, Index names the uniform). }
 procedure SetLightVolume(const Light: TAbstractLightNode; var Shared: TD3SharedLightEffects;
   const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile;
-  const NoSpecular: Boolean = False);
+  const NoSpecular: Boolean = False; const Origin: Boolean = False);
 { Lights can be without highlights (Doom 3's "nospecular" key): this CGE
   has the light_specular_scale plug (CGE change AF, doom3-port). }
 function LightSpecularScaleAvailable: Boolean;
@@ -851,7 +851,8 @@ function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
   const Uniforms: Boolean; const NoSpecular: Boolean = False;
   const Atlas: Boolean = False): String;
 var
-  Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, Falloff, ColorPlug, KeepSt: String;
+  Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, Falloff, ColorPlug, KeepSt,
+    VertexDirDecl, VertexDirCode: String;
 begin
   { renderLight_t::noSpecular: the light adds no highlights (the specular
     scale of the shared code is a per-light uniform, d3_light_spec_<N>) }
@@ -952,6 +953,33 @@ begin
     so the profile lookup is a macro: a function in each would be defined
     twice in the program). D3_PROFILE(m, x): the 9 samples of m at x (0..1),
     linear between them (a tent of width 1/8 around each). }
+  { Doom 3's light direction per vertex (Doom3Materials'
+    VertexLightDirEffect sets d3_tl_on and the interpolated tangent space):
+    the light scaled by Doom 3's cosine over CGE's per pixel one. The
+    light's place in eye space from its world place (d3_light_org_, w 1 for
+    the map's lights: SetLightVolume's Origin; others leave it 0, off) and
+    the direction CGE computed }
+  VertexDirDecl := '';
+  VertexDirCode := '';
+  if Uniforms and (N = '<Light>') then
+  begin
+    VertexDirDecl :=
+      'uniform vec4 d3_light_org_' + N + ';' + LineEnding +
+      'float d3_tl_on = 0.0;' + LineEnding +
+      'vec3 d3_tl_qf;' + LineEnding +
+      'mat3 d3_tl_tbn;' + LineEnding;
+    VertexDirCode :=
+      '  if (d3_tl_on > 0.5 && d3_light_org_' + N + '.w > 0.5)' + LineEnding +
+      '  {' + LineEnding +
+      '    vec3 wv = position_eye_to_world_space(castle_vertex_eye).xyz;' + LineEnding +
+      '    vec3 lp = castle_vertex_eye.xyz + light_dir * length(d3_light_org_' + N + '.xyz - wv);' + LineEnding +
+      '    vec3 lt = vec3(dot(d3_tl_tbn[0], lp), dot(d3_tl_tbn[1], lp), dot(d3_tl_tbn[2], lp)) - d3_tl_qf;' + LineEnding +
+      '    vec3 ld = d3_tl_tbn * lt;' + LineEnding +
+      '    float c = dot(normal_eye, light_dir);' + LineEnding +
+      '    if (c > 0.0 && dot(ld, ld) > 1e-8)' + LineEnding +
+      '      scale *= clamp(max(dot(normal_eye, normalize(ld)), 0.0) / c, 0.0, 4.0);' + LineEnding +
+      '  }' + LineEnding;
+  end;
   Result :=
     '#ifndef D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +
     '#define D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +
@@ -969,6 +997,7 @@ begin
     '#endif' + LineEnding +
     'uniform mat4 d3_light_matrix_' + N + ';' + LineEnding +
     Decl +
+    VertexDirDecl +
     'void PLUG_light_scale(inout float scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
     '{' + LineEnding +
     '  vec4 p = d3_light_matrix_' + N + ' * position_eye_to_world_space(castle_vertex_eye);' + LineEnding +
@@ -987,6 +1016,7 @@ begin
     '  float projection = ' + Projection + ';' + LineEnding +
     '  float falloff = ' + Falloff + ';' + LineEnding +
     '  scale *= projection * falloff;' + LineEnding +
+    VertexDirCode +
     '}' + LineEnding +
     ColorPlug +
     Spec;
@@ -1061,6 +1091,9 @@ var
   F: TX3DField;
   E: TX3DNode;
 begin
+  F := Light.Field('d3_light_org_');
+  if (F is TSFVec4f) and (Light is TPointLightNode) then
+    TSFVec4f(F).Send(Vector4(TPointLightNode(Light).Location, 1));
   F := Light.Field('d3_light_matrix_');
   if F is TSFMatrix4f then
   begin
@@ -1078,7 +1111,7 @@ end;
 
 procedure SetLightVolume(const Light: TAbstractLightNode; var Shared: TD3SharedLightEffects;
   const Index: Integer; const M: TMatrix4; const Profile: TD3LightProfile;
-  const NoSpecular: Boolean = False);
+  const NoSpecular: Boolean; const Origin: Boolean);
 begin
   if not (SharedLightEffects and SharedLightEffectsAvailable) then
   begin
@@ -1107,6 +1140,9 @@ begin
     Light.AddCustomField(TSFVec3f.Create(Light, True, 'd3_light_w1_', Vector3(1, 1, 1)));
     Light.AddCustomField(TSFVec3f.Create(Light, True, 'd3_light_w2_', TVector3.Zero));
   end;
+  if Origin and (Light is TPointLightNode) then
+    Light.AddCustomField(TSFVec4f.Create(Light, True, 'd3_light_org_',
+      Vector4(TPointLightNode(Light).Location, 1)));
   Light.SetEffects([Shared[lsRound, False]]);
 end;
 
