@@ -5522,6 +5522,23 @@ begin
     Console.Print(S);
     WritelnLog('Ent', S);
   end else
+  if Cmd = 'castshadows' then
+  begin
+    { castshadows <entity> 0|1: a brush entity's or static model's shadows
+      off or on (which one casts a shadow on a view) }
+    Words := Trim(Args).Split([' '], TStringSplitOptions.ExcludeEmpty);
+    S := 'castshadows: no brush entity or static model named ' + Args;
+    if Length(Words) = 2 then
+      for I := 0 to Map.Brushes.Count - 1 do
+        if SameText(Map.Brushes[I].Entity.Name, Words[0]) then
+        begin
+          Map.Brushes[I].Scene.CastShadows := Words[1] <> '0';
+          S := Format('castshadows: %s %s', [Words[0], BoolToStr(Map.Brushes[I].Scene.CastShadows, 'casts', 'casts no shadows')]);
+          Break;
+        end;
+    Console.Print(S);
+    WritelnLog('Ent', S);
+  end else
   if Cmd = 'decal' then
   begin
     { decal <material> [size]: stick a decal where the view's center ray
