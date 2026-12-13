@@ -257,6 +257,7 @@ var
   L, I: Integer;
   LampY, LiftY, Moved: Single;
   StartAreas: TD3IntArray;
+  RemoveMe: TRemoveType;
 
   procedure Step(const Seconds: Single);
   var
@@ -323,6 +324,16 @@ begin
     LampY := Map.Light(L).Location.Y;
     Step(3);
     CheckNear(LampY, Map.Light(L).Location.Y, 'the unbound lamp stays');
+    { idLight::On starts the light shader's time again (shaderParm4
+      -time), and the shader adds that offset itself: the time it gets is
+      the game's }
+    Map.SetLightOn(L, False);
+    RemoveMe := rtNone;
+    Map.Update(1.5, RemoveMe);
+    Map.SetLightOn(L, True);
+    Check(Map.Time > 1, 'the map''s time runs');
+    CheckNear(-Map.Time, Map.Light(L).Parms.Parms[4], 'a light that comes on gets the time offset -time');
+    CheckNear(Map.Time, Map.LightExprContext(L).Time, 'light shaders get the game time as it is');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);

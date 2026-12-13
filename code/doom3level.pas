@@ -468,9 +468,6 @@ type
       light. }
     procedure UpdateLightModel(const I: Integer);
     function LightShaderColor(const I: Integer): TVector3;
-    { the light shader's expression registers: the light's parameters at
-      its time (shaderParm4 the time offset) }
-    function LightExprContext(const I: Integer): TD3ExprContext;
     { light I's atlas tiles and texture matrix (Exact) or its profiles }
     procedure ApplyLightImages(const I: Integer; const Exact: Boolean);
     procedure UpdateLightTexMatrix(const I: Integer);
@@ -589,6 +586,9 @@ type
     procedure Loaded; override;
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
   public
+    { the light shader's expression registers: the light's parameters and
+      the game time (the shader adds shaderParm4, the time offset, itself) }
+    function LightExprContext(const I: Integer): TD3ExprContext;
     { The height over the ground under APosition (the camera's gravity, every
       frame): only the children whose boxes are under it, highest first,
       down to the first ground found. CGE asked every colliding child for a
@@ -1026,6 +1026,9 @@ uses
   Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles;
 
 var
+  { env CD3_LIGHT_TIME_OFFSET=old: light shaders' time minus shaderParm4,
+    and no new offset when a light comes on }
+  LightTimeOffsetOld: Boolean;
   { the angle fields of the sky surfaces' effects (TSFFloat, SkySurfaceShape) }
   SkySurfaceAngles: TFPList;
   { the sky surfaces' appearances of the area being built, by material
@@ -4101,8 +4104,14 @@ end;
 function TDoom3Map.LightExprContext(const I: Integer): TD3ExprContext;
 begin
   Result := FLights[I].Parms;
-  { shaderParm4 is Doom 3's time offset (SHADERPARM_TIMEOFFSET) }
-  Result.Time := FTime - FLights[I].Parms.Parms[4];
+  { the game time as it is: Doom 3 passes it to light shaders without the
+  time offset (shaderParm4, SHADERPARM_TIMEOFFSET), which the shaders add
+  themselves (flashtable[Parm4 + time * .25]); env CD3_LIGHT_TIME_OFFSET=old
+  subtracts it as before }
+  if LightTimeOffsetOld then
+    Result.Time := FTime - FLights[I].Parms.Parms[4]
+  else
+    Result.Time := FTime;
 end;
 
 procedure TDoom3Map.ApplyLightColor(const I: Integer; const C: TVector3);
@@ -6923,6 +6932,10 @@ end;
 procedure TDoom3Map.SetLightOn(const I: Integer; const Value: Boolean);
 begin
   FLights[I].StartOn := Value;
+  { idLight::On: the shader's time starts again (SHADERPARM_TIMEOFFSET
+    -time: a flicker table from its start) }
+  if Value and not LightTimeOffsetOld then
+    FLights[I].Parms.Parms[4] := -FTime;
   { idLight::On: the full level again }
   FLights[I].Level := Ord(Value) * FLights[I].Levels;
   if Value and (FLights[I].Levels > 1) then
@@ -7719,6 +7732,7 @@ begin
 end;
 
 initialization
+  LightTimeOffsetOld := GetEnvironmentVariable('CD3_LIGHT_TIME_OFFSET') = 'old';
   PendingRemoteViews := TStringList.Create;
   MapParticleDeforms := specialize TObjectList<TD3ParticleDeform>.Create(True);
   RegisterSerializableComponent(TDoom3Map, 'Doom 3 Map');
