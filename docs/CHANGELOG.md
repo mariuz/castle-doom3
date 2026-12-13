@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.21.0
+
+Closer to Doom 3 BFG's look, checked against Chocolate DOOM-3-BFG at 720 views of 47 maps (680 within an image difference of 5): eight shadow lights, light at Doom 3's angle and only on the triangles facing it, flickering and buzzing lamps that follow their tables and sounds like Doom 3's, sky surfaces that hide what is behind them, fog lights, vertex blended rock and Doom 3 BFG's own sounds and images. The player walks, jumps and climbs ladders like Doom 3 and pushes and stands on moveables; monsters walk around each other and kick moveables out of their way; animations cross-fade; an autosave at each level's start; gamma.
+
 - **Lamps with one sound don't blink together**: Doom 3 starts looping sounds without a lead-in at random points, so lamps driven by the same buzz flicker out of step; ours all started at the sound's start. Each light's sound now starts at a point from its name (the same every run; env `CD3_SOUND_RANDOM_START=0`).
 - **Light shaders' time is Doom 3's**: light shaders get the game time as it is and add the time offset (`shaderParm4`) themselves, and a light that comes on starts its flicker table again (idLight::On); the offset was counted twice and never reset (env `CD3_LIGHT_TIME_OFFSET=old`). `tools/chocolate_timed.ps1` shoots Chocolate DOOM-3-BFG with each shot's game time, and `chocolate_ours.ps1` then waits for those times; screenshot log lines give the game time.
 - **A light behind a triangle doesn't light it**: Doom 3 lights only the triangles facing the light; our normal maps caught light from lamps behind their wall (cpu: a panel lit by the lamp on its other side). The light is left out where it and the eye are on opposite sides of the triangle (env `CD3_LIGHT_FACING=0` off). Against Chocolate DOOM-3-BFG (`chocolate_fix30`): 680 of 720 views under 5 (679), 582 within 15% of the luma (574).
