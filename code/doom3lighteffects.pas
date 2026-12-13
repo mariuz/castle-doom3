@@ -852,7 +852,7 @@ function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
   const Atlas: Boolean = False): String;
 var
   Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, Falloff, ColorPlug, KeepSt,
-    VertexDirDecl, VertexDirCode: String;
+    VertexDirDecl, VertexDirCode, SpecDirCode: String;
 begin
   { renderLight_t::noSpecular: the light adds no highlights (the specular
     scale of the shared code is a per-light uniform, d3_light_spec_<N>) }
@@ -865,6 +865,7 @@ begin
         'void PLUG_light_specular_scale(inout float specular_scale, const in vec3 normal_eye, const in vec3 light_dir)' + LineEnding +
         '{' + LineEnding +
         '  specular_scale *= d3_light_spec_' + N + SpecularCosine + ';' + LineEnding +
+        'D3_TL_SPEC' +
         '}' + LineEnding
     else
     if NoSpecular then
@@ -961,25 +962,51 @@ begin
     the direction CGE computed }
   VertexDirDecl := '';
   VertexDirCode := '';
+  SpecDirCode := '';
   if Uniforms and (N = '<Light>') then
   begin
     VertexDirDecl :=
       'uniform vec4 d3_light_org_' + N + ';' + LineEnding +
       'float d3_tl_on = 0.0;' + LineEnding +
       'vec3 d3_tl_qf;' + LineEnding +
-      'mat3 d3_tl_tbn;' + LineEnding;
+      'mat3 d3_tl_tbn;' + LineEnding +
+      'vec3 d3_tl_vf;' + LineEnding +
+      'float d3_tl_shin;' + LineEnding +
+      'vec3 d3_tl_lt_' + N + ';' + LineEnding +
+      'float d3_tl_ok_' + N + ' = 0.0;' + LineEnding;
     VertexDirCode :=
       '  if (d3_tl_on > 0.5 && d3_light_org_' + N + '.w > 0.5)' + LineEnding +
       '  {' + LineEnding +
       '    vec3 wv = position_eye_to_world_space(castle_vertex_eye).xyz;' + LineEnding +
-      '    vec3 lp = castle_vertex_eye.xyz + light_dir * length(d3_light_org_' + N + '.xyz - wv);' + LineEnding +
+      '    float ldist = length(d3_light_org_' + N + '.xyz - wv);' + LineEnding +
+      '    vec3 lp = castle_vertex_eye.xyz + light_dir * ldist;' + LineEnding +
       '    vec3 lt = vec3(dot(d3_tl_tbn[0], lp), dot(d3_tl_tbn[1], lp), dot(d3_tl_tbn[2], lp)) - d3_tl_qf;' + LineEnding +
       '    vec3 ld = d3_tl_tbn * lt;' + LineEnding +
+      '    d3_tl_lt_' + N + ' = vec3(dot(d3_tl_tbn[0], light_dir), dot(d3_tl_tbn[1], light_dir), dot(d3_tl_tbn[2], light_dir));' + LineEnding +
+      '    d3_tl_ok_' + N + ' = 1.0;' + LineEnding +
       '    float c = dot(normal_eye, light_dir);' + LineEnding +
       '    if (c > 0.0 && dot(ld, ld) > 1e-8)' + LineEnding +
       '      scale *= clamp(max(dot(normal_eye, normalize(ld)), 0.0) / c, 0.0, 4.0);' + LineEnding +
       '  }' + LineEnding;
+    { the highlight: Doom 3's half angle vector is the vertexes' (light and
+      eye directions, each normalized, in tangent space) interpolated; the
+      eye's half is d3_tl_vf (exact), the light's the pixel's direction in
+      the interpolated tangent space (exact for far lights; a light a few
+      dozen units away differs at the vertexes too). CGE's highlight (the
+      same exponent) is scaled to it. }
+    SpecDirCode :=
+      '  if (d3_tl_ok_' + N + ' > 0.5)' + LineEnding +
+      '  {' + LineEnding +
+      '    vec3 nt = vec3(dot(d3_tl_tbn[0], normal_eye), dot(d3_tl_tbn[1], normal_eye), dot(d3_tl_tbn[2], normal_eye));' + LineEnding +
+      '    vec3 ht = (dot(d3_tl_lt_' + N + ', d3_tl_lt_' + N + ') > 1e-8 ? normalize(d3_tl_lt_' + N + ') : vec3(0.0)) + d3_tl_vf;' + LineEnding +
+      '    float sd = (dot(ht, ht) > 1e-8 && dot(nt, nt) > 1e-8) ?' + LineEnding +
+      '      pow(max(dot(normalize(ht), normalize(nt)), 0.0), d3_tl_shin) : 0.0;' + LineEnding +
+      '    vec3 hc = normalize(light_dir - normalize(castle_vertex_eye.xyz));' + LineEnding +
+      '    float sc = pow(max(dot(hc, normal_eye), 0.0), d3_tl_shin);' + LineEnding +
+      '    specular_scale *= sc > 1e-20 ? min(sd / sc, 1e6) : 0.0;' + LineEnding +
+      '  }' + LineEnding;
   end;
+  Spec := StringReplace(Spec, 'D3_TL_SPEC', SpecDirCode, []);
   Result :=
     '#ifndef D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +
     '#define D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +

@@ -1158,7 +1158,7 @@ end;
   vertex's TBN and TBN^T * vertex (eye space) on, and each light's code
   (Doom3LightEffects, d3_tl_on) scales its light by Doom 3's cosine over
   CGE's. No uniforms: every appearance shares the programs. }
-function VertexLightDirEffect: TEffectNode;
+function VertexLightDirEffect(const Shininess: String): TEffectNode;
 const
   VertexCode =
     '#ifndef GL_ES' + LineEnding +
@@ -1169,6 +1169,7 @@ const
     'varying vec3 d3_tl_t;' + LineEnding +
     'varying vec3 d3_tl_b;' + LineEnding +
     'varying vec3 d3_tl_n;' + LineEnding +
+    'varying vec3 d3_tl_v;' + LineEnding +
     'void PLUG_vertex_eye_space_extended(const in vec4 vertex_eye, const in vec3 normal_eye, const in vec3 normal_object)' + LineEnding +
     '{' + LineEnding +
     '  vec3 t = castle_NormalMatrix * castle_Tangent.xyz;' + LineEnding +
@@ -1181,8 +1182,15 @@ const
     '  d3_tl_b = b;' + LineEnding +
     '  d3_tl_n = n;' + LineEnding +
     '  d3_tl_q = vec3(dot(t, vertex_eye.xyz), dot(b, vertex_eye.xyz), dot(n, vertex_eye.xyz));' + LineEnding +
+    { the vertex's direction to the eye in its tangent space (the view's
+      half of Doom 3's half angle vector, made at the vertexes) }
+    '  vec3 v = dot(vertex_eye.xyz, vertex_eye.xyz) > 1e-8 ? -normalize(vertex_eye.xyz) : vec3(0.0);' + LineEnding +
+    '  d3_tl_v = vec3(dot(t, v), dot(b, v), dot(n, v));' + LineEnding +
     '}' + LineEnding;
   FragmentCode =
+    'varying vec3 d3_tl_v;' + LineEnding +
+    'vec3 d3_tl_vf;' + LineEnding +
+    'float d3_tl_shin;' + LineEnding +
     'varying vec3 d3_tl_q;' + LineEnding +
     'varying vec3 d3_tl_t;' + LineEnding +
     'varying vec3 d3_tl_b;' + LineEnding +
@@ -1193,6 +1201,8 @@ const
     'void PLUG_fragment_eye_space(const vec4 vertex_eye, inout vec3 normal_eye_fragment)' + LineEnding +
     '{' + LineEnding +
     '  d3_tl_qf = d3_tl_q;' + LineEnding +
+    '  d3_tl_vf = d3_tl_v;' + LineEnding +
+    '  d3_tl_shin = D3_TL_SHININESS;' + LineEnding +
     '  d3_tl_tbn = mat3(d3_tl_t, d3_tl_b, d3_tl_n);' + LineEnding +
     '  d3_tl_on = (dot(d3_tl_t, d3_tl_t) > 0.25 && dot(d3_tl_n, d3_tl_n) > 0.25) ? 1.0 : 0.0;' + LineEnding +
     '}' + LineEnding;
@@ -1206,7 +1216,7 @@ begin
   V.Contents := VertexCode;
   F := TEffectPartNode.Create;
   F.ShaderType := stFragment;
-  F.Contents := FragmentCode;
+  F.Contents := StringReplace(FragmentCode, 'D3_TL_SHININESS', Shininess, []);
   Result.SetParts([V, F]);
 end;
 
@@ -2781,7 +2791,11 @@ begin
     end;
   end;
   if (Mat.NormalTexture <> nil) and D3VertexLightDir then
-    App.FdEffects.Add(VertexLightDirEffect);
+    { the exponent of Mat.Shininess (below), as a GLSL float }
+    if BfgPrograms then
+      App.FdEffects.Add(VertexLightDirEffect('10.0'))
+    else
+      App.FdEffects.Add(VertexLightDirEffect('16.0'));
   Url := ImageProgramUrl(SpecularImage, ikColor);
   if Url <> '' then
   begin
