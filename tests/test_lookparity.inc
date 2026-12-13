@@ -334,6 +334,12 @@ begin
     Check(Map.Time > 1, 'the map''s time runs');
     CheckNear(-Map.Time, Map.Light(L).Parms.Parms[4], 'a light that comes on gets the time offset -time');
     CheckNear(Map.Time, Map.LightExprContext(L).Time, 'light shaders get the game time as it is');
+    { looping light sounds start at a point of their own, the same every run }
+    CheckEquals(D3SoundStartPoint('light_2265', 600), D3SoundStartPoint('light_2265', 600), 'a light''s sound starts at the same point every run');
+    Check((D3SoundStartPoint('light_1', 600) <> D3SoundStartPoint('light_2', 600)) or
+      (D3SoundStartPoint('light_2', 600) <> D3SoundStartPoint('light_3', 600)), 'lights with one sound start it at different points');
+    Check((D3SoundStartPoint('light_7', 600) >= 0) and (D3SoundStartPoint('light_7', 600) < 600), 'within the sound');
+    CheckEquals(0, D3SoundStartPoint('light_7', 0), 'an empty sound starts at 0');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);

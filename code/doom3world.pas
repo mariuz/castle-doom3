@@ -1534,6 +1534,12 @@ type
       to the lights it targets (a lamp's model with its buzz and the light of
       the room: admin's office) }
     procedure LinkLightSounds;
+    { Where light sound K starts: now, or for a looping sound without a
+      lead-in a point within it (idSoundEmitterLocal::StartSound starts
+      them at a random point, so lamps with one sound don't blink
+      together); the point is the light's name's hash, the same every run
+      (env CD3_SOUND_RANDOM_START=0: at its start) }
+    function LightSoundStart(const K: Integer; const Leadin: Boolean): Single;
     procedure BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
     { idMover::Event_PartBlocked: movers with "damage" crush the monsters
       they move into (delta1's reactor ring, alphalabs1's hydrocon) }
@@ -2747,6 +2753,11 @@ var
   { the player stands on moveables; env CD3_MOVEABLES_STAND=0: falls through }
   MoveablesStand: Integer = -1;
 
+{ A point within a looping sound of Count steps where a light named Name
+  starts it (0 .. Count - 1, the same for a name every run): Doom 3 starts
+  them at random points (idSoundEmitterLocal::StartSound). }
+function D3SoundStartPoint(const Name: String; const Count: Integer): Integer;
+
 implementation
 
 uses
@@ -3651,7 +3662,7 @@ begin
   else
     FLightSounds[I].Envelope := [1.0];
   FLightSounds[I].Looping := E.BoolValue('s_looping') or ((Shader <> nil) and Shader.Looping);
-  FLightSounds[I].StartTime := FTime;
+  FLightSounds[I].StartTime := LightSoundStart(I, (Shader <> nil) and Shader.Leadin);
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
     FLightSounds[I].StartTime := 1E9;
@@ -3810,8 +3821,36 @@ begin
         FLightSounds[K].Looping := (Alt <> nil) and Alt.Looping;
       end else
         FLightSounds[K].Envelope := nil;
-      FLightSounds[K].StartTime := FTime;
+      FLightSounds[K].StartTime := LightSoundStart(K, (Alt <> nil) and Alt.Leadin);
     end;
+end;
+
+function D3SoundStartPoint(const Name: String; const Count: Integer): Integer;
+var
+  H: Cardinal;
+  C: Integer;
+begin
+  if Count <= 0 then
+    Exit(0);
+  { FNV-1a }
+  H := 2166136261;
+  for C := 1 to Length(Name) do
+    H := Cardinal((QWord(H xor Ord(Name[C])) * 16777619) and $FFFFFFFF);
+  Result := H mod Cardinal(Count);
+end;
+
+function TD3Game.LightSoundStart(const K: Integer; const Leadin: Boolean): Single;
+var
+  Name: String;
+begin
+  Result := FTime;
+  if (not FLightSounds[K].Looping) or Leadin or (Length(FLightSounds[K].Envelope) < 2) or
+     (GetEnvironmentVariable('CD3_SOUND_RANDOM_START') = '0') then
+    Exit;
+  Name := '';
+  if FMap.Light(FLightSounds[K].Source).Entity <> nil then
+    Name := FMap.Light(FLightSounds[K].Source).Entity.Name;
+  Result := FTime - D3SoundStartPoint(Name, Length(FLightSounds[K].Envelope)) / 60;
 end;
 
 procedure TD3Game.UpdateLightSounds;

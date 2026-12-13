@@ -367,6 +367,8 @@ type
     Files: TStringList;
     MinDistance, MaxDistance, Volume: Single;
     Looping, Omni, Global: Boolean;
+    { "leadin": the first file plays once before the loop }
+    Leadin: Boolean;
     { "shakes": how much it shakes the view of a player hearing it }
     Shakes: Single;
     { "altSound": the shader a broken light switches to (idLight::BecomeBroken) }
@@ -2483,6 +2485,9 @@ begin
       else
       if L = 'looping' then
         Result.Looping := True
+      else
+      if L = 'leadin' then
+        Result.Leadin := True
       else
       if L = 'altsound' then
         Result.AltSound := Lexer.NextStr
