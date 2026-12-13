@@ -5878,9 +5878,9 @@ begin
       L := Map.Light(I);
       if (Map.LightStrengthAt(I, P) > 0) or (Map.LightStrengthAt(I, Camera.Translation) > 0) then
       begin
-        S := Format('%s %s on=%s floor %.2f eye %.2f stq %s', [L.Entity.Name, L.Entity.Value('texture', '(default)'),
+        S := Format('%s %s on=%s floor %.2f eye %.2f stq %s from %s', [L.Entity.Name, L.Entity.Value('texture', '(default)'),
           BoolToStr(L.Node.IsOn, '1', '0'), Map.LightStrengthAt(I, P), Map.LightStrengthAt(I, Camera.Translation),
-          LightTexCoord(L.Matrix, P).ToString]);
+          LightTexCoord(L.Matrix, P).ToString, CgeToD3(L.Location).ToString]);
         { its areas, and whether it lights the player's area scene
           (r_lightAreas: InternalGlobalLightsMask) }
         S := S + ' areas';
