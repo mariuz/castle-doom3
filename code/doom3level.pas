@@ -292,6 +292,11 @@ type
       the player: monster moves swap it with FWorldCollision }
     FMonsterCollision: TCastleScene;
     FAreaScenes, FAreaNonSolid: array of TCastleScene;
+    { the areas' sky surfaces (SkySurfaceShape): one scene, an area's under
+      its switch (nil without them), so a sky's cube map is loaded once }
+    FSkyScene: TCastleScene;
+    FSkyRoot: TX3DRootNode;
+    FAreaSkySwitches: array of TSwitchNode;
     { shadow casting brushes (.cm) per area; the last one has brushes
       outside all areas }
     FCasterScenes: array of TCastleScene;
@@ -677,7 +682,13 @@ type
     { The six skybox image URLs of a sky material, CGE background order:
       +X, -X, +Y (up), -Y, +Z, -Z. False when there's no sky or an image is
       missing. }
-    function SkyboxUrls(const Material: String; out Urls: TCastleStringArray6): Boolean;
+    class function SkyboxUrls(const Material: String; out Urls: TCastleStringArray6): Boolean;
+    { Turns the sky surfaces' cube maps like the background (wobblesky:
+      the angle around the vertical axis, radians). }
+    class procedure SetSkySurfaceAngle(const Angle: Single);
+    { moves an area's sky surfaces out of its solid root under its switch in FSkyRoot }
+    procedure BuildAreaSkyScene(const Area: Integer; const Root: TX3DRootNode);
+    procedure BuildSkyScene;
     { Index of the light casting shadows, -1 when none.
       The first of ShadowLights when several lights cast. }
     property ShadowLight: Integer read FShadowLight;
@@ -1014,6 +1025,14 @@ uses
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
   Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles;
 
+var
+  { the angle fields of the sky surfaces' effects (TSFFloat, SkySurfaceShape) }
+  SkySurfaceAngles: TFPList;
+  { the sky surfaces' appearances of the area being built, by material
+    (one cube map each: CGE doesn't share a ComposedCubeMapTexture's) }
+  SkySurfaceApps: TStringList;
+
+
 function BoxAreas(const Map: TDoom3Map; const Box: TBox3D): TD3IntArray; forward;
 
 var
@@ -1326,6 +1345,8 @@ begin
   FTime := 0;
   FSkyMaterial := '';
   FAreaSkies := nil;
+  if SkySurfaceAngles <> nil then
+    SkySurfaceAngles.Clear;
   FAreaLights := nil;
   FFogBoxes := nil;
   FFogHomes := nil;
@@ -1404,6 +1425,9 @@ begin
     FreeAndNil(FAreaScenes[I]);
     FreeAndNil(FAreaNonSolid[I]);
   end;
+  FreeAndNil(FSkyScene);
+  FSkyRoot := nil;
+  FAreaSkySwitches := nil;
   FAreaScenes := nil;
   FAreaNonSolid := nil;
   for I := 0 to High(FCasterScenes) do
@@ -1451,6 +1475,161 @@ begin
   Result := TShapeNode.Create;
   Result.Geometry := Geometry;
   Result.Appearance := App;
+end;
+
+const
+  SkySurfaceNodeName = 'D3SkySurface';
+
+  { a sky surface shows its sky's cube map in the view's direction (Doom 3's
+    texgen skybox: the vertex minus the eye), turned like the background
+    (d3_sky_angle around the vertical axis) }
+  SkySurfaceCode =
+    'uniform samplerCube d3_sky_cube;' + LineEnding +
+    'uniform float d3_sky_angle;' + LineEnding +
+    'varying vec4 castle_vertex_eye;' + LineEnding +
+    'vec3 direction_eye_to_world_space(vec3 direction_eye);' + LineEnding +
+    'void PLUG_fragment_modify(inout vec4 fragment_color)' + LineEnding +
+    '{' + LineEnding +
+    '  vec3 d = direction_eye_to_world_space(vec3(castle_vertex_eye));' + LineEnding +
+    '  float c = cos(d3_sky_angle);' + LineEnding +
+    '  float s = sin(d3_sky_angle);' + LineEnding +
+    '  d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);' + LineEnding +
+    '  fragment_color = vec4(textureCube(d3_sky_cube, d).rgb, 1.0);' + LineEnding +
+    '}';
+
+{ A sky material's surface of an area, drawn with its own sky like Doom 3
+  (le_hell's areas have two skies): what is behind it is hidden (le_hell's
+  lava river showed through a window). The sky scene takes it
+  (FSkyScene: not a shadow volume receiver, or the additive passes
+  draw it twice). Env CD3_SKY_SURFACES=0 leaves them out. }
+function SkySurfaceShape(const MaterialName: String; const Coords: array of TVector3;
+  const Indexes: array of Int32): TShapeNode;
+var
+  Urls: TCastleStringArray6;
+  Cube: TComposedCubeMapTextureNode;
+  CoordNode: TCoordinateNode;
+  Geometry: TIndexedTriangleSetNode;
+  Effect: TEffectNode;
+  Part: TEffectPartNode;
+  Angle: TSFFloat;
+  App: TAppearanceNode;
+  K: Integer;
+
+  function Face(const I: Integer): TImageTextureNode;
+  begin
+    Result := MakeTexture(Urls[I]);
+    ClampTexture(Result);
+  end;
+
+begin
+  Result := nil;
+  if GetEnvironmentVariable('CD3_SKY_SURFACES') = '0' then
+    Exit;
+  if SkySurfaceApps = nil then
+    SkySurfaceApps := TStringList.Create;
+  K := SkySurfaceApps.IndexOf(MaterialName);
+  if K >= 0 then
+    App := TAppearanceNode(SkySurfaceApps.Objects[K])
+  else
+  begin
+    if not TDoom3Map.SkyboxUrls(MaterialName, Urls) then
+      Exit;
+    Cube := TComposedCubeMapTextureNode.Create;
+    Cube.Right := Face(0);
+    Cube.Left := Face(1);
+    Cube.Top := Face(2);
+    Cube.Bottom := Face(3);
+    Cube.Front := Face(4);
+    Cube.Back := Face(5);
+    App := TAppearanceNode.Create;
+    App.Material := TUnlitMaterialNode.Create;
+    App.ShadowCaster := False;
+    Effect := TEffectNode.Create;
+    Effect.Language := slGLSL;
+    Effect.SharedUniforms := True;
+    Effect.SetShaderLibraries(['castle-shader:/EyeWorldSpace.glsl']);
+    Effect.AddCustomField(TSFNode.Create(Effect, True, 'd3_sky_cube', [TAbstractTextureNode], Cube));
+    Angle := TSFFloat.Create(Effect, True, 'd3_sky_angle', 0);
+    Effect.AddCustomField(Angle);
+    if SkySurfaceAngles = nil then
+      SkySurfaceAngles := TFPList.Create;
+    SkySurfaceAngles.Add(Angle);
+    Part := TEffectPartNode.Create;
+    Part.ShaderType := stFragment;
+    Part.Contents := SkySurfaceCode;
+    Effect.SetParts([Part]);
+    App.SetEffects([Effect]);
+    SkySurfaceApps.AddObject(MaterialName, App);
+  end;
+  CoordNode := TCoordinateNode.Create;
+  CoordNode.SetPoint(Coords);
+  Geometry := TIndexedTriangleSetNode.Create;
+  Geometry.Coord := CoordNode;
+  Geometry.SetIndex(Indexes);
+  Geometry.Ccw := False;
+  Result := TShapeNode.Create;
+  Result.X3DName := SkySurfaceNodeName;
+  Result.Geometry := Geometry;
+  Result.Appearance := App;
+  Result.Collision := scNone;
+end;
+
+procedure TDoom3Map.BuildAreaSkyScene(const Area: Integer; const Root: TX3DRootNode);
+var
+  Group: TGroupNode;
+  I: Integer;
+  Node: TX3DNode;
+begin
+  Group := nil;
+  I := 0;
+  while I < Root.FdChildren.Count do
+  begin
+    Node := Root.FdChildren[I];
+    if (Node is TShapeNode) and (Node.X3DName = SkySurfaceNodeName) then
+    begin
+      if Group = nil then
+        Group := TGroupNode.Create;
+      Group.AddChildren(TShapeNode(Node));
+      Root.FdChildren.Delete(I);
+    end else
+      Inc(I);
+  end;
+  if Group = nil then
+    Exit;
+  if FSkyRoot = nil then
+    FSkyRoot := TX3DRootNode.Create;
+  FAreaSkySwitches[Area] := TSwitchNode.Create;
+  FAreaSkySwitches[Area].AddChildren(Group);
+  FAreaSkySwitches[Area].WhichChoice := 0;
+  FSkyRoot.AddChildren(FAreaSkySwitches[Area]);
+end;
+
+procedure TDoom3Map.BuildSkyScene;
+begin
+  if SkySurfaceApps <> nil then
+    SkySurfaceApps.Clear;
+  if FSkyRoot = nil then
+    Exit;
+  FSkyScene := TD3Scene.Create(nil);
+  FSkyScene.SetTransient;
+  FSkyScene.Name := 'SkySurfaces';
+  FSkyScene.Load(FSkyRoot, True);
+  FSkyScene.Collides := False;
+  FSkyScene.Pickable := False;
+  FSkyScene.CastShadows := False;
+  { the additive shadow passes drew it twice, twice as bright }
+  FSkyScene.ReceiveShadowVolumes := False;
+  Add(FSkyScene);
+end;
+
+class procedure TDoom3Map.SetSkySurfaceAngle(const Angle: Single);
+var
+  I: Integer;
+begin
+  if SkySurfaceAngles <> nil then
+    for I := 0 to SkySurfaceAngles.Count - 1 do
+      if TSFFloat(SkySurfaceAngles[I]).Value <> Angle then
+        TSFFloat(SkySurfaceAngles[I]).Send(Angle);
 end;
 
 { A "forceShadows" surface that isn't drawn, Doom 3 winding. }
@@ -1776,6 +1955,16 @@ begin
        M.IsInvisible then
       PendingRemoteViews.AddObject(Entity.Value('cameratarget') + '=' + M.RemoteImage + '|' +
         IntToStr(M.RemoteWidth) + '|' + IntToStr(M.RemoteHeight) + '|' + Entity.Name, nil);
+    if (M.SkyCubeMap <> '') and (SolidGroup <> nil) and (Entity = nil) then
+    begin
+      SetLength(Coords, Length(Surf.Vertexes));
+      for I := 0 to High(Surf.Vertexes) do
+        Coords[I] := D3ToCge(Surf.Vertexes[I].Position);
+      Shape := SkySurfaceShape(Surf.Material, Coords, Surf.Indexes);
+      if Shape <> nil then
+        SolidGroup.AddChildren(Shape);
+      Continue;
+    end;
     if M.IsInvisible and (GuiUrl = '') and not M.DrawAsGlass then
     begin
       { textures/common/shadow: nothing to draw, but an entity's casts }
@@ -4041,6 +4230,7 @@ begin
     hide areas; shapes stay per material inside them }
   SetLength(FAreaScenes, FProc.NumAreas);
   SetLength(FAreaNonSolid, FProc.NumAreas);
+  SetLength(FAreaSkySwitches, FProc.NumAreas);
   CollectFogLights;
   CollectBlendLights;
   { before the areas: their surfaces are split by the lights they reach }
@@ -4066,6 +4256,7 @@ begin
     Sprites := SpriteCount;
     SplitCrowdedSurfaces(M, Area);
     BuildProcModel(M, Root, RootNonSolid);
+    BuildAreaSkyScene(Area, Root);
     for Surf in M.Surfaces do
       if Decls.Material(Surf.Material).SkyCubeMap <> '' then
       begin
@@ -4122,6 +4313,8 @@ begin
     FAreaNonSolid[Area].ProcessEvents := SpriteCount <> Sprites;
     Add(FAreaNonSolid[Area]);
   end;
+
+  BuildSkyScene;
 
   FLightScene := TD3Scene.Create(nil);
   FLightScene.SetTransient;
@@ -4183,7 +4376,7 @@ begin
     end;
 end;
 
-function TDoom3Map.SkyboxUrls(const Material: String; out Urls: TCastleStringArray6): Boolean;
+class function TDoom3Map.SkyboxUrls(const Material: String; out Urls: TCastleStringArray6): Boolean;
 const
   { Doom 3 cameraCubeMap suffixes for CGE's +X, -X, +Y, -Y, +Z, -Z:
     Doom 3 +X is CGE +X, Doom 3 +Z (up) is CGE +Y, Doom 3 +Y (left) is
@@ -4424,6 +4617,9 @@ begin
       FAreaScenes[I].Visible := FPortals.AreaVisible[I];
     if FAreaNonSolid[I] <> nil then
       FAreaNonSolid[I].Visible := FPortals.AreaVisible[I];
+    if (I <= High(FAreaSkySwitches)) and (FAreaSkySwitches[I] <> nil) and
+       (FAreaSkySwitches[I].WhichChoice <> -1 + Ord(FPortals.AreaVisible[I])) then
+      FAreaSkySwitches[I].WhichChoice := -1 + Ord(FPortals.AreaVisible[I]);
   end;
   for B in FBrushes do
     B.Scene.Visible := AnyAreaVisible(FPortals, B.Areas);
@@ -7528,4 +7724,6 @@ finalization
   FreeAndNil(PendingRemoteViews);
   FreeAndNil(ScriptNames);
   FreeAndNil(MapParticleDeforms);
+  FreeAndNil(SkySurfaceAngles);
+  FreeAndNil(SkySurfaceApps);
 end.

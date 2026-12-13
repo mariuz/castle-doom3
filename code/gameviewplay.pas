@@ -1766,8 +1766,12 @@ begin
   { "texgen wobblesky" (RB_T_RenderShaderPasses' ad hoc transform): hell's
     skies turn around the vertical axis }
   if Decls.Material(FSkyMaterials[FSky]).SkyRotateSpeed <> 0 then
+  begin
     FSkies[FSky].Rotation := Vector4(0, 1, 0,
       Decls.Material(FSkyMaterials[FSky]).SkyRotateSpeed * 2 * Pi / 60 * FGame.Time);
+    { the sky surfaces (Doom3Level's SkySurfaceShape) turn with it }
+    TDoom3Map.SetSkySurfaceAngle(FSkies[FSky].Rotation.W);
+  end;
 end;
 
 procedure TViewPlay.HandleMessage(const Msg: String);
