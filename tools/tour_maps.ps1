@@ -157,7 +157,11 @@ foreach ($Map in $Maps) {
   }
   $Text += "Long frames: $($Long.Count), $(($Long | Measure-Object -Sum).Sum) s in all, the longest $(($Long | Measure-Object -Maximum).Maximum) s"
   # GLSL programs linked (screenshot lines): by the first screenshot and during the tour
-  $Programs = @($Lines | Select-String 'Screenshot .*programs (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+  # only the screenshots of this map: a route's last ones can be in the next map,
+  # after its load (whose prepare step links that map's programs)
+  $Loads = @($Lines | Select-String 'GameViewPlay: Loading map "')
+  $MapLines = if ($Loads.Count -gt 1) { $Lines[0..($Loads[1].LineNumber - 2)] } else { $Lines }
+  $Programs = @($MapLines | Select-String 'Screenshot .*programs (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
   if ($Programs.Count -gt 0) { $Text += "Shader programs: $($Programs[0]) at the first screenshot, $($Programs[-1] - $Programs[0]) more during the tour" }
   # a stall is a long frame without its demo part (a screenshot's capture renders the frame again)
   $NoDemo = @($Lines | Select-String 'Profile: Long frame: (\d+\.\d+) .*demo (\d+\.\d+)' | ForEach-Object { [double]$_.Matches[0].Groups[1].Value - [double]$_.Matches[0].Groups[2].Value })
