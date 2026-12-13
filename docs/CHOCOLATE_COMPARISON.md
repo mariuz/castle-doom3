@@ -477,3 +477,7 @@ le_hell's 13 (20.7 against 27.3, the same in every run since `chocolate_fix10`):
 ## Timed shots (2026-12-13)
 
 `tools/chocolate_timed.ps1` shot Chocolate DOOM-3-BFG again at the views of cpu, delta3, le_underground, commoutside and admin with each shot's game time, and `chocolate_ours.ps1` took ours at the same times. Lamps driven by the time then mostly agree; ones driven by a sound's loudness (delta3 11, admin 7, cpu 10) can't: Doom 3 BFG starts a looping sound without a lead-in at a random point (idSoundEmitterLocal::StartSound), a new one each run, and tables stepping faster than a frame or two (cpu 7's `flashtable`) still differ by chance. delta3 against its timed shots: 16 of 17 views under 5, mean 1.8. A first timed run of delta3 came out from other places (6 to 18 against `chocolate_fresh7`); shot again, the same views were under 2.
+
+## chocolate_fix31 (0.21.0, 2026-12-13)
+
+After the light shader time fix and the lamp sounds' own start points: 680 of 720 views under 5 (680 in `chocolate_fix30`), 577 within 15% of the luma (582), median 0.9. 37 views moved by more than 1, both ways (lamps at other points of their tables and sounds); of the six that went over 5, phobos2's 7 shot five times 0.7 s apart is 1.9 to 5.6, cpuboss's 3 is 1.6 to 5.1.
