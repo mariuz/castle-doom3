@@ -1206,9 +1206,15 @@ const
     'float d3_tl_on;' + LineEnding +
     'vec3 d3_tl_qf;' + LineEnding +
     'mat3 d3_tl_tbn;' + LineEnding +
+    'vec3 d3_tl_fn;' + LineEnding +
     'void PLUG_fragment_eye_space(const vec4 vertex_eye, inout vec3 normal_eye_fragment)' + LineEnding +
     '{' + LineEnding +
     '  d3_tl_qf = d3_tl_q;' + LineEnding +
+    { the triangle's plane (the lights' facing test, Doom3LightEffects),
+      here in the main code: derivatives need the whole quad. Env
+      CD3_LIGHT_FACING=0 leaves it 0 (no test). }
+    'D3_TL_FACING' + LineEnding +
+
     '  d3_tl_vf = d3_tl_v;' + LineEnding +
     '  d3_tl_shin = D3_TL_SHININESS;' + LineEnding +
     '  d3_tl_tbn = mat3(d3_tl_t, d3_tl_b, d3_tl_n);' + LineEnding +
@@ -1225,6 +1231,15 @@ begin
   F := TEffectPartNode.Create;
   F.ShaderType := stFragment;
   F.Contents := StringReplace(FragmentCode, 'D3_TL_SHININESS', Shininess, []);
+  if GetEnvironmentVariable('CD3_LIGHT_FACING') <> '0' then
+    F.Contents := StringReplace(F.Contents, 'D3_TL_FACING',
+      '#ifndef GL_ES' + LineEnding +
+      '  d3_tl_fn = cross(dFdx(vertex_eye.xyz), dFdy(vertex_eye.xyz));' + LineEnding +
+      '#else' + LineEnding +
+      '  d3_tl_fn = vec3(0.0);' + LineEnding +
+      '#endif' + LineEnding, [])
+  else
+    F.Contents := StringReplace(F.Contents, 'D3_TL_FACING', '  d3_tl_fn = vec3(0.0);' + LineEnding, []);
   Result.SetParts([V, F]);
 end;
 
