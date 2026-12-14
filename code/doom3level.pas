@@ -447,6 +447,9 @@ type
     FStaticModelCount: Integer;
     procedure CollectGuiTexture(Node: TX3DNode);
     procedure CollectGuiSurfaces(const Scene: TCastleScene; const EntityName: String; const Keys: TStrings);
+    { An md5 model's GUI surfaces (guiSurf meshes) shown with the entity's
+      gui keys and made live GUIs (env CD3_MD5_GUIS=0: hidden). }
+    procedure ShowMd5GuiSurfaces(const Instance: TD3Md5Instance; const E: TD3MapEntity);
     procedure UpdateGuis;
     { the specular scale of FLights[I]: 0 with SkipSpecular or a
       "nospecular" light honoured, else 1 }
@@ -6312,6 +6315,7 @@ begin
   ME.EntityDef := Def;
   ME.Instance := TD3Md5Instance.Create(Md5, Anims, SkinName);
   ME.Instance.Parms.FromKeys(E.Pairs);
+  ShowMd5GuiSurfaces(ME.Instance, E);
   if Decl <> nil then
     ME.Instance.FrameCommands := Decl.FrameCommands;
   ME.Instance.Scene.Collides := False;
@@ -6962,6 +6966,33 @@ begin
   if (TImageTextureNode(Node).FdUrl.Count > 0) and
      (Copy(TImageTextureNode(Node).FdUrl.Items[0], 1, 6) = 'd3gui:') then
     FGuiTextures.Add(Node);
+end;
+
+procedure TDoom3Map.ShowMd5GuiSurfaces(const Instance: TD3Md5Instance; const E: TD3MapEntity);
+var
+  I, Shown: Integer;
+  M: TD3Material;
+  Url: String;
+begin
+  if GetEnvironmentVariable('CD3_MD5_GUIS') = '0' then
+    Exit;
+  Shown := 0;
+  for I := 0 to High(Instance.MeshShapes) do
+  begin
+    M := Decls.Material(Instance.MeshMaterials[I]);
+    if M.GuiSurf = '' then
+      Continue;
+    Url := GuiSurfaceUrl(M.GuiSurf, E.Pairs);
+    if Url = '' then
+      Continue;
+    Instance.SetGuiAppearance(I, GuiAppearance(Url));
+    Inc(Shown);
+  end;
+  if Shown > 0 then
+  begin
+    CollectGuiSurfaces(Instance.Scene, E.Name, E.Pairs);
+    WritelnLog('Doom3Level', 'GUI surfaces of the md5 model %s: %d', [E.Name, Shown]);
+  end;
 end;
 
 procedure TDoom3Map.CollectGuiSurfaces(const Scene: TCastleScene; const EntityName: String;

@@ -250,6 +250,16 @@ type
     { the material each MeshShapes' appearance shows (a skin to an invisible
       material only hides the shape, keeping its appearance) }
     FAppearanceMaterials: array of String;
+    { a mesh's other stages (overlays sharing its geometry, each under its
+      stage's "if" condition) and the material they are of: hidden while a
+      skin draws the mesh with another material }
+    FMeshExtras: array of array of TShapeNode;
+    FMeshExtrasMaterial: array of String;
+    procedure SetMeshExtrasShown(const Shape: Integer; const Value: Boolean);
+  public
+    { Shows MeshShapes[Shape] with App (a GUI surface's live GUI). }
+    procedure SetGuiAppearance(const Shape: Integer; const App: TAppearanceNode);
+  private
     procedure StartBlend(var From: TD3JointPlaceArray; var Left, Total: Single; const Seconds: Single);
     procedure ApplyBlend(const From: TD3JointPlaceArray; const Left, Total: Single; const Torso: Boolean);
     procedure SetShown(const Value: Boolean);
@@ -459,6 +469,10 @@ var
   { Size of the joint boxes relative to the box of the joint's vertexes:
     smaller than the mesh, so they stay inside it. }
   ShadowHullScale: Single = 0.6;
+  { a mesh's material is drawn with all its stages, each under its "if"
+    condition, like static models (env CD3_MD5_STAGES=0: only the first,
+    always) }
+  Md5Stages: Boolean = True;
 
 implementation
 
@@ -1550,6 +1564,9 @@ var
   AllClosed, UseHulls: Boolean;
   Eye: TD3Md5Eyeball;
   EyeIndexes: TInt32List;
+  M: TD3Material;
+  Extra: TShapeNode;
+  Extras: array of TShapeNode;
 begin
   FSyncWeights := Vector3(1, 0, 0);
   Parms := TD3EntityParms.Create;
@@ -1561,6 +1578,8 @@ begin
   MeshShapes := nil;
   MeshShapeMesh := nil;
   FMeshShaders := nil;
+  FMeshExtras := nil;
+  FMeshExtrasMaterial := nil;
   FSkinName := SkinName;
   FAnims := TStringList.Create;
   if AAnims <> nil then
@@ -1583,7 +1602,10 @@ begin
     MaterialName := Mesh.Shader;
     if SkinDecl <> nil then
       MaterialName := SkinDecl.Remap(MaterialName);
-    if Decls.Material(MaterialName).IsInvisible or (Length(Mesh.Tris) = 0) then
+    { a GUI surface (guiSurf: the admin elevator's screen) is kept, hidden
+      until SetGuiAppearance gives it the entity's GUI }
+    if (Decls.Material(MaterialName).IsInvisible and (Decls.Material(MaterialName).GuiSurf = '')) or
+       (Length(Mesh.Tris) = 0) then
       Continue;
     FCoords[I] := TCoordinateNode.Create;
     FNormals[I] := TNormalNode.Create;
@@ -1603,6 +1625,7 @@ begin
     { "deform eyeball": only the eye triangles are drawn, their texture
       coordinates projected from the origin through the focus triangle
       every pose (ApplyPose) }
+    Eye.MeshIndex := -1;
     if (Decls.Material(MaterialName).Deform = 'eyeball') and
        EyeballIslands(Mesh.Tris, Length(Mesh.Verts), Eye.Islands, FModel.Name + ' ' + Mesh.Shader) then
     begin
@@ -1626,6 +1649,8 @@ begin
       Shape.Appearance := XrayModelAppearance(MaterialName)
     else
       Shape.Appearance := MaterialAppearance(MaterialName, Parms);
+    if Decls.Material(MaterialName).GuiSurf <> '' then
+      Shape.Visible := False;
     MeshShapes := Concat(MeshShapes, [Shape]);
     MeshMaterials := Concat(MeshMaterials, [MaterialName]);
     MeshShapeMesh := Concat(MeshShapeMesh, [I]);
@@ -1634,7 +1659,26 @@ begin
     { meshes that don't cast (noshadows: eyes, glows) needn't be closed }
     if not FModel.MeshClosed(I) and Decls.Material(MaterialName).CastsShadows then
       AllClosed := False;
-    Root.AddChildren(Shape);
+    { the material's stages like a static model's: the first under its "if"
+      condition, the others as overlays of the same triangles under theirs
+      (the admin elevator's lock lamp: red with parm7 0, green with 1) }
+    Extras := nil;
+    M := Decls.Material(MaterialName);
+    if Md5Stages and not Xray and (Eye.MeshIndex <> I) and not M.DrawAsGlass then
+    begin
+      Root.AddChildren(ConditionalShapeNode(Shape, BaseStageCondition(M), Parms));
+      for J := 0 to M.OverlayCount - 1 do
+      begin
+        Extra := TShapeNode.Create;
+        Extra.Geometry := Geometry;
+        Extra.Appearance := OverlayAppearance(MaterialName, J, Parms);
+        Root.AddChildren(ConditionalShapeNode(Extra, OverlayStageCondition(M, J), Parms));
+        Extras := Concat(Extras, [Extra]);
+      end;
+    end else
+      Root.AddChildren(Shape);
+    FMeshExtras := Concat(FMeshExtras, [Extras]);
+    FMeshExtrasMaterial := Concat(FMeshExtrasMaterial, [MaterialName]);
   end;
   { big meshes that aren't closed cast with joint boxes: the open shapes
     wouldn't cast at all (CGE skips them) }
@@ -1663,6 +1707,22 @@ begin
         PlayAnim(FAnims.Names[0]);
 end;
 
+procedure TD3Md5Instance.SetMeshExtrasShown(const Shape: Integer; const Value: Boolean);
+var
+  Extra: TShapeNode;
+begin
+  if Shape > High(FMeshExtras) then
+    Exit;
+  for Extra in FMeshExtras[Shape] do
+    Extra.Visible := Value;
+end;
+
+procedure TD3Md5Instance.SetGuiAppearance(const Shape: Integer; const App: TAppearanceNode);
+begin
+  MeshShapes[Shape].Appearance := App;
+  MeshShapes[Shape].Visible := True;
+end;
+
 procedure TD3Md5Instance.SetSkin(const SkinName: String);
 var
   SkinDecl: TD3Skin;
@@ -1689,6 +1749,7 @@ begin
       if MaterialName = MeshMaterials[I] then
         Continue;
       MeshMaterials[I] := MaterialName;
+      SetMeshExtrasShown(I, SameText(MaterialName, FMeshExtrasMaterial[I]));
       { an invisible material (nodraw: the grenade's "nonade" skin) only
         hides the shape; back to the material it shows, only shows it (a
         real swap to nodraw works too since the replaced appearances are
@@ -3059,6 +3120,7 @@ end;
 
 initialization
   Md5Cache := TD3Md5Cache.Create;
+  Md5Stages := GetEnvironmentVariable('CD3_MD5_STAGES') <> '0';
 finalization
   FreeAndNil(Md5Cache);
 end.
