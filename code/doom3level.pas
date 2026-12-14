@@ -6308,6 +6308,14 @@ begin
   Result := FStaticGroupScenes[I];
 end;
 
+{ Static model entities with "noDynamicInteractions" light their back
+  faces (D3NoLightFacing); env CD3_NODYN_FACING=1 tests them like others. }
+function NoFacingFor(const E: TD3MapEntity): Boolean;
+begin
+  Result := E.BoolValue('noDynamicInteractions') and
+    (GetEnvironmentVariable('CD3_NODYN_FACING') <> '1');
+end;
+
 procedure TDoom3Map.BuildStaticModelEntities;
 var
   E: TD3MapEntity;
@@ -6356,7 +6364,9 @@ begin
       Materials[I] := Model.Surfaces[I].Material;
     if (SkinName = '') and MergeableStatic(E, Materials) then
     begin
+      D3NoLightFacing := NoFacingFor(E);
       StaticRoot := Model.BuildNode(SkinName, E.Pairs, B.Parms);
+      D3NoLightFacing := False;
       FogEntity(StaticRoot, E, Model.BoundsMin, Model.BoundsMax);
       if MergeStaticEntity(E, StaticRoot, Model.BoundsMin, Model.BoundsMax,
         not E.BoolValue('noclipmodel') and E.BoolValue('solid', True),
@@ -6374,7 +6384,9 @@ begin
     end else
     begin
       B.Scene := TD3Scene.Create(nil);
+      D3NoLightFacing := NoFacingFor(E);
       StaticRoot := Model.BuildNode(SkinName, E.Pairs, B.Parms);
+      D3NoLightFacing := False;
       FogEntity(StaticRoot, E, Model.BoundsMin, Model.BoundsMax);
       B.Scene.Load(StaticRoot, True);
     end;
