@@ -746,7 +746,6 @@ function D3GetCurrentThread: PtrUInt; stdcall; external 'kernel32' name 'GetCurr
 
 function GameWindowMinimized: Boolean; forward;
 function VoidFrameRate: Single; forward;
-function KeepVoidOutside: Boolean; forward;
 
 var
   { a screenshot of a minimized window renders now (its own frames keep
@@ -2987,13 +2986,7 @@ begin
        (FVoidHistory.Width = Cardinal(R.Width)) and (FVoidHistory.Height = Cardinal(R.Height)) then
     begin
       FVoidHistory.Draw(R);
-      { an eye outside every area: Doom 3 BFG keeps the last frame as it
-        was, no fog over it (caverns1's view 23, the eye in the void inside
-        a fog box: Chocolate DOOM-3-BFG's shot is its view 22's frame) }
-      if KeepVoidOutside and (Map.EyeArea < 0) then
-        Map.SetFogVoidFrames(0)
-      else
-        Map.SetFogVoidFrames(EnsureRange((Map.Time - FVoidHistoryTime) * VoidFrameRate, 1, 10000));
+      Map.SetFogVoidFrames(EnsureRange((Map.Time - FVoidHistoryTime) * VoidFrameRate, 1, 10000));
     end else
     begin
       DrawRectangle(FloatRectangle(R), Black);
@@ -3382,22 +3375,6 @@ begin
   if VoidRate < 0 then
     VoidRate := StrToFloatDef(GetEnvironmentVariable('CD3_VOID_RATE'), 30);
   Result := VoidRate;
-end;
-
-{ Fog over the void also with the eye outside every area (env
-  CD3_FOG_VOID_OUTSIDE=1, as before): Doom 3 BFG keeps that frame as it was }
-var
-  KeepVoidOutsideKnown: Boolean = False;
-  KeepVoidOutsideValue: Boolean;
-
-function KeepVoidOutside: Boolean;
-begin
-  if not KeepVoidOutsideKnown then
-  begin
-    KeepVoidOutsideKnown := True;
-    KeepVoidOutsideValue := GetEnvironmentVariable('CD3_FOG_VOID_OUTSIDE') <> '1';
-  end;
-  Result := KeepVoidOutsideValue;
 end;
 
 procedure TViewPlay.CopyVoidHistory;
