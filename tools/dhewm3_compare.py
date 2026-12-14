@@ -47,6 +47,10 @@
       reference engine turned differ between its own runs. Prints the views
       under 5 against the first run and against either, and the views over
       5 against both.
+  python tools/dhewm3_compare.py delta <run dir A> <run dir B> [--min 1]
+      the views whose difference changed by --min or more between two runs
+      (before and after a change): worse ones first, then the better ones,
+      and the counts under 5 in both.
   python tools/dhewm3_compare.py same <screenshot dir>
       prints how many of the screenshots look the same as the one before
       (a reference engine whose view froze).
@@ -390,8 +394,40 @@ def either(args):
         print('  ' + item)
 
 
+def run_diffs(folder):
+    line_re = re.compile(r'\s*(\d+)\s+ours.*diff\s+([\d.]+)')
+    result = {}
+    for path in sorted(glob.glob(os.path.join(folder, '*_compare.txt'))):
+        name = os.path.basename(path)[:-len('_compare.txt')]
+        with open(path, encoding='utf-8-sig', errors='replace') as f:
+            for line in f:
+                m = line_re.match(line)
+                if m and 'outside' not in line:
+                    result[(name, int(m.group(1)))] = float(m.group(2))
+    return result
+
+
+def delta(args):
+    least = 1.0
+    if '--min' in args:
+        i = args.index('--min')
+        least = float(args[i + 1])
+        del args[i:i + 2]
+    a_dir, b_dir = args
+    a, b = run_diffs(a_dir), run_diffs(b_dir)
+    both = sorted(set(a) & set(b))
+    changes = [(b[k] - a[k], k) for k in both if abs(b[k] - a[k]) >= least]
+    worse = sorted((c for c in changes if c[0] > 0), reverse=True)
+    better = sorted(c for c in changes if c[0] < 0)
+    print('%d views in both: under 5 %d -> %d; %d worse, %d better by %g or more' % (
+        len(both), sum(1 for k in both if a[k] < 5), sum(1 for k in both if b[k] < 5), len(worse), len(better), least))
+    for title, rows in (('worse', worse), ('better', better)):
+        for d, (name, n) in rows:
+            print('  %s %s %d: %.1f -> %.1f' % (title, name, n, a[(name, n)], b[(name, n)]))
+
+
 if __name__ == '__main__':
-    if len(sys.argv) < 2 or sys.argv[1] not in ('cfg', 'compare', 'table', 'same', 'ours', 'either'):
+    if len(sys.argv) < 2 or sys.argv[1] not in ('cfg', 'compare', 'table', 'same', 'ours', 'either', 'delta'):
         print(__doc__)
         sys.exit(1)
-    {'cfg': write_cfg, 'compare': compare, 'table': table, 'same': same, 'ours': ours_demo, 'either': either}[sys.argv[1]](sys.argv[2:])
+    {'cfg': write_cfg, 'compare': compare, 'table': table, 'same': same, 'ours': ours_demo, 'either': either, 'delta': delta}[sys.argv[1]](sys.argv[2:])
