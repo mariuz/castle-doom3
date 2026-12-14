@@ -245,6 +245,10 @@ def ours_demo(args):
     # must not push them later (cpu's fade in after its opening camera)
     if not times:
         times = [start + 2.05 + k * (view_wait * 60 + 1) / 60.0 for k in range(len(views))]
+    else:
+        # the reference's clock (tools/chocolate_timed.ps1): its first view
+        # can come before the cfg's first wait would here
+        start = min(start, max(0.5, times[0] - 0.5))
     # cinematics run on, not skipped, like the cfg's: in noclip the view
     # stays the player's (idPlayer::CalculateRenderView), their fades show;
     # god and noclip after the first wait, like the cfg's (monorail's
