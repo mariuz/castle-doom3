@@ -318,6 +318,9 @@ type
       meanwhile, so a slow frame is one video frame, not a jump) }
     FRecordDir: String;
     FRecordFps, FRecordTime, FRecordNext: Single;
+    { a demo WT: / WTF: capped the next frame's step so the game's clock
+      lands on its time (DemoTimeCap) }
+    FDemoStepCapped: Boolean;
     FRecordFrames: Integer;
     FBobSavedPos, FBobSavedDir, FBobSavedUp: TVector3;
     FPlayerEye, FPlayerDir: TVector3;
@@ -627,6 +630,7 @@ type
     procedure ToggleFlashlight;
     procedure SetNoclip(const Value: Boolean);
     procedure RunDemoStep(const SecondsPassed: Single);
+    function DemoTimeCap(const Target, SecondsPassed: Single): Boolean;
     procedure ReleaseDemoKeys;
     { GO's max=N: past N units, put back at N; True when it was }
     function DemoGoMaxReached(const Parts: TStringArray): Boolean;
@@ -8943,6 +8947,28 @@ end;
   "max=N" (at most N units on the floor: a slow frame doesn't overshoot),
   N:i stand 150 units in front of monster i facing it, Y god mode,
   O:command console command, L:map load a map, Q quit. }
+function TViewPlay.DemoTimeCap(const Target, SecondsPassed: Single): Boolean;
+var
+  TimeLeft: Single;
+begin
+  { Doom 3's clock steps 16 ms tics, ours a frame's time (a screenshot's
+    frame 0.13 s): the frame that passed a WT: time was up to a frame
+    past it, and the screenshot after it another frame (Chocolate
+    DOOM-3-BFG's are at the time: a 0.5 s fade, le_enpro1 19, was 3 to 12
+    apart). Within 0.5 s of the time each step is capped to what is left,
+    so a frame lands on it; True when the clock is there (an S right after
+    runs in the same frame: RunDemoStep). Env CD3_DEMO_TIME_CAP=0: off }
+  TimeLeft := Target - FGame.Time;
+  if (GetEnvironmentVariable('CD3_DEMO_TIME_CAP') = '0') or FGame.Skipping then
+    Exit(TimeLeft <= 0);
+  Result := TimeLeft <= 0.001;
+  if not Result and (TimeLeft <= 0.5) then
+  begin
+    Container.Fps.MaxSensibleSecondsPassed := TimeLeft;
+    FDemoStepCapped := True;
+  end;
+end;
+
 procedure TViewPlay.RunDemoStep(const SecondsPassed: Single);
 var
   Cmd, Action, Param: String;
@@ -8973,6 +8999,15 @@ begin
     Param := '';
   end;
 
+  { the frame after a capped one: steps as before }
+  if FDemoStepCapped then
+  begin
+    FDemoStepCapped := False;
+    if FRecordDir <> '' then
+      Container.Fps.MaxSensibleSecondsPassed := 1 / FRecordFps
+    else
+      Container.Fps.MaxSensibleSecondsPassed := TFramesPerSecond.DefaultMaxSensibleSecondsPassed;
+  end;
   if Action = 'WTF' then
   begin
     { WT, and if that time is more than 0.5 s past (a skipped cinematic
@@ -8981,7 +9016,7 @@ begin
       shot late shows no fade the reference didn't have
       (tools/dhewm3_compare.py ours) }
     Seconds := StrToFloatDef(Param, 0);
-    if FGame.Time < Seconds then
+    if not DemoTimeCap(Seconds, SecondsPassed) then
       Exit;
     if (FGame.Time > Seconds + 0.5) and (FGame.FadeColor.W > 0.002) then
     begin
@@ -8995,7 +9030,8 @@ begin
   begin
     { until the game's clock says Param seconds (the time a dhewm3 census
       printed: tools/dhewm3_census.ps1) }
-    if FGame.Time < StrToFloatDef(Param, 0) then
+    Seconds := StrToFloatDef(Param, 0);
+    if not DemoTimeCap(Seconds, SecondsPassed) then
       Exit;
   end else
   if Action = 'W' then
@@ -9135,6 +9171,10 @@ begin
   end else
     WritelnWarning('AutoTest', 'Unknown demo command "%s"', [Cmd]);
   Inc(FDemoIndex);
+  { a screenshot at a WT: time is of this frame, the one at the time }
+  if ((Action = 'WT') or (Action = 'WTF')) and (FDemoIndex < FDemoCommands.Count) and
+     SameText(Trim(FDemoCommands[FDemoIndex]), 'S') then
+    RunDemoStep(0);
 end;
 
 { Console "perf": adds the frame that just ended (from the last Update to
