@@ -373,7 +373,9 @@ def either(args):
                 views += 1
                 best = first
                 ref2 = os.path.join(second, name, 'shot%05d.tga' % n)
-                ours = os.path.join(folder, name + '_ours', 's_%d.png' % n)
+                # the shot the line scored (with --repeat not s_<n>.png)
+                shot = re.search(r'\s(s_\d+\.png)', line)
+                ours = os.path.join(folder, name + '_ours', shot.group(1) if shot else 's_%d.png' % n)
                 if os.path.exists(ref2) and os.path.exists(ours):
                     im2 = Image.open(ref2).convert('RGB')
                     best = min(best, image_diff(Image.open(ours).convert('RGB'), im2))
