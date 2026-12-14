@@ -291,6 +291,7 @@ type
     FHeightBroadphase: Boolean;
     { the last area the view was in (-1: none yet) }
     FLastViewArea: Integer;
+    FEyeArea: Integer;
     { the world's polygons blocking monsters (solid, monsterclip), off for
       the player: monster moves swap it with FWorldCollision }
     FMonsterCollision: TCastleScene;
@@ -513,6 +514,7 @@ type
     procedure BuildBeams(const Only: TD3MapEntity = nil);
     procedure FindPortalSkyAreas;
     procedure ApplyAreaVisibility;
+    procedure HideFogsWithoutSurfaces(const Frustum: TFrustum);
     { Lights in areas that closed doors cut off from the view's area
       (ViewArea, -1: outside every area) are out, like Doom 3's. They stay
       in the shaders at intensity 0: opening a door links no program.
@@ -904,6 +906,9 @@ type
       the eye or the last area the view was in sees.
       Console r_outsideAllAreas. }
     property OutsideAllAreas: Boolean read FOutsideAllAreas write FOutsideAllAreas default True;
+    { The area the eye was in at the last UpdateVisibility, -1 outside
+      every area (or without portals). }
+    property EyeArea: Integer read FEyeArea;
     { Multiplies all light intensities. }
     property LightScale: Single read FLightScale write FLightScale {$ifdef FPC}default 1{$endif};
     { Doom 3's fog lights (console r_skipFogLights): the areas a fog light
@@ -1190,6 +1195,7 @@ constructor TDoom3Map.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FLastViewArea := -1;
+  FEyeArea := -1;
   AnimTimeScale := 1;
   { env CD3_LIGHT_AREAS=0: lights reach every scene (to compare) }
   FMaskLights := GetEnvironmentVariable('CD3_LIGHT_AREAS') <> '0';
@@ -4642,8 +4648,11 @@ begin
   end else
     FPortals.AllVisible;
 
+  FEyeArea := ViewArea;
   UpdateBrushAreas;
   ApplyAreaVisibility;
+  if (ViewArea < 0) and (Camera <> nil) then
+    HideFogsWithoutSurfaces(Camera.Frustum);
   UpdateClosedLights(ViewArea);
   if Camera <> nil then
   begin
@@ -4674,6 +4683,72 @@ begin
               On := True;
       FCasterScenes[I].Exists := On and FShadows and not WorldPrelit;
     end;
+end;
+
+{ A fog light without a surface in view draws nothing in Doom 3 BFG, not
+  even its box's far faces (a light without interactions is left out of the
+  view): with the eye outside every area, every area is visible, and
+  caverns1's view 23 (the eye in the void, looking away from the map, inside
+  the fog box) was the fog's color where Chocolate DOOM-3-BFG kept its last
+  frame. Only tested outside every area: inside one, portals cull. Env
+  CD3_FOG_NEEDS_SURFACES=0 off. }
+var
+  FogNeedsSurfacesKnown: Boolean = False;
+  FogNeedsSurfacesValue: Boolean;
+
+function FogNeedsSurfaces: Boolean;
+begin
+  if not FogNeedsSurfacesKnown then
+  begin
+    FogNeedsSurfacesKnown := True;
+    FogNeedsSurfacesValue := GetEnvironmentVariable('CD3_FOG_NEEDS_SURFACES') <> '0';
+  end;
+  Result := FogNeedsSurfacesValue;
+end;
+
+procedure TDoom3Map.HideFogsWithoutSurfaces(const Frustum: TFrustum);
+
+  function SceneHas(const Scene: TCastleScene; const FogBox: TBox3D): Boolean;
+  var
+    Sh: TShape;
+    B: TBox3D;
+  begin
+    Result := False;
+    if (Scene = nil) or not Scene.Exists or not Scene.Visible then
+      Exit;
+    for Sh in Scene.Shapes.TraverseList(True) do
+    begin
+      B := Sh.BoundingBox;
+      if B.IsEmpty or not B.Collides(FogBox) then
+        Continue;
+      if Frustum.Box3DCollisionPossibleSimple(B) then
+        Exit(True);
+    end;
+  end;
+
+var
+  I, Area: Integer;
+  FogBox: TBox3D;
+  Found: Boolean;
+begin
+  if not FogNeedsSurfaces then
+    Exit;
+  for I := 0 to High(FFogScenes) do
+  begin
+    if (FFogScenes[I] = nil) or not FFogScenes[I].Visible then
+      Continue;
+    FogBox := FogReachBox(I);
+    Found := False;
+    for Area in FFogAreas[I] do
+      if (Area <= High(FAreaScenes)) and
+         (SceneHas(FAreaScenes[Area], FogBox) or
+          ((Area <= High(FAreaNonSolid)) and SceneHas(FAreaNonSolid[Area], FogBox))) then
+      begin
+        Found := True;
+        Break;
+      end;
+    FFogScenes[I].Visible := Found;
+  end;
 end;
 
 procedure TDoom3Map.ApplyAreaVisibility;
@@ -6763,6 +6838,7 @@ function TDoom3Map.LoadMap(const AMapName: String): Boolean;
 begin
   FMapName := AMapName;
   FLastViewArea := -1;
+  FEyeArea := -1;
   Rebuild;
   Result := FProc <> nil;
 end;
