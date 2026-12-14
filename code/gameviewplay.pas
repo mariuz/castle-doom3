@@ -1451,13 +1451,26 @@ begin
     FGame.PlayerTeleported(Camera.WorldTranslation);
 end;
 
+var
+  NoclipViewEnv: Integer = -1;
+
+function NoclipKeepsView: Boolean;
+begin
+  if NoclipViewEnv < 0 then
+    NoclipViewEnv := Ord(GetEnvironmentVariable('CD3_NOCLIP_CINEMATIC_VIEW') <> '0');
+  Result := NoclipViewEnv > 0;
+end;
+
 procedure TViewPlay.UpdateCinematic;
 var
   P, D, U: TVector3;
   Fov, Yaw: Single;
   C: TVector4;
 begin
-  if FGame.CinematicActive then
+  { idPlayer::CalculateRenderView: in noclip the view stays the player's
+    while a cinematic runs (its fades, scripts and sounds go on; env
+    CD3_NOCLIP_CINEMATIC_VIEW=0: the camera's view) }
+  if FGame.CinematicActive and not (FNoclip and NoclipKeepsView) then
   begin
     if not FInCinematic then
     begin
@@ -3014,13 +3027,14 @@ end;
 var
   VoidRate: Single = -1;
 
-{ Doom 3 BFG's frames a second of game time, for the fogs' blends over the
-  void: Chocolate DOOM-3-BFG's void (enpro's view 17) kept the frame under
-  it as if it drew twice per game tic (env CD3_VOID_RATE) }
+{ The frames a second of game time Doom 3 BFG drew, for the fogs' blends
+  over the void: Chocolate DOOM-3-BFG's void (enpro's view 17, shot a game
+  second after view 16) had the fog over the last frame as after 30 (its
+  window in the background draws fewer; env CD3_VOID_RATE) }
 function VoidFrameRate: Single;
 begin
   if VoidRate < 0 then
-    VoidRate := StrToFloatDef(GetEnvironmentVariable('CD3_VOID_RATE'), 120);
+    VoidRate := StrToFloatDef(GetEnvironmentVariable('CD3_VOID_RATE'), 30);
   Result := VoidRate;
 end;
 
