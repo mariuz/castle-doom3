@@ -29,6 +29,13 @@
   python tools/dhewm3_compare.py ours <reference cfg>
       prints a --demo script for this port that takes the cfg's views
       (on a fresh load, like the reference engine's).
+  python tools/dhewm3_compare.py either <dir with *_compare.txt> <reference dir 2>
+      scores our screenshots of those files (<map>_ours/s_<n>.png) also
+      against a second reference run (<reference dir 2>/<map>/shot<n>.tga,
+      e.g. chocolate_timed): a lamp that flickers, a monster or a view the
+      reference engine turned differ between its own runs. Prints the views
+      under 5 against the first run and against either, and the views over
+      5 against both.
   python tools/dhewm3_compare.py same <screenshot dir>
       prints how many of the screenshots look the same as the one before
       (a reference engine whose view froze).
@@ -271,8 +278,39 @@ def same(args):
     print(frozen_count(sorted(glob.glob(os.path.join(folder, 'shot*.png')) + glob.glob(os.path.join(folder, 'shot*.tga')))))
 
 
+def either(args):
+    from PIL import Image
+    folder, second = args
+    line_re = re.compile(r'\s*(\d+)\s+ours.*diff\s+([\d.]+)')
+    views, first_under, either_under, over = 0, 0, 0, []
+    for path in sorted(glob.glob(os.path.join(folder, '*_compare.txt'))):
+        name = os.path.basename(path)[:-len('_compare.txt')]
+        with open(path, encoding='utf-8-sig', errors='replace') as f:
+            for line in f:
+                m = line_re.match(line)
+                if not m or 'outside' in line:
+                    continue
+                n, first = int(m.group(1)), float(m.group(2))
+                views += 1
+                best = first
+                ref2 = os.path.join(second, name, 'shot%05d.tga' % n)
+                ours = os.path.join(folder, name + '_ours', 's_%d.png' % n)
+                if os.path.exists(ref2) and os.path.exists(ours):
+                    im2 = Image.open(ref2).convert('RGB')
+                    best = min(best, image_diff(Image.open(ours).convert('RGB'), im2))
+                if first < 5:
+                    first_under += 1
+                if best < 5:
+                    either_under += 1
+                else:
+                    over.append('%s %d: %.1f (the closer run %.1f)' % (name, n, first, best))
+    print('%d views: %d under 5 against the first reference run, %d against either' % (views, first_under, either_under))
+    for item in over:
+        print('  ' + item)
+
+
 if __name__ == '__main__':
-    if len(sys.argv) < 2 or sys.argv[1] not in ('cfg', 'compare', 'table', 'same', 'ours'):
+    if len(sys.argv) < 2 or sys.argv[1] not in ('cfg', 'compare', 'table', 'same', 'ours', 'either'):
         print(__doc__)
         sys.exit(1)
-    {'cfg': write_cfg, 'compare': compare, 'table': table, 'same': same, 'ours': ours_demo}[sys.argv[1]](sys.argv[2:])
+    {'cfg': write_cfg, 'compare': compare, 'table': table, 'same': same, 'ours': ours_demo, 'either': either}[sys.argv[1]](sys.argv[2:])
