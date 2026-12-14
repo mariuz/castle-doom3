@@ -539,3 +539,7 @@ Our shots came 1 to 3 frames after Chocolate DOOM-3-BFG's times: the frame that 
 ## chocolate_fix52t (2026-12-14)
 
 `overrideAnim` done like Doom 3's (it was ignored). 706 of 713 views under 5 (705 in fix51t); phobos3 14 7.1 -> 1.8 and mc_underground 7 6.3 -> 4.3 vary with a random particle phase and a sound driven lamp. le_enpro1 19 (6.3) and cpu 10 vary between runs (alone: 1.2 and 2.7 for le_enpro1 19).
+
+## chocolate_fix53t (2026-12-14)
+
+Script threads waiting on movers catch up tic by tic in long frames (`MoverWaitTics`). le_underground2 15 5.1 -> 0.4. 704 of 713 under 5, 710 against either run: the views that got worse vary from run to run (deltax 5's lights ramp to `sys.random` values, 1.8 to 5.6 over earlier runs; mc_underground 7 and phobos3 14 a sound lamp and a random particle phase; le_enpro1 19 a fade). caverns2 1's `chocolate_timed2` shot is Chocolate's SAVING screen (`chocolate_fresh7` matches ours). monorail 22's commando stands where Chocolate's does (its `getOrigin` and `getAngles` through the console: cvars hold the `$` names) and plays the same idle; leg IK and the origin joint's offset are ruled out.

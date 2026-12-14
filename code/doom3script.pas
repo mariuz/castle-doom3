@@ -142,6 +142,8 @@ type
     { Wait until TD3ScriptHost.EntityBusy(E) is false (sys.waitFor). }
     procedure WaitFor(const E: Integer);
     property FrameDepth: Integer read FrameCount;
+    { the entity a tsWaitEntity thread waits for }
+    property WaitingFor: Integer read WaitEntity;
     { "a > b > c": the functions it is in (debugging), and its state }
     function CallStack: String;
   end;
@@ -279,6 +281,7 @@ type
     procedure SetTime(const ATime: Single);
     function FunctionCount: Integer;
     function ThreadCount: Integer;
+    function ThreadAt(const I: Integer): TD3ScriptThread;
     function ThreadByNumber(const N: Integer): TD3ScriptThread;
     property Host: TD3ScriptHost read FHost write FHost;
     property Loader: TD3ScriptLoader read FLoader write FLoader;
@@ -2906,6 +2909,11 @@ end;
 function TD3ScriptVM.ThreadCount: Integer;
 begin
   Result := FThreads.Count;
+end;
+
+function TD3ScriptVM.ThreadAt(const I: Integer): TD3ScriptThread;
+begin
+  Result := FThreads[I];
 end;
 
 function TD3ScriptVM.ThreadByNumber(const N: Integer): TD3ScriptThread;
