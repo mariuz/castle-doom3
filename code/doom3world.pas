@@ -1458,6 +1458,9 @@ type
     FGuiAttackDown: Boolean;
     FGuiClicks: Integer;
     FTime: Single;
+    { the game time script events start moves at: FTime, or the tic a
+      thread waiting on a mover runs at (MoverWaitTics) }
+    FScriptNow: Single;
     FPlayerEye: TVector3;
     FOnMessage: TD3MessageEvent;
     FFireCooldown: Single;
@@ -1732,6 +1735,8 @@ type
     function SpawnActor(const ME: TD3ModelEntity): TD3Actor;
     function FindActor(const Handle: Integer): TD3Actor;
     function ActorChannel(const A: TD3Actor; const Channel: Single): TD3ActorChannel;
+    procedure MoverWaitTics(const SecondsPassed: Single);
+    function ScriptMoverBusy(const M: TD3ScriptMover): Boolean;
     procedure EnableActorChannel(const A: TD3Actor; const C: TD3ActorChannel);
     { idActor::Event_PlayAnim / PlayCycle: False (and the channel as it
       was) when the model has no such anim }
@@ -1921,6 +1926,8 @@ type
     SpawnThinkFrames: Integer;
     { overrideAnim done like Doom 3's (env CD3_OVERRIDE_ANIM=0: ignored) }
     OverrideAnims: Boolean;
+    { MoverWaitTics (env CD3_MOVER_TICS=0: off) }
+    MoverTics: Boolean;
     CinematicHidesPlayer: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
@@ -3175,6 +3182,7 @@ begin
   MissingAnimKeeps := GetEnvironmentVariable('CD3_MISSING_ANIM_KEEPS') <> '0';
   SpawnThinkFrames := StrToIntDef(GetEnvironmentVariable('CD3_SPAWN_THINK_FRAMES'), 6);
   OverrideAnims := GetEnvironmentVariable('CD3_OVERRIDE_ANIM') <> '0';
+  MoverTics := GetEnvironmentVariable('CD3_MOVER_TICS') <> '0';
   CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
@@ -6268,6 +6276,57 @@ begin
      (W.Slot = FIdealSlot) and
      not PlayerDead then
     W.SetFlag('WEAPON_RAISEWEAPON', True);
+end;
+
+function TD3Game.ScriptMoverBusy(const M: TD3ScriptMover): Boolean;
+begin
+  Result := M.Busy;
+  { by the clock: a move a tic of this frame started (MoverWaitTics) may
+    be over before the movers' update sees it }
+  if Result and MoverTics then
+    Result := (M.Moving and (FScriptNow < M.MoveStart + M.MoveDuration)) or
+      (M.Rotating and not M.RotContinuous and (FScriptNow < M.RotStart + M.RotDuration));
+end;
+
+procedure TD3Game.MoverWaitTics(const SecondsPassed: Single);
+const
+  Tic = 1 / 60;
+  MaxTics = 30;
+var
+  I, J, Extra: Integer;
+  T: TD3ScriptThread;
+  M: TD3ScriptMover;
+  Waiting: array of TD3ScriptThread;
+begin
+  { Doom 3 runs its threads 60 times a second: a script waiting for a
+    mover goes on in the tic the move ends, and a loop of short moves
+    (le_underground2's arm: its fingers 64 times 1 unit, each waited for)
+    takes the same game time at any frame rate. In a long frame the
+    threads waiting on a script mover get the turns of the tics that
+    passed; the frame's last tic is the VM's own Update. Env
+    CD3_MOVER_TICS=0: one turn a frame. }
+  FScriptNow := FTime;
+  if not MoverTics then
+    Exit;
+  Extra := Min(Round(SecondsPassed / Tic) - 1, MaxTics);
+  for I := 1 to Extra do
+  begin
+    FScriptNow := FTime - (Extra + 1 - I) * Tic;
+    Waiting := nil;
+    for J := 0 to FScript.ThreadCount - 1 do
+    begin
+      T := FScript.ThreadAt(J);
+      if (T.State = tsWaitEntity) and FScriptMovers.TryGetValue(T.WaitingFor, M) and
+         not ScriptMoverBusy(M) then
+      begin
+        SetLength(Waiting, Length(Waiting) + 1);
+        Waiting[High(Waiting)] := T;
+      end;
+    end;
+    for T in Waiting do
+      FScript.UpdateThread(T, FScriptNow);
+  end;
+  FScriptNow := FTime;
 end;
 
 procedure TD3Game.WeaponScriptTics(const SecondsPassed: Single);
@@ -10604,6 +10663,7 @@ begin
   if (FScript <> nil) and not ScriptsPaused then
   begin
     WeaponScriptTics(SecondsPassed);
+    MoverWaitTics(SecondsPassed * WorldTimeScale);
     Part(12);
     FScript.Update(FTime);
   end;
@@ -18551,7 +18611,7 @@ var
   Door: TD3Mover;
   E: TD3MapEntity;
 begin
-  if FScriptMovers.TryGetValue(Handle, M) and M.Busy then
+  if FScriptMovers.TryGetValue(Handle, M) and ScriptMoverBusy(M) then
     Exit(True);
   Actor := FindActor(Handle);
   if (Actor <> nil) and (Actor.WaitAction <> '') then
@@ -18800,7 +18860,7 @@ var
   begin
     M.MoveFrom := M.Origin;
     M.MoveTo := Dest;
-    M.MoveStart := FTime;
+    M.MoveStart := FScriptNow;
     Dist := (Dest - M.Origin).Length;
     if M.MoveSpeed > 0 then
       M.MoveDuration := Dist / M.MoveSpeed
@@ -18813,7 +18873,7 @@ var
   begin
     M.RotFrom := M.Angles;
     M.RotTo := Dest;
-    M.RotStart := FTime;
+    M.RotStart := FScriptNow;
     M.RotDuration := M.MoveTime;
     M.Rotating := True;
     M.RotContinuous := False;
