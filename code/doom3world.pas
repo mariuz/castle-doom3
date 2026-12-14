@@ -537,6 +537,10 @@ type
       taken by the next playAnim / playCycle (AnimBlend: the playing
       anim's, frames at 24 a second) }
     BlendFrames, AnimBlend: Single;
+    { overrideAnim: its state doesn't run, it plays the other channel's
+      anim (idAnimState::Disable) until an animState on that channel
+      enables it again (idAnimState::Enable restarts its state) }
+    Disabled: Boolean;
   end;
 
   { An idAI entity running its script object (TD3Game.SpawnActors). }
@@ -1728,6 +1732,7 @@ type
     function SpawnActor(const ME: TD3ModelEntity): TD3Actor;
     function FindActor(const Handle: Integer): TD3Actor;
     function ActorChannel(const A: TD3Actor; const Channel: Single): TD3ActorChannel;
+    procedure EnableActorChannel(const A: TD3Actor; const C: TD3ActorChannel);
     { idActor::Event_PlayAnim / PlayCycle: False (and the channel as it
       was) when the model has no such anim }
     function ActorAnim(const A: TD3Actor; const Channel: Single; const AnimName: String; const Loop: Boolean): Boolean;
@@ -1914,6 +1919,8 @@ type
     MeleeKickDir: Boolean;
     MissingAnimKeeps: Boolean;
     SpawnThinkFrames: Integer;
+    { overrideAnim done like Doom 3's (env CD3_OVERRIDE_ANIM=0: ignored) }
+    OverrideAnims: Boolean;
     CinematicHidesPlayer: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
@@ -3167,6 +3174,7 @@ begin
   MeleeKickDir := GetEnvironmentVariable('CD3_MELEE_KICKDIR') <> '0';
   MissingAnimKeeps := GetEnvironmentVariable('CD3_MISSING_ANIM_KEEPS') <> '0';
   SpawnThinkFrames := StrToIntDef(GetEnvironmentVariable('CD3_SPAWN_THINK_FRAMES'), 6);
+  OverrideAnims := GetEnvironmentVariable('CD3_OVERRIDE_ANIM') <> '0';
   CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
@@ -11848,11 +11856,26 @@ begin
     Instance.PlayAnim(C.AnimName, Loop, C.AnimBlend / 24);
 end;
 
+procedure TD3Game.EnableActorChannel(const A: TD3Actor; const C: TD3ActorChannel);
+begin
+  { idAnimState::Enable: an overridden channel runs its state again, from
+    its start }
+  if not C.Disabled then
+    Exit;
+  C.Disabled := False;
+  if C.StateName <> '' then
+  begin
+    C.PendingFunction := A.Obj.Typ.FindMethodToRun(C.StateName);
+    C.PendingName := C.StateName;
+    C.HasPending := C.PendingFunction <> nil;
+  end;
+end;
+
 function TD3Game.ActorEvent(const A: TD3Actor; const Thread: TD3ScriptThread; const N: String;
   const Args: TD3ValueArray; var EventResult: TD3Value): Boolean;
 var
   Hearer: Integer;
-  C: TD3ActorChannel;
+  C, Other2: TD3ActorChannel;
   F: TD3ScriptFunction;
   Other: TD3MapEntity;
   D: Single;
@@ -11921,6 +11944,11 @@ begin
         C.PendingFunction := A.Obj.Typ.FindMethodToRun(D3ValueToString(Args[1]));
         C.PendingName := D3ValueToString(Args[1]);
         C.HasPending := True;
+        C.Disabled := False;
+        { idActor::SetAnimState: the torso's state enables the legs' and
+          the other way round }
+        if OverrideAnims and ((Round(ArgF(0)) = 1) or (Round(ArgF(0)) = 2)) then
+          EnableActorChannel(A, ActorChannel(A, 3 - Round(ArgF(0))));
         { idActor::SetAnimState: the new state's first anim blends in }
         if Length(Args) > 2 then
           C.BlendFrames := ArgF(2);
@@ -12296,7 +12324,31 @@ begin
     'setBoneMod', 'allowMovement',
     'disablePain', 'enablePain',
     'animTurn', 'becomeSolid', 'becomeNonSolid',
-    'preventPain', 'overrideAnim',
+    'overrideAnim':
+      if OverrideAnims and ((Round(ArgF(0)) = 1) or (Round(ArgF(0)) = 2)) then
+      begin
+        { idActor::Event_OverrideAnim: the channel's state stops and it
+          plays what the other one plays (SyncAnimChannels: nothing when
+          that plays nothing; monster_base's playCustomCycle, monorail's
+          commando 19 waiting for its trigger without an anim) }
+        C := ActorChannel(A, ArgF(0));
+        C.Disabled := True;
+        { idAnimState::SetState names the state at once: Enable restarts it }
+        if C.HasPending then
+          C.StateName := C.PendingName;
+        C.HasPending := False;
+        C.Thread.State := tsDone;
+        Other2 := ActorChannel(A, 3 - Round(ArgF(0)));
+        if Other2.AnimName <> '' then
+        begin
+          C.AnimName := Other2.AnimName;
+          C.AnimStart := Other2.AnimStart;
+          C.AnimLength := Other2.AnimLength;
+          C.AnimLoop := Other2.AnimLoop;
+          C.AnimBlend := Other2.AnimBlend;
+        end;
+      end;
+    'preventPain',
     'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
     'setSmokeVisibility', 'markUsed', 'muzzleFlash':
       ;
