@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- md5 models draw their materials' other stages under their `if` conditions and their GUI surfaces (admin's elevator doors: the lock screen and the green lamp, as in Doom 3 BFG).
 - **The near clip plane is Doom 3's** (`r_znear` 3, it was 2): a wall closer to the eye than that is cut away like in Doom 3, so an eye against a wall sees past it the same way (alphalabs1's Chocolate DOOM-3-BFG view 6: 5.5 -> 1.3).
 - **Monsters open doors only when they move**, like Doom 3 (an AI touches triggers only in a frame its origin changed): an idle imp beside a door no longer keeps it open (commoutside). Chocolate DOOM-3-BFG comparison: 687 of 720 views within an image difference of 5.
 - **Comparison shots at Chocolate DOOM-3-BFG's game times**, and the demo step `WTF:` (wait for a game time, and for a fade when late).
