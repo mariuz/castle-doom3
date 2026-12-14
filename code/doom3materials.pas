@@ -313,6 +313,11 @@ var
     vertex's tangent space, interpolated (VertexLightDirEffect; env
     CD3_VERTEX_LIGHT_DIR=0: per pixel) }
   D3VertexLightDir: Boolean = True;
+  { Lit surfaces made meanwhile light their back faces too (no facing test
+    in VertexLightDirEffect): set while a static model entity with
+    "noDynamicInteractions" is built (phobos1's terrain, lit by the far
+    lights/xray02 light; Chocolate DOOM-3-BFG lights it whole). }
+  D3NoLightFacing: Boolean;
   { Anisotropic filtering of the map's textures (Doom 3's
     image_anisotropy; Doom 3 BFG's default is 8): textures made from now
     on (the next map). 1 is plain mipmapping, like before 2026-12-08. }
@@ -1231,7 +1236,7 @@ begin
   F := TEffectPartNode.Create;
   F.ShaderType := stFragment;
   F.Contents := StringReplace(FragmentCode, 'D3_TL_SHININESS', Shininess, []);
-  if GetEnvironmentVariable('CD3_LIGHT_FACING') <> '0' then
+  if (GetEnvironmentVariable('CD3_LIGHT_FACING') <> '0') and not D3NoLightFacing then
     F.Contents := StringReplace(F.Contents, 'D3_TL_FACING',
       '#ifndef GL_ES' + LineEnding +
       '  d3_tl_fn = cross(dFdx(vertex_eye.xyz), dFdy(vertex_eye.xyz));' + LineEnding +
