@@ -4740,6 +4740,7 @@ var
   I, J: Integer;
   L: TD3LightInfo;
   S, ShaderName: String;
+  Inst: TD3Md5Instance;
   Words: TStringArray;
   E: TD3MapEntity;
   Dist: Single;
@@ -5952,6 +5953,29 @@ begin
         Map.FindModelEntity(Args).Holder.WorldBoundingBox.ToString]);
     Console.Print(S);
     WritelnLog('Ent', S);
+  end else
+  if Cmd = 'joints' then
+  begin
+    { joints <md5 model entity> [name part]: where its joints are now, Doom 3
+      world (compare a pose with Doom 3's getJointPos) }
+    Words := Trim(Args).Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if (Length(Words) >= 1) and (Map.FindModelEntity(Words[0]) <> nil) and
+       (Map.FindModelEntity(Words[0]).Instance <> nil) then
+    begin
+      Inst := Map.FindModelEntity(Words[0]).Instance;
+      S := '';
+      for I := 0 to Length(Inst.Model.Joints) - 1 do
+        if (Length(Words) < 2) or (Pos(LowerCase(Words[1]), LowerCase(Inst.Model.Joints[I].Name)) > 0) then
+        begin
+          Inst.JointPosition(Inst.Model.Joints[I].Name, P);
+          P := CgeToD3(Inst.Scene.LocalToWorld(P));
+          S := S + Format('%s %.1f %.1f %.1f; ', [Inst.Model.Joints[I].Name, P.X, P.Y, P.Z]);
+        end;
+      S := Words[0] + ': ' + S;
+    end else
+      S := 'joints: no md5 model entity named ' + Args;
+    Console.Print(S);
+    WritelnLog('Joints', S);
   end else
   if Cmd = 'castshadows' then
   begin

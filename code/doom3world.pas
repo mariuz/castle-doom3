@@ -612,6 +612,9 @@ type
     { idAI's move.moveType (setMoveType): MoveTypeAnim walks,
       MoveTypeFly flies (FlyMove), MoveTypeStatic stays, MoveTypeDead }
     MoveType: Integer;
+    { frames it thought; the second one drops it onto the floor (Settled) }
+    ThinkFrames: Integer;
+    Settled: Boolean;
     { flying: the velocity (Doom 3 coordinates); MoveDirect flies
       straight on with it (MOVE_TO_POSITION_DIRECT: charges) }
     Velocity: TVector3;
@@ -1928,6 +1931,8 @@ type
     OverrideAnims: Boolean;
     { MoverWaitTics (env CD3_MOVER_TICS=0: off) }
     MoverTics: Boolean;
+    { walking actors land on the floor (env CD3_ACTOR_LANDS=0 off) }
+    ActorLands: Boolean;
     CinematicHidesPlayer: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
@@ -3183,6 +3188,7 @@ begin
   SpawnThinkFrames := StrToIntDef(GetEnvironmentVariable('CD3_SPAWN_THINK_FRAMES'), 6);
   OverrideAnims := GetEnvironmentVariable('CD3_OVERRIDE_ANIM') <> '0';
   MoverTics := GetEnvironmentVariable('CD3_MOVER_TICS') <> '0';
+  ActorLands := GetEnvironmentVariable('CD3_ACTOR_LANDS') <> '0';
   CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
@@ -12816,6 +12822,23 @@ begin
     { out of the player's PVS: its scripts wait (idAI::Think) }
     if CheckDormant(A.Model) then
       Continue;
+    { idPhysics_Monster's gravity: a walking monster placed a little above
+      the floor lands on it (monorail's commando 19 stands 2.7 lower in
+      Doom 3 than the map's origin). Its second frame, when its script's
+      init set a flier flying; at most 16 down, not moved by its anims or
+      a walk (they step onto the floor anyway). Env CD3_ACTOR_LANDS=0 off. }
+    Inc(A.ThinkFrames);
+    if ActorLands and not A.Settled and (A.ThinkFrames >= 2) then
+    begin
+      A.Settled := True;
+      if (A.MoveType in [MoveTypeAnim, MoveTypeSlide]) and A.Model.Holder.Exists and
+         MapRayDown(A.Model.Holder.Translation + Vector3(0, 24, 0), 24 + 16, Dist) and
+         (Dist > 24.05) then
+      begin
+        WritelnLog('Doom3World', '%s lands on the floor %.2f below', [A.Model.Entity.Name, Dist - 24]);
+        A.Model.Holder.Translation := A.Model.Holder.Translation - Vector3(0, Dist - 24, 0);
+      end;
+    end;
     { state switches asked last frame }
     if A.HasIdeal then
     begin
