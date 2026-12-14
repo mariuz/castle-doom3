@@ -367,6 +367,8 @@ type
     { holds the fog lights' nodes, which no scene has }
     FFogLightRoot: TX3DRootNode;
     FFogNodes: array of TEffectNode;
+    { the fog boxes' d3_fog_frames fields (SetFogVoidFrames) }
+    FFogFrames: array of TSFFloat;
     { FogShapes' state: the fog lights and their effects (made for the
       first shape that needs one, by their fogs) }
     FFogShapeFogs: TD3IntArray;
@@ -571,6 +573,12 @@ type
     { a scene for each fog light: its box's far faces }
     procedure BuildFogScenes;
     procedure SetFogLightsOn(const Value: Boolean);
+  public
+    { How many of Doom 3's 60 Hz frames the void (where nothing is drawn)
+      went through since the frame under it was copied: the fog's far faces
+      blend that many times there (TViewPlay's void history). }
+    procedure SetFogVoidFrames(const Frames: Single);
+  private
     procedure UpdateShadowMapCasting;
     { Each light lights only the area scenes and brushes of the areas it
       touches (like Doom 3's light references per area), through CGE's
@@ -1370,6 +1378,7 @@ begin
     FFogNodes[I].FreeIfUnused;
   end;
   FFogNodes := nil;
+  FFogFrames := nil;
   FreeAndNil(FFogLightRoot);
   FFogAreas := nil;
   FFogShapeCount := 0;
@@ -3069,6 +3078,9 @@ begin
     Screen := TScreenTextureNode.Create;
     (Screen.Field('depth') as TSFBool).Value := True;
     Result.AddCustomField(TSFNode.Create(Result, True, 'd3_fog_depth', [TAbstractTextureNode], Screen));
+    SetLength(FFogFrames, Length(FFogFrames) + 1);
+    FFogFrames[High(FFogFrames)] := TSFFloat.Create(Result, True, 'd3_fog_frames', 1000);
+    Result.AddCustomField(FFogFrames[High(FFogFrames)]);
   end;
   { Doom 3's fog pass (RB_FogPass): a fogged surface is mixed with the fog's
     color by the _fog image at its depth, 1 - 0.982 ^ (255 * depth /
@@ -3160,6 +3172,7 @@ begin
   if Void then
     Code := Code +
       'uniform sampler2D d3_fog_depth;' + LineEnding +
+      'uniform float d3_fog_frames;' + LineEnding +
       '#ifdef GL_ES' + LineEnding +
       'uniform highp mat4 castle_ProjectionMatrix;' + LineEnding +
       '#else' + LineEnding +
@@ -3184,7 +3197,7 @@ begin
     if OnBox then
     begin
       if Void then
-        Code := Code + '  if (void_here && a > 0.0) a = 1.0;' + LineEnding;
+        Code := Code + '  if (void_here) a = 1.0 - pow(1.0 - min(a, 1.0), d3_fog_frames);' + LineEnding;
       Code := Code +
         '  fragment_color = vec4(d3_fog_color_' + N + '.rgb, a);' + LineEnding;
     end
@@ -3722,6 +3735,15 @@ begin
     Add(FFogScenes[F]);
     ApplyFog(F);
   end;
+end;
+
+procedure TDoom3Map.SetFogVoidFrames(const Frames: Single);
+var
+  F: TSFFloat;
+begin
+  for F in FFogFrames do
+    if not SameValue(F.Value, Frames, 0.01) then
+      F.Send(Frames);
 end;
 
 procedure TDoom3Map.SetFogLightsOn(const Value: Boolean);

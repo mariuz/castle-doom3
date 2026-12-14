@@ -66,6 +66,16 @@ type
     FSkyViewport: TD3PortalSkyViewport;
     FSkyCamera: TCastleCamera;
     FPortalSkyOn, FPortalSkyActive: Boolean;
+    { Doom 3 clears no color: where nothing is drawn (an eye out of the
+      world) the last frame stays, and fogs blend over it again and again.
+      The last frame (FVoidHistory, copied in RenderOverChildren) is drawn
+      under the main viewport, which then clears nothing (env
+      CD3_VOID_HISTORY=0: the sky's background there). Off with a portal
+      sky (its viewport is under the main one) and without sky surfaces
+      (the background is the sky then). }
+    FVoidHistory: TDrawableImage;
+    FVoidHistoryOn, FVoidHistoryValid: Boolean;
+    FVoidHistoryTime: Single;
     FRemoteTime: Single;
     { the x-ray view (xrayRenderMap windows): a viewport of the map's
       x-ray copies, rendered from the player's view into the windows'
@@ -664,6 +674,7 @@ type
       camera without it) }
     procedure Render; override;
     procedure RenderOverChildren; override;
+    procedure CopyVoidHistory;
   strict private
     { Doom 3 BFG's g_viewNodalX, g_viewNodalZ: how far the eye is ahead of
       and over the neck the view turns around }
@@ -713,6 +724,13 @@ function D3GetCurrentThread: PtrUInt; stdcall; external 'kernel32' name 'GetCurr
 {$endif}
 
 function GameWindowMinimized: Boolean; forward;
+function VoidFrameRate: Single; forward;
+
+var
+  { a screenshot of a minimized window renders now (its own frames keep
+    no pixels: the void history is copied only from these then) }
+  OffscreenRendering: Boolean;
+
 
 { The main thread's CPU time (user and kernel), seconds; 0 where unknown.
   Unlike frame times it doesn't include waiting for vertical sync. }
@@ -1386,6 +1404,8 @@ begin
   FDebugDraw := nil;
   FreeAndNil(FMenuShot);
   FreeAndNil(FXrayTarget);
+  FreeAndNil(FVoidHistory);
+  FVoidHistoryValid := False;
   { freed with FreeAtStop }
   FEnviroLight := nil;
   FPaused := False;
@@ -2919,8 +2939,26 @@ procedure TViewPlay.Render;
 var
   Slot: Integer;
   Nanoseconds: UInt64;
+  R: TRectangle;
 begin
   inherited Render;
+  { the void's history, under the main viewport }
+  if FVoidHistoryOn and MainViewport.Exists then
+  begin
+    R := MainViewport.RenderRect.Round;
+    if FVoidHistoryValid and (FVoidHistory <> nil) and
+       (FVoidHistory.Width = Cardinal(R.Width)) and (FVoidHistory.Height = Cardinal(R.Height)) then
+    begin
+      FVoidHistory.Draw(R);
+      Map.SetFogVoidFrames(EnsureRange((Map.Time - FVoidHistoryTime) * VoidFrameRate, 1, 10000));
+    end else
+    begin
+      DrawRectangle(FloatRectangle(R), Black);
+      Map.SetFogVoidFrames(10000);
+    end;
+  end else
+  if Map <> nil then
+    Map.SetFogVoidFrames(1);
   if (FPerfLeft > 0) and FLastUpdateValid then
   begin
     FPerfRenderStart := Timer;
@@ -2966,7 +3004,45 @@ begin
     FGpuQueryActive := False;
   end;
   RemoveViewBob;
+  { the frame, for the void of the next ones (the window's or the
+    screenshot's framebuffer: the one bound) }
+  if FVoidHistoryOn and MainViewport.Exists and (OffscreenRendering or not GameWindowMinimized) then
+    CopyVoidHistory;
   inherited RenderOverChildren;
+end;
+
+var
+  VoidRate: Single = -1;
+
+{ Doom 3 BFG's frames a second of game time, for the fogs' blends over the
+  void: Chocolate DOOM-3-BFG's void (enpro's view 17) kept the frame under
+  it as if it drew twice per game tic (env CD3_VOID_RATE) }
+function VoidFrameRate: Single;
+begin
+  if VoidRate < 0 then
+    VoidRate := StrToFloatDef(GetEnvironmentVariable('CD3_VOID_RATE'), 120);
+  Result := VoidRate;
+end;
+
+procedure TViewPlay.CopyVoidHistory;
+var
+  R: TRectangle;
+begin
+  R := MainViewport.RenderRect.Round;
+  if (R.Width <= 0) or (R.Height <= 0) then
+    Exit;
+  if (FVoidHistory = nil) or (FVoidHistory.Width <> Cardinal(R.Width)) or
+     (FVoidHistory.Height <> Cardinal(R.Height)) then
+  begin
+    FreeAndNil(FVoidHistory);
+    FVoidHistory := TDrawableImage.Create(TRGBImage.Create(R.Width, R.Height), False, True);
+    FVoidHistory.Alpha := acNone;
+  end;
+  glBindTexture(GL_TEXTURE_2D, FVoidHistory.Texture);
+  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, R.Left, R.Bottom, R.Width, R.Height);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  FVoidHistoryTime := Map.Time;
+  FVoidHistoryValid := True;
 end;
 
 procedure TViewPlay.CreateDoubleVision;
@@ -3553,7 +3629,9 @@ begin
   end;
   if FSkyViewport <> nil then
     FSkyViewport.Exists := SkyOn;
-  MainViewport.Transparent := SkyOn;
+  FVoidHistoryOn := not SkyOn and (GetEnvironmentVariable('CD3_VOID_HISTORY') <> '0') and
+    (GetEnvironmentVariable('CD3_SKY_SURFACES') <> '0');
+  MainViewport.Transparent := SkyOn or FVoidHistoryOn;
   if not SkyOn then
     Exit;
   { idPlayerView: the player's view, from the portal sky's origin }
@@ -6221,8 +6299,13 @@ begin
     RenderToTexture.Buffer := tbNone;
     RenderToTexture.GLContextOpen;
     RenderToTexture.RenderBegin;
-    Container.EventBeforeRender;
-    Container.EventRender;
+    OffscreenRendering := True;
+    try
+      Container.EventBeforeRender;
+      Container.EventRender;
+    finally
+      OffscreenRendering := False;
+    end;
     Result := SaveScreen_NoFlush(TRGBImage, R, RenderToTexture.ColorBuffer) as TRGBImage;
     RenderToTexture.RenderEnd;
   finally
