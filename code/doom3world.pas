@@ -17581,8 +17581,9 @@ begin
   Result := '';
   for A in FActors do
   begin
-    Result := Result + Format('%s: %s, legs %s (%s), at %s%s', [A.Model.Entity.Name, A.StateName,
-      A.Channels[2].StateName, A.Channels[2].AnimName, CgeToD3(A.Model.Holder.Translation).ToString,
+    Result := Result + Format('%s: %s, legs %s (%s), torso %s (%s), at %s%s', [A.Model.Entity.Name, A.StateName,
+      A.Channels[2].StateName, A.Channels[2].AnimName, A.Channels[1].StateName, A.Channels[1].AnimName,
+      CgeToD3(A.Model.Holder.Translation).ToString,
       BoolToStr(A.Moving, ', moving', '')]);
     if A.HasEnemy then
       Result := Result + ', enemy player';
