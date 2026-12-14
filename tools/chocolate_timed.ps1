@@ -28,6 +28,9 @@ $Base = Join-Path $SavePath "base"
 $Shots = Join-Path $Base "screenshots"
 $ConsoleLog = Join-Path $Base "cd3timed.log"
 $Look = "+set g_fov 80 +set r_lightScale 3"
+# Doom 3 BFG keeps console switches in D3BFGConfig.cfg: a probe's r_skipShadows 1
+# shot a whole reference run without shadows. Set them for every run.
+$Look += " +set r_skipShadows 0 +set r_skipSpecular 0 +set r_skipBump 0 +set r_skipDiffuse 0 +set r_brightness 1 +set r_gamma 1"
 Add-Type -AssemblyName System.Windows.Forms
 $Screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 if ($Screen.Width -lt 1640 -or $Screen.Height -lt 940) {
