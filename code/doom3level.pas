@@ -291,7 +291,6 @@ type
     FHeightBroadphase: Boolean;
     { the last area the view was in (-1: none yet) }
     FLastViewArea: Integer;
-    FEyeArea: Integer;
     { the world's polygons blocking monsters (solid, monsterclip), off for
       the player: monster moves swap it with FWorldCollision }
     FMonsterCollision: TCastleScene;
@@ -906,9 +905,6 @@ type
       the eye or the last area the view was in sees.
       Console r_outsideAllAreas. }
     property OutsideAllAreas: Boolean read FOutsideAllAreas write FOutsideAllAreas default True;
-    { The area the eye was in at the last UpdateVisibility, -1 outside
-      every area (or without portals). }
-    property EyeArea: Integer read FEyeArea;
     { Multiplies all light intensities. }
     property LightScale: Single read FLightScale write FLightScale {$ifdef FPC}default 1{$endif};
     { Doom 3's fog lights (console r_skipFogLights): the areas a fog light
@@ -1195,7 +1191,6 @@ constructor TDoom3Map.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FLastViewArea := -1;
-  FEyeArea := -1;
   AnimTimeScale := 1;
   { env CD3_LIGHT_AREAS=0: lights reach every scene (to compare) }
   FMaskLights := GetEnvironmentVariable('CD3_LIGHT_AREAS') <> '0';
@@ -4648,7 +4643,6 @@ begin
   end else
     FPortals.AllVisible;
 
-  FEyeArea := ViewArea;
   UpdateBrushAreas;
   ApplyAreaVisibility;
   if (ViewArea < 0) and (Camera <> nil) then
@@ -6838,7 +6832,6 @@ function TDoom3Map.LoadMap(const AMapName: String): Boolean;
 begin
   FMapName := AMapName;
   FLastViewArea := -1;
-  FEyeArea := -1;
   Rebuild;
   Result := FProc <> nil;
 end;
