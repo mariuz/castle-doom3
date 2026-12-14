@@ -55,6 +55,9 @@ New-Item -ItemType Directory -Force $OutDir | Out-Null
 $SavePath = Split-Path $Exe
 $Shots = Join-Path $SavePath "base\screenshots"
 $Look = if ($Classic) { "+set g_fov 106.26 +set r_lightScale 2" } else { "+set g_fov 80 +set r_lightScale 3" }
+# Doom 3 BFG keeps console switches in D3BFGConfig.cfg: a probe's r_skipShadows 1
+# shot a whole reference run without shadows. Set them for every run.
+$Look += " +set r_skipShadows 0 +set r_skipSpecular 0 +set r_skipBump 0 +set r_skipDiffuse 0 +set r_brightness 1 +set r_gamma 1"
 $OursLog = Join-Path $env:LOCALAPPDATA "castle-doom3\castle-doom3.log"
 # the window (1600 x 900 at 40, 40) must fit on the screen: a smaller
 # desktop (1024 x 768 when the monitor is off) crops Chocolate DOOM-3-BFG's
