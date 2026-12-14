@@ -245,7 +245,12 @@ def ours_demo(args):
     # must not push them later (cpu's fade in after its opening camera)
     if not times:
         times = [start + 2.05 + k * (view_wait * 60 + 1) / 60.0 for k in range(len(views))]
-    steps = ['W:3', 'O:skipcinematic', 'W:0.5', 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0', 'WT:%.1f' % start]
+    # cinematics run on, not skipped, like the cfg's: in noclip the view
+    # stays the player's (idPlayer::CalculateRenderView), their fades show;
+    # god and noclip after the first wait, like the cfg's (monorail's
+    # cinematic leaves the player on trigger_once_41, which fades back in:
+    # noclip touches no triggers)
+    steps = ['WT:%.1f' % start, 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0']
     for k, (x, y, z, yaw) in enumerate(views):
         steps.append('O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw))
         if k < len(times):
