@@ -3011,6 +3011,20 @@ begin
     Inc(FFogEntityCount);
 end;
 
+var
+  BlackFogBoxKnown: Boolean = False;
+  BlackFogBoxValue: Boolean;
+
+function BlackFogBox: Boolean;
+begin
+  if not BlackFogBoxKnown then
+  begin
+    BlackFogBoxKnown := True;
+    BlackFogBoxValue := GetEnvironmentVariable('CD3_BLACK_FOG_BOX') = '1';
+  end;
+  Result := BlackFogBoxValue;
+end;
+
 procedure TDoom3Map.ApplyFog(const F: Integer);
 var
   I, K, L: Integer;
@@ -3056,7 +3070,13 @@ begin
     end;
   if (F <= High(FFogScenes)) and (FFogScenes[F] <> nil) then
   begin
-    FFogScenes[F].Exists := C.W > 0;
+    { a fog light that is off (black) darkens the surfaces in its box, but
+      its box's far faces, which show only where no surface covers them
+      (the void), aren't drawn: erebus3's view 13, inside the off
+      office_fog, was darker than Chocolate DOOM-3-BFG's there. Env
+      CD3_BLACK_FOG_BOX=1 draws them. }
+    FFogScenes[F].Exists := (C.W > 0) and
+      (BlackFogBox or (C.X + C.Y + C.Z > 0.001));
     FFogScenes[F].Translation := Box.Data[0] - FFogHomes[F].Data[0];
   end;
 end;
