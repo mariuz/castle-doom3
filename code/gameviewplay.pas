@@ -392,6 +392,13 @@ type
     FDebugActors: Integer;
     FDebugActorsRange: Single;
     FDebugActorsShown: Integer;
+    { vislog (Unreal's Visual Logger): the state of the player, monsters and
+      characters, FVisLogRate times a second of game time, one JSON line
+      each (tools/vislog.py shows it) }
+    FVisLog: TFileStream;
+    FVisLogFile, FVisLogMap: String;
+    FVisLogRate, FVisLogNext: Single;
+    FVisLogFrames: Integer;
     { Resurrection of Evil's envirosuit: the light on the head }
     FEnviroLight: TCastlePointLight;
     { the envirosuit's muffled sound is on (SoundEngine.LowPass) }
@@ -681,6 +688,9 @@ type
     procedure Render; override;
     procedure RenderOverChildren; override;
     procedure RenderDebugActors;
+    procedure VisLogStart(const FileName: String; const Rate: Single);
+    procedure VisLogStop;
+    procedure VisLogUpdate;
     procedure CopyVoidHistory;
   strict private
     { Doom 3 BFG's g_viewNodalX, g_viewNodalZ: how far the eye is ahead of
@@ -1408,6 +1418,7 @@ end;
 procedure TViewPlay.Stop;
 begin
   WaitScreenshotSaved;
+  VisLogStop;
   { freed with FreeAtStop }
   FDebugDraw := nil;
   FreeAndNil(FMenuShot);
@@ -3167,6 +3178,161 @@ begin
     FocusDrawing := True;
     Label_(Focus, FocusLines, FocusColor);
   end;
+end;
+
+function JsonStr(const S: String): String;
+var
+  I: Integer;
+begin
+  Result := '"';
+  for I := 1 to Length(S) do
+    case S[I] of
+      '"', '\': Result := Result + '\' + S[I];
+      #0..#31: Result := Result + ' ';
+    else
+      Result := Result + S[I];
+    end;
+  Result := Result + '"';
+end;
+
+function JsonNum(const V: Single): String;
+var
+  F: TFormatSettings;
+begin
+  F := DefaultFormatSettings;
+  F.DecimalSeparator := '.';
+  if Abs(V) < 0.005 then
+    Result := '0'
+  else
+    Result := FormatFloat('0.##', V, F);
+end;
+
+procedure TViewPlay.VisLogStart(const FileName: String; const Rate: Single);
+var
+  Header: String;
+begin
+  VisLogStop;
+  FVisLogFile := FileName;
+  FVisLogRate := Rate;
+  FVisLogFrames := 0;
+  FVisLogNext := 0;
+  FVisLogMap := MapName;
+  ForceDirectories(ExtractFileDir(ExpandFileName(FileName)));
+  FVisLog := TFileStream.Create(FileName, fmCreate or fmShareDenyNone);
+  Header := '{"vislog":1,"map":' + JsonStr(MapName) + ',"rate":' + JsonNum(Rate) +
+    ',"log":' + JsonStr(LogOutput) + ',"started":' + JsonStr(FormatDateTime('yyyy-mm-dd hh:nn:ss', Now)) + '}' + LineEnding;
+  FVisLog.WriteBuffer(Header[1], Length(Header));
+  WritelnLog('VisLog', 'Recording %s at %.0f a second of game time to "%s"', [MapName, Rate, FileName]);
+end;
+
+procedure TViewPlay.VisLogStop;
+begin
+  if FVisLog = nil then
+    Exit;
+  FreeAndNil(FVisLog);
+  WritelnLog('VisLog', 'Stopped: %d snapshots in "%s"', [FVisLogFrames, FVisLogFile]);
+end;
+
+{ the log file's size: snapshots point into the log, so tools/vislog.py
+  shows the log lines written between two snapshots }
+function LogFileSize: Int64;
+var
+  F: TFileStream;
+begin
+  Result := -1;
+  if (LogOutput = '') or (LogOutput[1] = '<') then
+    Exit;
+  { the open file's real size: the directory's (FindFirst) stays 0 on
+    Windows while the log is open }
+  try
+    F := TFileStream.Create(LogOutput, fmOpenRead or fmShareDenyNone);
+    try
+      Result := F.Size;
+    finally
+      F.Free;
+    end;
+  except
+    on EStreamError do
+      Result := -1;
+  end;
+end;
+
+procedure TViewPlay.VisLogUpdate;
+const
+  MonsterStates: array [TD3MonsterState] of String = ('idle', 'chase', 'attack', 'dead');
+var
+  Env, Line, Item: String;
+  P: TVector3;
+  Mon: TD3Monster;
+  A: TD3Actor;
+  First: Boolean;
+begin
+  { env CD3_VISLOG=<dir>: a recording of every map, <dir>/<map>.jsonl }
+  if (FVisLog = nil) or (FVisLogMap <> MapName) then
+  begin
+    Env := GetEnvironmentVariable('CD3_VISLOG');
+    if (Env <> '') and (Map <> nil) then
+      VisLogStart(IncludeTrailingPathDelimiter(Env) + StringReplace(MapName, '/', '_', [rfReplaceAll]) + '.jsonl',
+        StrToFloatDef(GetEnvironmentVariable('CD3_VISLOG_RATE'), 10))
+    else
+    if FVisLog <> nil then
+      VisLogStop;
+    if FVisLog = nil then
+      Exit;
+  end;
+  if FGame.Time < FVisLogNext then
+    Exit;
+  FVisLogNext := FGame.Time + 1 / Max(0.1, FVisLogRate);
+  P := CgeToD3(Camera.Translation - Vector3(0, FGame.EyeHeight, 0));
+  Line := '{"t":' + JsonNum(FGame.Time) + ',"log":' + IntToStr(LogFileSize) +
+    ',"pl":{"p":[' + JsonNum(P.X) + ',' + JsonNum(P.Y) + ',' + JsonNum(P.Z) + '],"yaw":' + JsonNum(CameraYaw) +
+    ',"hp":' + IntToStr(FGame.Health) + ',"ar":' + IntToStr(FGame.Armor) +
+    ',"area":' + IntToStr(Map.AreaAt(Camera.Translation)) +
+    ',"dead":' + IntToStr(Ord(FGame.PlayerDead)) + ',"nc":' + IntToStr(Ord(FNoclip));
+  if FGame.Weapon <> nil then
+    Line := Line + ',"w":' + JsonStr(FGame.Weapon.DefName);
+  Line := Line + '},"m":[';
+  { monsters once awake (the others haven't moved): name, x, y, z, health,
+    state, script state, legs state, legs anim, enemy, dormant }
+  First := True;
+  for Mon in FGame.Monsters do
+  begin
+    if not Mon.Model.Awakened or not Mon.Model.Holder.Exists then
+      Continue;
+    P := CgeToD3(Mon.Model.Holder.WorldTranslation);
+    Item := '[' + JsonStr(Mon.Model.Entity.Name) + ',' + JsonNum(P.X) + ',' + JsonNum(P.Y) + ',' + JsonNum(P.Z) +
+      ',' + IntToStr(Mon.Health) + ',' + JsonStr(MonsterStates[Mon.State]);
+    A := Mon.Actor;
+    if A <> nil then
+      Item := Item + ',' + JsonStr(A.StateName) + ',' + JsonStr(A.Channels[2].StateName) + ',' +
+        JsonStr(A.Channels[2].AnimName) + ',' + IntToStr(Ord(A.HasEnemy))
+    else
+      Item := Item + ',"","","",0';
+    Item := Item + ',' + IntToStr(Ord(Mon.Model.Dormant)) + ']';
+    if not First then
+      Line := Line + ',';
+    Line := Line + Item;
+    First := False;
+  end;
+  { characters: name, x, y, z, script state, legs state, legs anim, moving }
+  Line := Line + '],"c":[';
+  First := True;
+  for A in FGame.Actors do
+  begin
+    if (A.Monster <> nil) or not A.Model.Holder.Exists then
+      Continue;
+    P := CgeToD3(A.Model.Holder.WorldTranslation);
+    Item := '[' + JsonStr(A.Model.Entity.Name) + ',' + JsonNum(P.X) + ',' + JsonNum(P.Y) + ',' + JsonNum(P.Z) +
+      ',' + JsonStr(A.StateName) + ',' + JsonStr(A.Channels[2].StateName) + ',' + JsonStr(A.Channels[2].AnimName) +
+      ',' + IntToStr(Ord(A.Moving)) + ']';
+    if not First then
+      Line := Line + ',';
+    Line := Line + Item;
+    First := False;
+  end;
+  Line := Line + ']}' + LineEnding;
+  FVisLog.WriteBuffer(Line[1], Length(Line));
+  Inc(FVisLogFrames);
 end;
 
 procedure TViewPlay.RenderOverChildren;
@@ -6025,6 +6191,29 @@ begin
       Console.Print(Format('near %s at %s', [E.Name, P.ToString]));
     end else
       Console.Print('near: no entity ' + Args);
+  end else
+  if Cmd = 'vislog' then
+  begin
+    { vislog start [file] [rate] / vislog stop: Unreal's Visual Logger, the
+      state of the player and the monsters over time (tools/vislog.py) }
+    Words := Trim(Args).Split([' '], TStringSplitOptions.ExcludeEmpty);
+    if (Length(Words) > 0) and SameText(Words[0], 'start') then
+    begin
+      if Length(Words) > 1 then
+        S := Words[1]
+      else
+        S := ExtractFilePath(LogOutput) + 'vislog_' + StringReplace(MapName, '/', '_', [rfReplaceAll]) + '.jsonl';
+      if Length(Words) > 2 then
+        VisLogStart(S, StrToFloatDef(Words[2], 10))
+      else
+        VisLogStart(S, 10);
+    end else
+    if (Length(Words) > 0) and SameText(Words[0], 'stop') then
+      VisLogStop;
+    if FVisLog <> nil then
+      Console.Print(Format('vislog: recording to "%s", %d snapshots', [FVisLogFile, FVisLogFrames]))
+    else
+      Console.Print('vislog: off (vislog start [file] [rate])');
   end else
   if Cmd = 'g_debugactors' then
   begin
@@ -9171,6 +9360,8 @@ begin
   inherited Update(SecondsPassed, HandleInput);
   if FGame = nil then
     Exit;
+  if (FVisLog <> nil) or (GetEnvironmentVariable('CD3_VISLOG') <> '') then
+    VisLogUpdate;
   if FSampleLeft > 0 then
   begin
     FSampleLeft := FSampleLeft - SecondsPassed;
