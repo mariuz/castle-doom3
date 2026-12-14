@@ -333,10 +333,17 @@ def ours_demo(args):
         if k < len(times):
             # a few frames at the place first, even when that time is past;
             # late (after a skipped cinematic), also until a fade is over
-            steps += ['W:0.2', 'WTF:%.3f' % times[k], 'S']
+            steps += ['W:0.1', 'WTF:%.3f' % times[k], 'S']
+            # the view's other shots by the game's clock, done 0.55 s before
+            # the next view's time: slow frames (0.45 s with every area
+            # drawn, an eye outside them) took a W: gap past it, and the
+            # next view was shot late (mc_underground 22)
+            last = times[k + 1] - 0.55 if k + 1 < len(times) else times[k] + gap * repeat
+            for j in range(1, repeat):
+                steps += ['WT:%.3f' % max(times[k], min(times[k] + gap * j, last)), 'S']
         else:
             steps += ['W:%g' % view_wait, 'S']
-        steps += ['W:%g' % gap, 'S'] * (repeat - 1)
+            steps += ['W:%g' % gap, 'S'] * (repeat - 1)
     steps.append('Q')
     print(','.join(steps))
 
