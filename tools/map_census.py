@@ -115,8 +115,10 @@ def compare(port, d_entities, d_monsters):
                 port_renamed[p["class"]] += 1
             continue
         if p["state"] in PRESENT and key not in d_entities:
-            # script spawns: named differently in dhewm3, matched by class
-            if p["state"] == "spawned" and runtime[p["class"]] > 0:
+            # script spawns and actors' def_attach props (dhewm3 names them
+            # idAnimated_<class>_<number>, the port <actor>_def_attach):
+            # named differently in dhewm3, matched by class
+            if (p["state"] == "spawned" or "_def_attach" in p["name"]) and runtime[p["class"]] > 0:
                 runtime[p["class"]] -= 1
                 spawned_matched += 1
                 continue
