@@ -133,6 +133,9 @@ type
     ClosedOffSpawned: Boolean;
     { the game time of its first dormancy check: it thinks that frame }
     ClosedOffSpawnTime: Single;
+    { CheckDormant's checks since the spawn (it thinks its first frames) }
+    SpawnChecks: Integer;
+    SpawnCheckTime: Single;
     { the entity's "neverdormant" / "cinematic" keys, looked up once
       (CheckDormant runs for every monster every frame): 0 not yet, 1 it
       can go dormant, 2 never }
@@ -996,6 +999,8 @@ function D3RotateCge(const M: TMatrix3; const V: TVector3): TVector3;
   transform's Orientation: CGE's default otUpYDirectionZ points
   Direction along local +Z. }
 var
+  { dormant md5 models' anim clocks go on (TD3Md5Instance.SkipTime) }
+  DormantAnimClock: Boolean = True;
   { Billboards built for "deform sprite" materials (scenes holding them
     process events). }
   SpriteCount: Integer;
@@ -7803,7 +7808,17 @@ begin
       visibility hides the others) }
     ME.Instance.Shown := ME.Holder.Visible and ME.Holder.Exists and not FastForward;
     if ME.Dormant then
+    begin
+      { its pose stays, its anims' clocks don't (env CD3_DORMANT_ANIM_CLOCK=0
+        stops them) }
+      if DormantAnimClock then
+      begin
+        ME.Instance.SkipTime(SecondsPassed * AnimTimeScale);
+        if ME.HeadInstance <> nil then
+          ME.HeadInstance.SkipTime(SecondsPassed);
+      end;
       Continue;
+    end;
     ME.Instance.Update(SecondsPassed * AnimTimeScale);
     if ME.HeadInstance <> nil then
     begin
@@ -7815,6 +7830,7 @@ begin
 end;
 
 initialization
+  DormantAnimClock := GetEnvironmentVariable('CD3_DORMANT_ANIM_CLOCK') <> '0';
   LightTimeOffsetOld := GetEnvironmentVariable('CD3_LIGHT_TIME_OFFSET') = 'old';
   PendingRemoteViews := TStringList.Create;
   MapParticleDeforms := specialize TObjectList<TD3ParticleDeform>.Create(True);

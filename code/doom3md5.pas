@@ -392,6 +392,10 @@ type
     { Seconds into the playing animation. }
     property AnimTime: Single read FAnimTime;
     procedure Update(const SecondsPassed: Single);
+    { The anims' clocks go on without a new pose or frame commands: a
+      dormant model (idAnimator's anims are played from their start time,
+      so a monster woken later is where its cycle would have been) }
+    procedure SkipTime(const SecondsPassed: Single);
     { Show a pose of the model's joints (model space), holding it (a
       ragdoll's): the animation stops. }
     procedure SetPose(const APose: TD3JointArray);
@@ -2858,6 +2862,17 @@ begin
   end;
 end;
 
+
+procedure TD3Md5Instance.SkipTime(const SecondsPassed: Single);
+begin
+  if (FAnim = nil) or Paused then
+    Exit;
+  FAnimTime := FAnimTime + SecondsPassed;
+  FBlendLeft := Max(0, FBlendLeft - SecondsPassed);
+  FTorsoBlendLeft := Max(0, FTorsoBlendLeft - SecondsPassed);
+  if FTorsoAnimData <> nil then
+    FTorsoTime := FTorsoTime + SecondsPassed;
+end;
 
 procedure TD3Md5Instance.Update(const SecondsPassed: Single);
 var
