@@ -386,6 +386,12 @@ type
     { the debug views of lights and physics (r_showLights...), made by
       the first such command; freed with FreeAtStop }
     FDebugDraw: TD3DebugDraw;
+    { g_debugActors: labels over monsters and characters (Unreal's Gameplay
+      Debugger): 1 the awake ones within FDebugActorsRange, 2 all of them
+      within it (dormant and asleep too) }
+    FDebugActors: Integer;
+    FDebugActorsRange: Single;
+    FDebugActorsShown: Integer;
     { Resurrection of Evil's envirosuit: the light on the head }
     FEnviroLight: TCastlePointLight;
     { the envirosuit's muffled sound is on (SoundEngine.LowPass) }
@@ -674,6 +680,7 @@ type
       camera without it) }
     procedure Render; override;
     procedure RenderOverChildren; override;
+    procedure RenderDebugActors;
     procedure CopyVoidHistory;
   strict private
     { Doom 3 BFG's g_viewNodalX, g_viewNodalZ: how far the eye is ahead of
@@ -848,6 +855,7 @@ begin
   FDemoCommands := TStringList.Create;
   MapName := 'testmap';
   FUseReverb := True;
+  FDebugActorsRange := 1024;
   FEnvProbeScale := 0.5;
   FViewNodalX := 3;
   FViewNodalZ := 6;
@@ -3002,6 +3010,165 @@ begin
   end;
 end;
 
+procedure TViewPlay.RenderDebugActors;
+const
+  MonsterStates: array [TD3MonsterState] of String = ('idle', 'chase', 'attack', 'dead');
+var
+  Eye, Dir: TVector3;
+  { the actor nearest the view's center (Unreal's Gameplay Debugger: its
+    selected actor): all its lines; the others only their names }
+  Focus: TCastleTransform;
+  FocusScore: Single;
+  { the focus's lines, drawn last (over the others) }
+  FocusLines: array of String;
+  FocusColor: TCastleColor;
+  FocusDrawing: Boolean;
+
+  function LabelPoint(const Holder: TCastleTransform; out P: TVector3): Boolean;
+  var
+    Rel: TVector3;
+  begin
+    Result := (Holder <> nil) and Holder.Exists;
+    if not Result then
+      Exit;
+    P := Holder.WorldTranslation + Vector3(0, 80, 0);
+    Rel := P - Eye;
+    Result := (Rel.Length <= FDebugActorsRange) and (TVector3.DotProduct(Rel, Dir) > 1);
+  end;
+
+  procedure Consider(const Holder: TCastleTransform);
+  var
+    P: TVector3;
+    B: TBox3D;
+    C: Single;
+  begin
+    if not LabelPoint(Holder, P) then
+      Exit;
+    { aimed at its middle }
+    B := Holder.WorldBoundingBox;
+    if B.IsEmpty then
+      P := P - Vector3(0, 40, 0)
+    else
+      P := B.Center;
+    { degrees off the view's center, a degree more per 100 units away (a
+      near one in front wins over a far one behind it) }
+    C := RadToDeg(ArcCos(Clamped(TVector3.DotProduct((P - Eye).Normalize, Dir), -1, 1))) +
+      (P - Eye).Length / 100;
+    if C < FocusScore then
+    begin
+      FocusScore := C;
+      Focus := Holder;
+    end;
+  end;
+
+  procedure Label_(const Holder: TCastleTransform; const Lines: array of String;
+    const Color: TCastleColor);
+  var
+    P: TVector3;
+    S: TVector2;
+    I, N: Integer;
+    Y, W: Single;
+    C: TCastleColor;
+  begin
+    if not LabelPoint(Holder, P) then
+      Exit;
+    if (Holder = Focus) and not FocusDrawing then
+    begin
+      SetLength(FocusLines, Length(Lines));
+      for I := 0 to High(Lines) do
+        FocusLines[I] := Lines[I];
+      FocusColor := Color;
+      Exit;
+    end;
+    S := MainViewport.LocalToContainerPosition(MainViewport.PositionFromWorld(P));
+    N := 1;
+    C := Color;
+    if Holder = Focus then
+      N := Length(Lines)
+    else
+      C.W := 0.7;
+    Y := S.Y + (N - 1) * UIFont.Height * 1.2;
+    for I := 0 to N - 1 do
+    begin
+      W := UIFont.TextWidth(Lines[I]);
+      DrawRectangle(FloatRectangle(S.X - W / 2 - 2, Y - UIFont.Descend - 1, W + 4, UIFont.Height + 3),
+        Vector4(0, 0, 0, IfThen(Holder = Focus, 0.75, 0.4)));
+      UIFont.Print(S.X - W / 2, Y, C, Lines[I]);
+      Y := Y - UIFont.Height * 1.2;
+    end;
+    Inc(FDebugActorsShown);
+  end;
+
+  function Shown(const Mon: TD3Monster): Boolean;
+  begin
+    Result := (FDebugActors >= 2) or ((Mon.State <> msDead) and not Mon.Model.Dormant and Mon.Model.Awakened);
+  end;
+
+var
+  Mon: TD3Monster;
+  A: TD3Actor;
+  Color: TCastleColor;
+  Line2, Line3: String;
+begin
+  FDebugActorsShown := 0;
+  if (FDebugActors = 0) or (FGame = nil) or (Map = nil) then
+    Exit;
+  Eye := MainViewport.Camera.WorldTranslation;
+  Dir := MainViewport.Camera.WorldDirection.Normalize;
+  Focus := nil;
+  FocusDrawing := False;
+  FocusLines := nil;
+  { within about 15 degrees of the view's center }
+  FocusScore := 15;
+  for Mon in FGame.Monsters do
+    if Shown(Mon) then
+      Consider(Mon.Model.Holder);
+  for A in FGame.Actors do
+    if A.Monster = nil then
+      Consider(A.Model.Holder);
+  for Mon in FGame.Monsters do
+  begin
+    if not Shown(Mon) then
+      Continue;
+    if Mon.State = msDead then
+      Color := Vector4(0.6, 0.2, 0.2, 1)
+    else
+    if Mon.Model.Dormant then
+      Color := Vector4(0.6, 0.6, 0.6, 1)
+    else
+    if Mon.State in [msChase, msAttack] then
+      Color := Vector4(1, 0.35, 0.3, 1)
+    else
+      Color := Vector4(1, 0.85, 0.3, 1);
+    Line2 := Format('health %d, %s%s%s, %.0f away', [Mon.Health, MonsterStates[Mon.State],
+      BoolToStr(Mon.Model.Awakened, '', ', never awake'), BoolToStr(Mon.Model.Dormant, ', dormant', ''),
+      (Mon.Model.Holder.WorldTranslation - Eye).Length]);
+    A := Mon.Actor;
+    if A <> nil then
+    begin
+      Line3 := A.StateName + ', legs ' + A.Channels[2].StateName + ' (' + A.Channels[2].AnimName + ')';
+      if A.HasEnemy then
+        Line3 := Line3 + ', enemy';
+      if A.Main <> nil then
+        Label_(Mon.Model.Holder, [Mon.Model.Entity.Name, Line2, Line3, 'in ' + A.Main.CallStack], Color)
+      else
+        Label_(Mon.Model.Holder, [Mon.Model.Entity.Name, Line2, Line3], Color);
+    end else
+      Label_(Mon.Model.Holder, [Mon.Model.Entity.Name, Line2, 'built-in behavior'], Color);
+  end;
+  { characters (actors without a monster) }
+  for A in FGame.Actors do
+    if A.Monster = nil then
+      Label_(A.Model.Holder, [A.Model.Entity.Name, A.StateName + ', legs ' + A.Channels[2].StateName +
+        ' (' + A.Channels[2].AnimName + ')' + BoolToStr(A.Moving, ', moving', '')],
+        Vector4(0.6, 0.9, 1, 1));
+  if Focus <> nil then
+  begin
+    FocusDrawing := True;
+    Label_(Focus, FocusLines, FocusColor);
+  end;
+end;
+
 procedure TViewPlay.RenderOverChildren;
 begin
   if (FPerfLeft > 0) and FLastUpdateValid then
@@ -3021,6 +3188,8 @@ begin
     screenshot's framebuffer: the one bound) }
   if FVoidHistoryOn and MainViewport.Exists and (OffscreenRendering or not GameWindowMinimized) then
     CopyVoidHistory;
+  if FDebugActors <> 0 then
+    RenderDebugActors;
   inherited RenderOverChildren;
 end;
 
@@ -5856,6 +6025,23 @@ begin
       Console.Print(Format('near %s at %s', [E.Name, P.ToString]));
     end else
       Console.Print('near: no entity ' + Args);
+  end else
+  if Cmd = 'g_debugactors' then
+  begin
+    { labels over monsters and characters, like Unreal's Gameplay Debugger:
+      g_debugActors <0|1|2> [range] }
+    S := Trim(Args);
+    if S = '' then
+      FDebugActors := Ord(FDebugActors = 0)
+    else
+    begin
+      Words := S.Split([' '], TStringSplitOptions.ExcludeEmpty);
+      FDebugActors := StrToIntDef(Words[0], 1);
+      if Length(Words) > 1 then
+        FDebugActorsRange := Max(64, StrToFloatDef(Words[1], FDebugActorsRange));
+    end;
+    Console.Print(Format('g_debugActors %d, range %.0f (1 the awake monsters and the characters, 2 also dormant, asleep and dead ones)',
+      [FDebugActors, FDebugActorsRange]));
   end else
   if Cmd = 'actors' then
   begin
