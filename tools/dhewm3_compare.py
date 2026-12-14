@@ -18,6 +18,16 @@
       When over half of the reference views are the same picture as the
       one before (the reference engine froze), a line
       "Reference views frozen: ..." says so and the table leaves the map out.
+      Each line also has Unreal's screenshot comparison numbers
+      (FImageComparisonResult): "tol" the share of pixels with a channel
+      more than 16 apart (Unreal's Low tolerance), "local" the worst of
+      16 x 9 blocks' differences (a small part of the view that differs
+      a lot: a missing light, a lamp). The sheet's third column is the
+      difference, brightened 4 times (Unreal's delta image).
+      --repeat N: our screenshots come N per reference view (ours
+      --repeat N); the closest one is scored and a view whose shots differ
+      by more than 3 is marked "varies a..b" (a flickering lamp, a strobe,
+      steam: a difference that one shot can't tell from a real one).
   python tools/dhewm3_compare.py table <dir with *_compare.txt> <out.md>
       one row per map from those files: the pairs, the median lumas, the
       median luma difference, the pairs within 15% of dhewm3's luma, the
@@ -26,9 +36,10 @@
       nothing): the last column counts them. Maps whose reference views
       froze are listed under the table, not in it.
 
-  python tools/dhewm3_compare.py ours <reference cfg>
+  python tools/dhewm3_compare.py ours <reference cfg> [--times <file>] [--repeat N] [--gap S]
       prints a --demo script for this port that takes the cfg's views
-      (on a fresh load, like the reference engine's).
+      (on a fresh load, like the reference engine's). --repeat N shoots
+      each view N times, S seconds apart (0.3), for compare --repeat N.
   python tools/dhewm3_compare.py either <dir with *_compare.txt> <reference dir 2>
       scores our screenshots of those files (<map>_ours/s_<n>.png) also
       against a second reference run (<reference dir 2>/<map>/shot<n>.tga,
@@ -113,6 +124,34 @@ def image_diff(a, b):
     return 100.0 * sum(i * n for i, n in enumerate(h)) / max(1, sum(h)) / 255
 
 
+def unreal_metrics(a, b, tolerance=16):
+    # Unreal's screenshot comparison (FImageComparisonResult): the share of
+    # pixels outside the per channel tolerance, in percent, and the largest
+    # mean difference of a block (16 x 9 blocks), in percent of white
+    from PIL import ImageChops
+    ga = a.convert('RGB').resize((320, 180))
+    gb = b.convert('RGB').resize((320, 180))
+    d = ImageChops.difference(ga, gb)
+    r, g, bl = d.split()
+    worst = ImageChops.lighter(ImageChops.lighter(r, g), bl)
+    h = worst.histogram()
+    outside = 100.0 * sum(h[tolerance + 1:]) / max(1, sum(h))
+    gray = d.convert('L')
+    local = 0.0
+    bw, bh = 320 // 16, 180 // 9
+    for by in range(9):
+        for bx in range(16):
+            hb = gray.crop((bx * bw, by * bh, (bx + 1) * bw, (by + 1) * bh)).histogram()
+            local = max(local, 100.0 * sum(i * n for i, n in enumerate(hb)) / max(1, sum(hb)) / 255)
+    return outside, local
+
+
+def delta_image(a, b, size):
+    from PIL import ImageChops
+    d = ImageChops.difference(a.convert('RGB').resize(size), b.convert('RGB').resize(size))
+    return d.point(lambda v: min(255, v * 4))
+
+
 def median(values):
     v = sorted(values)
     if not v:
@@ -133,6 +172,7 @@ def table(args):
     for path in sorted(glob.glob(os.path.join(folder, '*_compare.txt'))):
         ours, refs, rel, diffs = [], [], [], []
         outside = 0
+        vary = 0
         with open(path, encoding='utf-8-sig', errors='replace') as f:
             for line in f:
                 if line.startswith(FROZEN):
@@ -147,25 +187,29 @@ def table(args):
                     if 'outside areas' in line:
                         outside += 1
                         continue
+                    if '  varies ' in line:
+                        vary += 1
                     ours.append(float(m.group(1)))
                     refs.append(float(m.group(3)))
                     rel.append(abs(float(m.group(4))))
                     diffs.append(float(m.group(5)))
         outside_all += outside
         if ours:
-            rows.append((os.path.basename(path)[:-len('_compare.txt')], ours, refs, rel, diffs, outside))
-    lines = ['| Map | Views | Luma here | Luma %s | Median luma difference | Views within 15%% | Median image difference | Views under 5 | Left out (outside areas) |' % ref_name,
-             '|---|---|---|---|---|---|---|---|---|']
+            rows.append((os.path.basename(path)[:-len('_compare.txt')], ours, refs, rel, diffs, outside, vary))
+    lines = ['| Map | Views | Luma here | Luma %s | Median luma difference | Views within 15%% | Median image difference | Views under 5 | Left out (outside areas) | Views that vary (--repeat) |' % ref_name,
+             '|---|---|---|---|---|---|---|---|---|---|']
     all_rel, all_diffs = [], []
-    for name, ours, refs, rel, diffs, outside in rows:
+    vary_all = 0
+    for name, ours, refs, rel, diffs, outside, vary in rows:
         all_rel += rel
         all_diffs += diffs
-        lines.append('| %s | %d | %.1f | %.1f | %.0f%% | %d | %.1f | %d | %d |' % (
+        vary_all += vary
+        lines.append('| %s | %d | %.1f | %.1f | %.0f%% | %d | %.1f | %d | %d | %d |' % (
             name, len(ours), median(ours), median(refs), median(rel),
-            sum(1 for r in rel if r <= 15), median(diffs), sum(1 for d in diffs if d < 5), outside))
-    lines.append('| **all** | %d | | | %.0f%% | %d | %.1f | %d | %d |' % (
+            sum(1 for r in rel if r <= 15), median(diffs), sum(1 for d in diffs if d < 5), outside, vary))
+    lines.append('| **all** | %d | | | %.0f%% | %d | %.1f | %d | %d | %d |' % (
         len(all_rel), median(all_rel), sum(1 for r in all_rel if r <= 15),
-        median(all_diffs), sum(1 for d in all_diffs if d < 5), outside_all))
+        median(all_diffs), sum(1 for d in all_diffs if d < 5), outside_all, vary_all))
     if frozen:
         lines += ['', 'Left out, the reference views froze: %s.' % ', '.join(frozen)]
     with open(out, 'w', newline='\n') as f:
@@ -176,6 +220,7 @@ def table(args):
 def compare(args):
     from PIL import Image, ImageDraw
     every = option(args, '--every', 1)
+    repeat = max(1, option(args, '--repeat', 1))
     ref_name = 'dhewm3'
     if '--ref' in args:
         i = args.index('--ref')
@@ -184,35 +229,53 @@ def compare(args):
     log, refdir, out = args
     ours = shots(log, every)
     refs = sorted(glob.glob(os.path.join(refdir, 'shot*.png')) + glob.glob(os.path.join(refdir, 'shot*.tga')))
-    n = min(len(ours), len(refs))
+    n = min(len(ours) // repeat, len(refs))
     stuck = frozen_count(refs)
     if stuck * 2 > len(refs):
         print('%s%d of %d the same picture as the one before' % (FROZEN, stuck, len(refs)))
     w, h = 400, 225
-    sheet = Image.new('RGB', (2 * w, n * h), (0, 0, 0))
+    sheet = Image.new('RGB', (3 * w, n * h), (0, 0, 0))
     draw = ImageDraw.Draw(sheet)
     for i in range(n):
-        path, fps, x, y, z, yaw, area = ours[i]
-        a = Image.open(path).convert('RGB')
-        b = Image.open(refs[i]).convert('RGB')
-        # without the bottom 18%: our HUD and weapon (dhewm3's are hidden)
-        a = a.crop((0, 0, a.size[0], int(a.size[1] * 0.82)))
-        b = b.resize((a.size[0], int(a.size[1] / 0.82 + 0.5))).crop((0, 0, a.size[0], a.size[1]))
+        b0 = Image.open(refs[i]).convert('RGB')
+        # the closest of the view's shots (--repeat)
+        best = None
+        diffs = []
+        for k in range(repeat):
+            shot = ours[i * repeat + k]
+            a = Image.open(shot[0]).convert('RGB')
+            # without the bottom 18%: our HUD and weapon (dhewm3's are hidden)
+            a = a.crop((0, 0, a.size[0], int(a.size[1] * 0.82)))
+            b = b0.resize((a.size[0], int(a.size[1] / 0.82 + 0.5))).crop((0, 0, a.size[0], a.size[1]))
+            d = image_diff(a, b)
+            diffs.append(d)
+            if best is None or d < best[0]:
+                best = (d, shot, a, b)
+        d, (path, fps, x, y, z, yaw, area), a, b = best
         la, lb = luma(a), luma(b)
-        print('%2d  ours %5.1f  %s %5.1f  (%+5.1f%%)  diff %4.1f  eye %.0f %.0f %.0f yaw %.0f  %s%s' % (
-            i + 1, la, ref_name, lb, 100 * (la - lb) / max(1, lb), image_diff(a, b), x, y, z, yaw,
-            os.path.basename(path), '  outside areas' if area < 0 else ''))
+        tol, local = unreal_metrics(a, b)
+        varies = ''
+        if repeat > 1 and max(diffs) - min(diffs) > 3:
+            varies = '  varies %.1f..%.1f' % (min(diffs), max(diffs))
+        print('%2d  ours %5.1f  %s %5.1f  (%+5.1f%%)  diff %4.1f  eye %.0f %.0f %.0f yaw %.0f  %s  tol %4.1f%%  local %4.1f%s%s' % (
+            i + 1, la, ref_name, lb, 100 * (la - lb) / max(1, lb), d, x, y, z, yaw,
+            os.path.basename(path), tol, local, varies, '  outside areas' if area < 0 else ''))
         sheet.paste(a.resize((w, h)), (0, i * h))
         sheet.paste(b.resize((w, h)), (w, i * h))
+        sheet.paste(delta_image(a, b, (w, h)), (2 * w, i * h))
         draw.text((4, i * h + 4), '%d ours %.0f' % (i + 1, la), fill=(255, 255, 0))
         draw.text((w + 4, i * h + 4), '%s %.0f' % (ref_name, lb), fill=(255, 255, 0))
+        draw.text((2 * w + 4, i * h + 4), 'diff %.1f, local %.1f%s' % (d, local, varies), fill=(255, 255, 0))
     sheet.save(out, quality=85)
     print('%s: %d pairs' % (out, n))
 
 
 def ours_demo(args):
     # a demo script for this port with the reference views of a cfg: our
-    # setviewpos takes the feet (the eye is 68 higher)
+    # setviewpos takes the feet (the eye is 68 higher); Doom 3's takes the
+    # eye and puts the feet at z - 67.75, then the teleport 0.25 up
+    # (Cmd_SetViewpos_f, idPlayer::Teleport's CM_CLIP_EPSILON): its eye is
+    # 0.5 higher than the cfg says, 40 pixels on a wall 14 units away
     # --times <file>: the game time of each reference screenshot
     # (tools/chocolate_timed.ps1): each view waits for it (WT:) instead of
     # a fixed time, so lamps and other time driven things match
@@ -221,6 +284,12 @@ def ours_demo(args):
         i = args.index('--times')
         with open(args[i + 1]) as f:
             times = [float(t) for t in f.read().split()]
+        del args[i:i + 2]
+    repeat = max(1, option(args, '--repeat', 1))
+    gap = 0.3
+    if '--gap' in args:
+        i = args.index('--gap')
+        gap = float(args[i + 1])
         del args[i:i + 2]
     cfg, = args
     # no gun and no HUD, like the cfg's ui_showGun 0 and g_showHud 0;
@@ -233,7 +302,7 @@ def ours_demo(args):
         for line in f:
             w = line.split()
             if len(w) == 5 and w[0] == 'setviewpos':
-                views.append((float(w[1]), float(w[2]), float(w[3]) - 68, float(w[4])))
+                views.append((float(w[1]), float(w[2]), float(w[3]) - 67.5, float(w[4])))
             elif len(w) == 2 and w[0] == 'wait':
                 waits.append(int(w[1]))
     start = waits[0] / 60.0 if waits else 5.0
@@ -263,6 +332,7 @@ def ours_demo(args):
             steps += ['W:0.2', 'WTF:%.3f' % times[k], 'S']
         else:
             steps += ['W:%g' % view_wait, 'S']
+        steps += ['W:%g' % gap, 'S'] * (repeat - 1)
     steps.append('Q')
     print(','.join(steps))
 
