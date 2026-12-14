@@ -12381,11 +12381,8 @@ begin
         A.Monster.DamageCap := Round(D3ValueToFloat(Args[0]));
         A.Monster.HasDamageCap := A.Monster.DamageCap >= 0;
       end;
-    'setBoneMod', 'allowMovement',
-    'disablePain', 'enablePain',
-    'animTurn', 'becomeSolid', 'becomeNonSolid',
     'overrideAnim':
-      if OverrideAnims and ((Round(ArgF(0)) = 1) or (Round(ArgF(0)) = 2)) then
+      if OverrideAnims and (Length(Args) > 0) and ((Round(ArgF(0)) = 1) or (Round(ArgF(0)) = 2)) then
       begin
         { idActor::Event_OverrideAnim: the channel's state stops and it
           plays what the other one plays (SyncAnimChannels: nothing when
@@ -12408,6 +12405,9 @@ begin
           C.AnimBlend := Other2.AnimBlend;
         end;
       end;
+    'setBoneMod', 'allowMovement',
+    'disablePain', 'enablePain',
+    'animTurn', 'becomeSolid', 'becomeNonSolid',
     'preventPain',
     'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
     'setSmokeVisibility', 'markUsed', 'muzzleFlash':
