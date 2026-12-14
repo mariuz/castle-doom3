@@ -10827,9 +10827,12 @@ begin
     if Mon = nil then
       Exit;
     { the player in room A's south-west corner, the door shut: cut off
-      at the map's start, dormant 0.1 s later (idEntity::Spawn) }
+      at the map's start, dormant 0.1 s later (idEntity::Spawn), after
+      at least 6 frames (Doom 3's 6 tics: its script starts its idle) }
     Eye := D3ToCge(Vector3(-160, -160, 0)) + Vector3(0, PlayerEyeHeight, 0);
-    Step(0.3);
+    Step(0.5);
+    Check(not Mon.Model.Dormant, 'cut off at the start: thinks its first 6 frames');
+    Step(0.2);
     Check(Mon.Model.Dormant, 'cut off at the start: dormant within 0.1 s');
     { activated: 3 s more before it is dormant again (idAI::Activate) }
     Game.Activate(Game.FindEntity('blob_ranged_1'));

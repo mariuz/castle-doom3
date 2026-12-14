@@ -1728,7 +1728,9 @@ type
     function SpawnActor(const ME: TD3ModelEntity): TD3Actor;
     function FindActor(const Handle: Integer): TD3Actor;
     function ActorChannel(const A: TD3Actor; const Channel: Single): TD3ActorChannel;
-    procedure ActorAnim(const A: TD3Actor; const Channel: Single; const AnimName: String; const Loop: Boolean);
+    { idActor::Event_PlayAnim / PlayCycle: False (and the channel as it
+      was) when the model has no such anim }
+    function ActorAnim(const A: TD3Actor; const Channel: Single; const AnimName: String; const Loop: Boolean): Boolean;
     function ActorEvent(const A: TD3Actor; const Thread: TD3ScriptThread; const N: String;
       const Args: TD3ValueArray; var EventResult: TD3Value): Boolean;
     procedure UpdateActors(const SecondsPassed: Single);
@@ -1910,6 +1912,8 @@ type
       removes the active monsters after the player that aren't in the
       cinematic. Env CD3_CINEMATIC_HIDES_PLAYER=0: neither. }
     MeleeKickDir: Boolean;
+    MissingAnimKeeps: Boolean;
+    SpawnThinkFrames: Integer;
     CinematicHidesPlayer: Boolean;
     { monsters and scripted AI dormant now }
     property DormantCount: Integer read FDormantCount;
@@ -3161,6 +3165,8 @@ begin
   DormancyEnabled := True;
   DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') <> '0';
   MeleeKickDir := GetEnvironmentVariable('CD3_MELEE_KICKDIR') <> '0';
+  MissingAnimKeeps := GetEnvironmentVariable('CD3_MISSING_ANIM_KEEPS') <> '0';
+  SpawnThinkFrames := StrToIntDef(GetEnvironmentVariable('CD3_SPAWN_THINK_FRAMES'), 6);
   CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
   Broadphase := GetEnvironmentVariable('CD3_BROADPHASE') <> '0';
@@ -11803,17 +11809,28 @@ begin
   Result := A.Channels[C];
 end;
 
-procedure TD3Game.ActorAnim(const A: TD3Actor; const Channel: Single; const AnimName: String; const Loop: Boolean);
+function TD3Game.ActorAnim(const A: TD3Actor; const Channel: Single; const AnimName: String; const Loop: Boolean): Boolean;
 var
   C: TD3ActorChannel;
   Instance: TD3Md5Instance;
 begin
+  Result := True;
   C := ActorChannel(A, Channel);
   { the head channel plays on the head model, the others on the body }
   if Round(Channel) = 3 then
     Instance := A.Model.HeadInstance
   else
     Instance := A.Model.Instance;
+  { a missing anim leaves the channel playing what it played ("missing
+    '' animation": monster_base's playCustomCycle of an empty "anim" key
+    keeps Torso_Idle's idle; monorail's commando 19 stood in its bind
+    pose; env CD3_MISSING_ANIM_KEEPS=0 clears the channel as before) }
+  if (Instance <> nil) and MissingAnimKeeps and
+     ((AnimName = '') or (Instance.ResolveAnim(AnimName) = '')) then
+  begin
+    C.BlendFrames := 0;
+    Exit(False);
+  end;
   C.AnimStart := FTime;
   C.AnimLoop := Loop;
   C.AnimLength := 0;
@@ -11920,13 +11937,11 @@ begin
       end;
     'playAnim':
       begin
-        ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), False);
-        EventResult := D3FloatValue(1);
+        EventResult := D3FloatValue(Ord(ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), False)));
       end;
     'playCycle', 'idleAnim':
       begin
-        ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), True);
-        EventResult := D3FloatValue(1);
+        EventResult := D3FloatValue(Ord(ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), True)));
       end;
     'animDone':
       begin
@@ -14335,10 +14350,19 @@ begin
         ME.ClosedOff := True;
         ME.ClosedOffStart := FTime - DormantDelay + 0.1;
       end;
-      FirstCheck := FTime = ME.ClosedOffSpawnTime;
+      { it thinks its first frames: Doom 3's 0.1 s are 6 game tics, in
+        which state_Begin's animState( "Torso_Idle" ) starts the idle it
+        then stands in, dormant (monorail's commando 19, view 22); the
+        first frames after a load are long, so 0.1 s of game time can be
+        one frame here. Env CD3_SPAWN_THINK_FRAMES (6; 1 as before) }
+      { frames, not calls: it is checked more than once a frame }
+      if (ME.SpawnChecks = 0) or (FTime <> ME.SpawnCheckTime) then
+      begin
+        Inc(ME.SpawnChecks);
+        ME.SpawnCheckTime := FTime;
+      end;
+      FirstCheck := (FTime = ME.ClosedOffSpawnTime) or (ME.SpawnChecks <= SpawnThinkFrames);
       if FirstCheck then
-        { it thinks once first (its script's init: Doom 3's frames are
-          short enough for one before the 0.1 s) }
         Result := False
       else
       if not Connected then
