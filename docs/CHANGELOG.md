@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **In noclip the view stays the player's during cinematics**, like Doom 3 (the cinematic, its fades and scripts run on). The Chocolate DOOM-3-BFG comparison no longer skips cinematics: 702 of 720 views under 5 (709 against either run), mean difference 1.34.
 - **The void keeps the last frame**, like Doom 3 BFG (which clears no color), and fogs blend over it frame after frame, instead of the sky showing where nothing is drawn: Chocolate DOOM-3-BFG comparison 694 of 720 views under 5 (708 against either run); site3's view 15 28.6 -> 2.0, enpro's 17 20.1 -> 0.6, recycling1's 9 17.6 -> 3.1.
 - md5 models draw their materials' other stages under their `if` conditions and their GUI surfaces (admin's elevator doors: the lock screen and the green lamp, as in Doom 3 BFG).
 - **The near clip plane is Doom 3's** (`r_znear` 3, it was 2): a wall closer to the eye than that is cut away like in Doom 3, so an eye against a wall sees past it the same way (alphalabs1's Chocolate DOOM-3-BFG view 6: 5.5 -> 1.3).
