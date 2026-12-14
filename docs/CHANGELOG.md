@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The void inside a fog is the fog's color**, like Doom 3 BFG (which clears no color, so its fog blends over the last frame until nothing else is left) instead of the sky: Chocolate DOOM-3-BFG comparison 690 of 720 views under 5 (702 against either run); recycling1's view 9 17.6 -> 3.1.
 - md5 models draw their materials' other stages under their `if` conditions and their GUI surfaces (admin's elevator doors: the lock screen and the green lamp, as in Doom 3 BFG).
 - **The near clip plane is Doom 3's** (`r_znear` 3, it was 2): a wall closer to the eye than that is cut away like in Doom 3, so an eye against a wall sees past it the same way (alphalabs1's Chocolate DOOM-3-BFG view 6: 5.5 -> 1.3).
 - **Monsters open doors only when they move**, like Doom 3 (an AI touches triggers only in a frame its origin changed): an idle imp beside a door no longer keeps it open (commoutside). Chocolate DOOM-3-BFG comparison: 687 of 720 views within an image difference of 5.

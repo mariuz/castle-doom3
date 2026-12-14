@@ -3051,11 +3051,25 @@ var
   N, Code: String;
   Part: TEffectPartNode;
   I, U: Integer;
+  Void: Boolean;
+  Screen: TScreenTextureNode;
 begin
   Result := TEffectNode.Create;
   Result.Language := slGLSL;
   Result.SharedUniforms := True;
   Result.Enabled := FFogLightsOn;
+  { Doom 3 BFG clears only the depth and stencil buffers: where nothing is
+    drawn (an eye looking out of the world) the fog's far faces blend over
+    the last frame again and again, which ends at the fog's color (phobos3's
+    view 16, light_6779). The box's faces show it where the screen's depth
+    is the far plane (env CD3_FOG_VOID=0: the plain fog over the sky). }
+  Void := OnBox and SoftParticlesAvailable and (GetEnvironmentVariable('CD3_FOG_VOID') <> '0');
+  if Void then
+  begin
+    Screen := TScreenTextureNode.Create;
+    (Screen.Field('depth') as TSFBool).Value := True;
+    Result.AddCustomField(TSFNode.Create(Result, True, 'd3_fog_depth', [TAbstractTextureNode], Screen));
+  end;
   { Doom 3's fog pass (RB_FogPass): a fogged surface is mixed with the fog's
     color by the _fog image at its depth, 1 - 0.982 ^ (255 * depth /
     distance) in 63 texels, read between two rows of it (R_FogImage, t 0.5):
@@ -3143,12 +3157,24 @@ begin
       'uniform vec3 d3_fog_min_' + N + ';' + LineEnding +
       'uniform vec3 d3_fog_max_' + N + ';' + LineEnding;
   end;
+  if Void then
+    Code := Code +
+      'uniform sampler2D d3_fog_depth;' + LineEnding +
+      '#ifdef GL_ES' + LineEnding +
+      'uniform highp mat4 castle_ProjectionMatrix;' + LineEnding +
+      '#else' + LineEnding +
+      'uniform mat4 castle_ProjectionMatrix;' + LineEnding +
+      '#endif' + LineEnding;
   Code := Code +
     'void PLUG_fog_apply(inout vec4 fragment_color, const vec3 normal_eye_fragment)' + LineEnding +
     '{' + LineEnding +
     '  vec3 p = position_eye_to_world_space(castle_vertex_eye).xyz;' + LineEnding +
     '  float eye_y = position_eye_to_world_space(vec4(0.0, 0.0, 0.0, 1.0)).y;' + LineEnding +
     '  float a;' + LineEnding;
+  if Void then
+    Code := Code +
+      '  vec4 clip = castle_ProjectionMatrix * castle_vertex_eye;' + LineEnding +
+      '  bool void_here = texture2D(d3_fog_depth, clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0)).r >= 0.99999;' + LineEnding;
   for I := 0 to High(Fogs) do
   begin
     N := IntToStr(I);
@@ -3156,8 +3182,12 @@ begin
       '  a = d3_fog_share(d3_fog_color_' + N + ', d3_fog_top_' + N + ', d3_fog_up_' + N + ', d3_fog_min_' + N + ', d3_fog_max_' + N +
       ', p, eye_y);' + LineEnding;
     if OnBox then
+    begin
+      if Void then
+        Code := Code + '  if (void_here && a > 0.0) a = 1.0;' + LineEnding;
       Code := Code +
-        '  fragment_color = vec4(d3_fog_color_' + N + '.rgb, a);' + LineEnding
+        '  fragment_color = vec4(d3_fog_color_' + N + '.rgb, a);' + LineEnding;
+    end
     else
       { a light's own pass (shadow volumes' additive passes) only loses its
         light to the fog, the fog's color is in the base pass }
