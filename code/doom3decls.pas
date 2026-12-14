@@ -646,6 +646,9 @@ begin
   end;
 end;
 
+var
+  OldTexOpsOrder: Boolean = False;
+
 class function TD3Material.TexMatrix(const Ops: TD3TexOps; const Ctx: TD3ExprContext): TMatrix4;
 var
   M, K, F: TTexAffine;
@@ -693,8 +696,14 @@ begin
           K[1, 0] := S; K[1, 1] := C;  K[1, 2] := 0.5 - 0.5 * S - 0.5 * C;
         end;
     end;
-    { like MultiplyTextureMatrix: the new keyword applies after the old ones }
-    M := AffineMultiply(K, M);
+    { idMaterial::MultiplyTextureMatrix: matrix = old * new, so the new
+      keyword applies to the coordinates first and the old ones after it:
+      "translate time * -0.02" then "scale .35" scrolls at 0.02, not
+      0.35 * 0.02 (le_hell_post's lava, view 2; env CD3_TEXOPS_ORDER=old) }
+    if OldTexOpsOrder then
+      M := AffineMultiply(K, M)
+    else
+      M := AffineMultiply(M, K);
   end;
   { CGE's v is 1 - t: F M F with F (s, v) = (s, 1 - v) }
   F[0, 0] := 1; F[0, 1] := 0;  F[0, 2] := 0;
@@ -2524,6 +2533,7 @@ begin
 end;
 
 initialization
+  OldTexOpsOrder := GetEnvironmentVariable('CD3_TEXOPS_ORDER') = 'old';
   NativeVorbis := GetEnvironmentVariable('CD3_NATIVE_VORBIS') <> '0';
   OldMaskStages := GetEnvironmentVariable('CD3_MASK_STAGES') = 'old';
   Decls := TD3DeclManager.Create;

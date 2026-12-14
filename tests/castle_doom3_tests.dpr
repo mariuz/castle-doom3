@@ -2377,9 +2377,15 @@ begin
   CheckVec2(Vector2(0.5, 0.5), TexApply(TD3Material.TexMatrix(Ops, Ctx), 0.5, 0.5), 'rotate center');
   CheckVec2(Vector2(0.5, 0), TexApply(TD3Material.TexMatrix(Ops, Ctx), 1, 0.5), 'rotate quarter');
   FreeOps(Ops);
-  { order: scale then scroll (scroll is applied after the scale) }
+  { order (idMaterial::MultiplyTextureMatrix, matrix = old * new): the
+    later keyword applies to the coordinates first. scale then scroll:
+    (s + 0.5) * 2 }
   Ops := MakeOps([toScale, toScroll], ['2', '1', '0.5', '0']);
-  CheckVec2(Vector2(0.7, 0.4), TexApply(TD3Material.TexMatrix(Ops, Ctx), 0.1, 0.4), 'keywords compose in order');
+  CheckVec2(Vector2(1.2, 0.4), TexApply(TD3Material.TexMatrix(Ops, Ctx), 0.1, 0.4), 'keywords compose in order');
+  FreeOps(Ops);
+  { scroll then scale (hell's lava): 2s + 0.5, the scroll not scaled }
+  Ops := MakeOps([toScroll, toScale], ['0.5', '0', '2', '1']);
+  CheckVec2(Vector2(0.7, 0.4), TexApply(TD3Material.TexMatrix(Ops, Ctx), 0.1, 0.4), 'scroll then scale');
   FreeOps(Ops);
 
   M := Decls.Material('textures/test/screen');
