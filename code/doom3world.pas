@@ -1309,6 +1309,7 @@ type
     FBrassDue: Single;
     { the dead body's ragdoll (nil: none) }
     FRagdoll: TD3Ragdoll;
+    FHangingFigures: specialize TObjectList<TD3Ragdoll>;
     { the dead player was gibbed: no body, no ragdoll }
     FPlayerGibbed: Boolean;
     { the direction of the last hit's force (CGE, zero: none) }
@@ -1492,6 +1493,13 @@ type
       the map's "body <name>" keys hold each figure body's place and angles;
       the md5 pose from them (each body's joints moved with it) }
     procedure PoseEnvRagdolls;
+    { idAFEntity_Generic models bound to a master (env_swinglight_*: a lamp
+      on its chain under a swaying mover): the figure simulated, hanging
+      from its "world" constraints held by the master (TD3Ragdoll's
+      Hanging), so the lamp swings behind its mover instead of turning
+      rigidly with it. Env CD3_HANGING_AF=0 off. }
+    procedure SpawnHangingFigures;
+    procedure UpdateHangingFigures(const SecondsPassed: Single);
     procedure SetFuncPortal(const E: TD3MapEntity; const Blocked: Boolean);
     function AddEmitter(const DeclName: String; const Origin: TVector3; const Axis: TD3Axis;
       const OneShot: Boolean; const Who: String): TD3ParticleEmitter;
@@ -3290,6 +3298,7 @@ end;
 destructor TD3Game.Destroy;
 begin
   Clear;
+  FHangingFigures.Free;
   FMovers.Free;
   FElevators.Free;
   FBrass.Free;
@@ -3432,6 +3441,8 @@ begin
   FShatters.Clear;
   FBrassDue := -1;
   FreeAndNil(FRagdoll);
+  if FHangingFigures <> nil then
+    FHangingFigures.Clear;
   FPlayerGibbed := False;
   FItems.Clear;
   FMovers.Clear;
@@ -9277,6 +9288,7 @@ begin
   SpawnFuncPortals;
   SpawnVacuum;
   PoseEnvRagdolls;
+  SpawnHangingFigures;
   InitInventory;
   { Doom 3 gives the player the "personal" PDA }
   if PdaDecl('personal') <> nil then
@@ -10625,6 +10637,7 @@ begin
   UpdateAttachments;
   UpdateBindings;
   UpdateClaws(SecondsPassed);
+  UpdateHangingFigures(SecondsPassed);
   UpdateLightBindings;
   UpdateMoverCrush;
   Part(1);
@@ -13238,6 +13251,62 @@ begin
     for J := 0 to 2 do
       T.Data[I, J] := M.Data[J, I];
   Result := QuatFromRotationMatrix(T);
+end;
+
+procedure TD3Game.SpawnHangingFigures;
+var
+  E: TD3MapEntity;
+  ME: TD3ModelEntity;
+  Def: TStringList;
+  AF: TD3ArticulatedFigure;
+  C: TD3AFConstraint;
+  AFName, SpawnClass: String;
+  Hangs: Boolean;
+  R: TD3Ragdoll;
+begin
+  if GetEnvironmentVariable('CD3_HANGING_AF') = '0' then
+    Exit;
+  if FHangingFigures = nil then
+    FHangingFigures := specialize TObjectList<TD3Ragdoll>.Create(True);
+  for E in FMap.MapFile.Entities do
+  begin
+    if (E.Value('bind') = '') or (Copy(LowerCase(E.ClassName_), 1, 11) = 'env_ragdoll') or
+       (Copy(LowerCase(E.ClassName_), 1, 11) = 'env_harvest') then
+      Continue;
+    Def := Decls.EntityDef(E.ClassName_);
+    if Def = nil then
+      Continue;
+    SpawnClass := Def.Values['spawnclass'];
+    if not SameText(SpawnClass, 'idAFEntity_Generic') then
+      Continue;
+    AFName := E.Value('articulatedFigure');
+    if AFName = '' then
+      AFName := Def.Values['articulatedFigure'];
+    AF := ArticulatedFigure(AFName);
+    if AF = nil then
+      Continue;
+    Hangs := False;
+    for C in AF.Constraints do
+      if SameText(C.Body2, 'world') then
+        Hangs := True;
+    if not Hangs then
+      Continue;
+    ME := FMap.FindModelEntity(E.Name);
+    if (ME = nil) or (ME.Instance = nil) then
+      Continue;
+    R := TD3Ragdoll.Create(ME.Instance, AF, @WorldHit, True);
+    FHangingFigures.Add(R);
+    WritelnLog('Doom3World', 'Hanging figure %s on %s: %s', [E.Name, E.Value('bind'), R.Description]);
+  end;
+end;
+
+procedure TD3Game.UpdateHangingFigures(const SecondsPassed: Single);
+var
+  R: TD3Ragdoll;
+begin
+  if FHangingFigures <> nil then
+    for R in FHangingFigures do
+      R.Update(SecondsPassed);
 end;
 
 procedure TD3Game.PoseEnvRagdolls;
@@ -19563,17 +19632,29 @@ begin
         end;
       'sway':
         begin
-          { sway( speed, phase, depth ): Doom 3's speed is degrees per
-            second at the middle; the phase isn't used there either }
+          { sway( speed, phase, depth ): idMover::Event_Sway, an
+            EXTRAPOLATION_DECELSINE | NOSTOP of the angles: base +
+            sin(t / duration * pi / 2) * duration * sqrt(1/2) * angSpeed,
+            angSpeed = depth / (duration * sqrt(1/2)), so the amplitude is
+            depth; its start is phase * duration of the game's time, not
+            the call's (the extrapolation's startTime). mc_underground's
+            swinging lamp swung sqrt(2) times as far, in another phase
+            (view 7). Env CD3_SWAY_OLD=1: the old amplitude and start. }
           if (ArgF(0) > 0) and not Args[2].V.IsZero then
           begin
             M.Rotating := False;
             M.Swaying := True;
             M.SwayBase := M.Angles;
             M.SwayQuarter := Args[2].V.Length / ArgF(0);
-            { angSpeed = depth / (duration * sqrt(1/2)), times the duration }
-            M.SwayAmplitude := Args[2].V * Sqrt(2);
-            M.SwayStart := FTime;
+            if GetEnvironmentVariable('CD3_SWAY_OLD') = '1' then
+            begin
+              M.SwayAmplitude := Args[2].V * Sqrt(2);
+              M.SwayStart := FTime;
+            end else
+            begin
+              M.SwayAmplitude := Args[2].V;
+              M.SwayStart := ArgF(1) * M.SwayQuarter;
+            end;
           end;
         end;
       'setAngles':

@@ -198,6 +198,9 @@ type
     VolumeMin, VolumeMax: TVector3;
     { where the light was when Areas was made (SetLightPose) }
     AreasLocation: TVector3;
+    { moved since the load (SetLightPose): its precomputed shadow volume
+      is no longer its shadow (Doom 3 BFG's lightHasMoved) }
+    HasMoved: Boolean;
     { "noshadows": never the shadow casting light }
     NoShadows: Boolean;
     { "nospecular": no highlights from this light }
@@ -5340,7 +5343,8 @@ var
   Scene: TD3Scene;
 begin
   Result := nil;
-  if (FProc = nil) or (I < 0) or (I > High(FLights)) or (FLights[I].Entity = nil) then
+  if (FProc = nil) or (I < 0) or (I > High(FLights)) or (FLights[I].Entity = nil) or
+     FLights[I].HasMoved then
     Exit;
   if Length(FPrelightScenes) <> Length(FLights) then
   begin
@@ -7566,6 +7570,23 @@ var
 begin
   if (I < 0) or (I > High(FLights)) or (FLights[I].Node = nil) then
     Exit;
+  { a light that moves loses its precomputed shadow volume: the world's
+    brushes cast for it again, like Doom 3 BFG (lightHasMoved: the prelight
+    model only while the light hasn't moved). mc_underground's swinging
+    lamp mre_light_16 kept its volume of the place it was built at.
+    Env CD3_MOVED_PRELIGHT=1 keeps it. }
+  if (not FLights[I].HasMoved) and (FLights[I].Fog < 0) and
+     ((PointsDistanceSqr(Location, FLights[I].Location) > 0.0001) or
+      not TMatrix4.Equals(Matrix, FLights[I].Matrix, 0.00001)) and
+     (GetEnvironmentVariable('CD3_MOVED_PRELIGHT') <> '1') then
+  begin
+    FLights[I].HasMoved := True;
+    if (I <= High(FPrelightScenes)) and (FPrelightScenes[I] <> nil) then
+    begin
+      FPrelightScenes[I].Exists := False;
+      FPrelitLights.Remove(FLights[I].Node);
+    end;
+  end;
   FLights[I].Location := Location;
   FLights[I].Matrix := Matrix;
   if FLights[I].Fog >= 0 then
