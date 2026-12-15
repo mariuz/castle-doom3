@@ -7266,6 +7266,7 @@ begin
   Tubes := TubeSurfaceCount;
   Eyeballs := EyeballSurfaceCount;
   MapParticleDeforms.Clear;
+  SoftParticlesLook := (not D3BfgLook) or (GetEnvironmentVariable('CD3_BFG_SOFT_PARTICLES') = '1');
   BuildWorld;
   LoadProfileStep('world');
   BuildCollision(Base);
