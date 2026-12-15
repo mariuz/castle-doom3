@@ -67,6 +67,12 @@ type
     FJointBody: array of Integer;
     FStill, FTime, FLeft: Single;
     FSettled: Boolean;
+    { hanging (Hanging): particles held where the figure's "world"
+      constraints are, moving with the scene (its master turns it) }
+    FHanging: Boolean;
+    FPinned: array of Integer;
+    function AddPinned(const ModelPos: TVector3): Integer;
+    procedure PlacePinned;
     function AddParticle(const ModelPos: TVector3; const Radius: Single): Integer;
     procedure LinkRange(const A, B: Integer; const MinLength, MaxLength: Single);
     procedure LinkScaled(const A, B: Integer; const MinScale, MaxScale: Single);
@@ -79,7 +85,7 @@ type
     { AF nil: the skeleton ragdoll. Starts from the instance's current pose
       (its scene placed in the world); locks the instance's pose. }
     constructor Create(const AInstance: TD3Md5Instance; const AAF: TD3ArticulatedFigure;
-      const AWorldHit: TD3WorldHitFunc);
+      const AWorldHit: TD3WorldHitFunc; const AHanging: Boolean = False);
     destructor Destroy; override;
     { The start velocity (CGE) of every particle: Velocity, plus Push
       growing with the particle's height over FloorY (to Height). }
@@ -141,9 +147,10 @@ end;
 { TD3Ragdoll }
 
 constructor TD3Ragdoll.Create(const AInstance: TD3Md5Instance; const AAF: TD3ArticulatedFigure;
-  const AWorldHit: TD3WorldHitFunc);
+  const AWorldHit: TD3WorldHitFunc; const AHanging: Boolean);
 begin
   inherited Create;
+  FHanging := AHanging;
   FInstance := AInstance;
   FAF := AAF;
   FWorldHit := AWorldHit;
@@ -181,6 +188,24 @@ begin
   FInvMass[Result] := 1;
   FDamping[Result] := 0.01;
   FContactFriction[Result] := 0.8;
+end;
+
+function TD3Ragdoll.AddPinned(const ModelPos: TVector3): Integer;
+begin
+  Result := AddParticle(ModelPos, 1);
+  FInvMass[Result] := 0;
+  FPinned := Concat(FPinned, [Result]);
+end;
+
+procedure TD3Ragdoll.PlacePinned;
+var
+  P: Integer;
+begin
+  for P in FPinned do
+  begin
+    FPos[P] := FInstance.Scene.LocalToWorld(D3ToCge(FStartPos[P]));
+    FPrev[P] := FPos[P];
+  end;
 end;
 
 procedure TD3Ragdoll.LinkRange(const A, B: Integer; const MinLength, MaxLength: Single);
@@ -234,7 +259,7 @@ procedure TD3Ragdoll.SetupFigure;
 var
   Bind: TD3JointArray;
   BodyJoint: array of Integer;
-  I, J, K, B1, B2, P: Integer;
+  I, J, K, B1, B2, P, Up: Integer;
   C: TD3AFConstraint;
   Ok: Boolean;
   V, C1, C2: TVector3;
@@ -325,6 +350,31 @@ begin
     C := FAF.Constraints[K];
     B1 := FAF.BodyIndex(C.Body1);
     B2 := FAF.BodyIndex(C.Body2);
+    { a hanging figure's constraint to "world" (idPhysics_AF bound to a
+      master: env_swinglight's chain on its mover): a held anchor, and its
+      cone limit (taken about the model's down) through the distance of
+      body1's center to a held point above the anchor }
+    if FHanging and (B1 >= 0) and (FBodyCenter[B1] >= 0) and SameText(C.Body2, 'world') then
+    begin
+      if C.HasAnchor then
+      begin
+        V := C.Anchor.Evaluate(Bind, Ok);
+        if not Ok then
+          V := Bind[BodyJoint[B1]].Position;
+      end else
+        V := Bind[BodyJoint[B1]].Position;
+      V := FromBind(BodyJoint[B1], V);
+      P := AddPinned(V);
+      FBodyPoints[B1] := Concat(FBodyPoints[B1], [P]);
+      if C.LimitAngle > 0 then
+      begin
+        Up := AddPinned(V + Vector3(0, 0, 16));
+        A := (FStartPos[FBodyCenter[B1]] - V).Length;
+        LinkRange(Up, FBodyCenter[B1],
+          Sqrt(Max(0, 256 + A * A + 32 * A * Cos(DegToRad(Min(180, C.LimitAngle))))), 16 + A);
+      end;
+      Continue;
+    end;
     { body2 may be "world": not simulated }
     if (B1 < 0) or (B2 < 0) or (FBodyCenter[B1] < 0) or (FBodyCenter[B2] < 0) then
       Continue;
@@ -474,6 +524,7 @@ begin
     FPrev[I] := FPos[I];
     FPos[I] := FPos[I] + D - Vector3(0, Gravity * Dt * Dt, 0);
   end;
+  PlacePinned;
   for K := 1 to Iterations do
     for I := 0 to High(FLinks) do
     begin
@@ -512,7 +563,7 @@ begin
   begin
     Move := FPos[I] - Old[I];
     L := Move.Length;
-    if L > 0.0001 then
+    if (L > 0.0001) and (FInvMass[I] > 0) then
     begin
       Dir := Move / L;
       if Assigned(FWorldHit) and FWorldHit(Old[I], Dir, L + FRadius[I], Dist, N) then
@@ -538,7 +589,8 @@ begin
   else
     FStill := 0;
   FTime := FTime + Dt;
-  if (FStill > 0.5) or (FTime > 10) then
+  { a hanging figure goes on: its master moves it }
+  if ((FStill > 0.5) or (FTime > 10)) and (Length(FPinned) = 0) then
     FSettled := True;
 end;
 
