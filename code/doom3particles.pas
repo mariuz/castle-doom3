@@ -249,6 +249,11 @@ var
   { Particles fade where they meet the world (console r_useSoftParticles;
     env CD3_SOFT_PARTICLES=0: off, and their shader effect isn't made). }
   SoftParticles: Boolean = True;
+  { The look has soft particles: dhewm3's, not Doom 3 BFG's, which has none
+    (no softeningRadius; site3's fire, hh_fire1, faded where it met its
+    walls: view 9's fire half as bright). Set by each map load
+    (TDoom3Map: not D3BfgLook; env CD3_BFG_SOFT_PARTICLES=1 keeps them). }
+  SoftParticlesLook: Boolean = True;
 
 { This CGE can give shaders the depth buffer (ScreenTexture.depth, CGE
   change AG, doom3-port): soft particles work. }
@@ -340,7 +345,7 @@ begin
       SoftParticles := False;
   end;
   Result := nil;
-  if (FSoftEnv = 0) or (Radius <= 0) or (App.AlphaMode <> amBlend) or
+  if (FSoftEnv = 0) or (not SoftParticlesLook) or (Radius <= 0) or (App.AlphaMode <> amBlend) or
      not SoftParticlesAvailable then
     Exit;
   Mode := 0;
