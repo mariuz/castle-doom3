@@ -107,9 +107,12 @@ type
     { The .bimage for an image name without extension: a 2D image
       (CoveragePath: its alpha test version, whose alpha it lost, or ''),
       or one side of a cube map (Face, CameraCube) for a name ending with
-      _px ... _nz or _forward ... _down. }
+      _px ... _nz or _forward ... _down. PreferPlain: its plain version
+      (textureUsage TD_DEFAULT, "#__0200") before the diffuse one, as Doom 3
+      BFG loads the images of stages that aren't lit (idMaterial::ParseStage):
+      the diffuse version is YCoCg, without the image's alpha. }
     function BfgImage(const AName: String; out GenPath, CoveragePath: String;
-      out Face: Integer; out CameraCube: Boolean): Boolean;
+      out Face: Integer; out CameraCube: Boolean; const PreferPlain: Boolean = False): Boolean;
     { Contents as a new stream (caller frees), nil when missing. }
     function OpenFile(const APath: String): TStream;
     { Contents as a string, '' when missing. }
@@ -501,7 +504,7 @@ begin
 end;
 
 function TDoom3FileSystem.BfgImage(const AName: String; out GenPath, CoveragePath: String;
-  out Face: Integer; out CameraCube: Boolean): Boolean;
+  out Face: Integer; out CameraCube: Boolean; const PreferPlain: Boolean): Boolean;
 const
   { the codes are the image's usage (textureUsage_t) and cube kind: a 2D
     image is drawn from its diffuse, plain, specular, bump or light version }
@@ -524,6 +527,9 @@ begin
   if FBfgImages.TryGetValue(Key, Codes) then
   begin
     Code := '';
+    if PreferPlain and (Pos('0200', Codes) > 0) then
+      Code := '0200'
+    else
     for I := 0 to High(Preferred) do
       if Pos(Preferred[I], Codes) > 0 then
       begin

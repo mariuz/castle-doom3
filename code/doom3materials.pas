@@ -1377,7 +1377,7 @@ var
   Vert, Frag: TEffectPartNode;
   Url: String;
 begin
-  Url := ImageProgramUrl(MaskImage, ikColor);
+  Url := BfgPlainUrl(ImageProgramUrl(MaskImage, ikColor));
   if Url = '' then
     Exit;
   Effect := TEffectNode.Create;
