@@ -6410,6 +6410,14 @@ begin
     Console.Print(S);
     WritelnLog('Console', S);
   end else
+  if Cmd = 'r_singlelight' then
+  begin
+    { only one light on (Doom 3 BFG's r_singleLight takes its render
+      world index; here the light's name): to compare one light's look }
+    for I := 0 to Map.LightCount - 1 do
+      Map.SetLightOn(I, I = Map.FindLight(Trim(Args)));
+    WritelnLog('Console', 'Single light: %s (%d)', [Trim(Args), Map.FindLight(Trim(Args))]);
+  end else
   if Cmd = 'lightsat' then
   begin
     { lights reaching the player: Doom 3 light texture coordinates (s, t, q)
