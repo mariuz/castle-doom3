@@ -1730,10 +1730,14 @@ begin
           MaskedBy := Length(Result.MaskStages);
         if StageMaskColor then
         begin
-          { only an alpha made from an image's brightness is a shape (the
-            beams' makealpha); a plain image's alpha (hell's lava rocks'
-            lavascroll) lets the next stages show as they are }
-          if SameText(Copy(StageMap, 1, 10), 'makealpha(') then
+          { the alpha it writes weighs the next gl_dst_alpha stages: an
+            alpha made from an image's brightness (the beams' makealpha) or
+            the image's own (hell's lava rocks' lavascroll: the glow only
+            in the lava's cracks; on Doom 3 BFG data from its plain
+            version, BfgPlainUrl). Env CD3_PLAIN_MASKS=0: only makealpha
+            ones, the others' stages drawn as they are }
+          if SameText(Copy(StageMap, 1, 10), 'makealpha(') or
+             (GetEnvironmentVariable('CD3_PLAIN_MASKS') <> '0') then
             MaskImage := StageMap
           else
             MaskImage := '';

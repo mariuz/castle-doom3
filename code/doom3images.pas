@@ -84,6 +84,13 @@ function CompressedNormalUrl(const AProgram: String): String;
   coarse, with green and pink grain up close. Env CD3_BFG_YCOCG=0: '' }
 function BfgYCoCgUrl(const Url: String): String;
 
+{ Doom 3 BFG: the URL of the plain version (TD_DEFAULT) of an image whose
+  ImageProgramUrl is Url, for a stage that isn't lit (a maskcolor stage's
+  alpha: hell's lava rocks); Url itself otherwise. The diffuse version a
+  plain URL gets first is YCoCg and loses the image's alpha. Env
+  CD3_BFG_PLAIN_IMAGES=0: Url. }
+function BfgPlainUrl(const Url: String): String;
+
 const
   { the fragment shader code of a texture's Effect that decodes it, Doom 3
     BFG's ConvertYCoCgToRGB }
@@ -178,7 +185,7 @@ begin
   end;
   Result := Result + MD5Print(MD5String(DiskCacheSignature + #10 + Path));
   { what the handler serves: a DDS of BFG's images, else a TGA }
-  if Copy(Path, 1, 7) = 'bfgdds/' then
+  if (Copy(Path, 1, 7) = 'bfgdds/') or (Copy(Path, 1, 9) = 'bfgplain/') then
     Result := Result + '.dds'
   else
     Result := Result + '.tga';
@@ -599,6 +606,14 @@ begin
       ReportMissingImage(AProgram, 'not found');
   end else
     Result := 'd3img:/color/' + AProgram;
+end;
+
+function BfgPlainUrl(const Url: String): String;
+begin
+  Result := Url;
+  if (Copy(Url, 1, Length(BfgDdsPrefix)) = BfgDdsPrefix) and
+     (GetEnvironmentVariable('CD3_BFG_PLAIN_IMAGES') <> '0') then
+    Result := 'd3img:/bfgplain/' + Copy(Url, Length(BfgDdsPrefix) + 1, MaxInt);
 end;
 
 function LoadPlain(const AName: String): TCastleImage;
@@ -1165,7 +1180,7 @@ end;
   when it is DXT (BfgCompressedDds), else its pixels as an uncompressed
   DDS. With YCoCg the diffuse map's own texels (BfgYCoCgUrl checked it). }
 function ReadBfgDds(const Base: String; out MimeType: String;
-  const YCoCg: Boolean = False): TStream;
+  const YCoCg: Boolean = False; const PreferPlain: Boolean = False): TStream;
 var
   GenPath, CoveragePath: String;
   Face: Integer;
@@ -1174,7 +1189,7 @@ var
   Img: TCastleImage;
 begin
   MimeType := 'image/x-dds';
-  if D3Fs.BfgImage(Base, GenPath, CoveragePath, Face, Camera) and (Face = 0) and not Camera then
+  if D3Fs.BfgImage(Base, GenPath, CoveragePath, Face, Camera, PreferPlain) and (Face = 0) and not Camera then
   begin
     Data := D3Fs.OpenFile(GenPath);
     Coverage := nil;
@@ -1343,6 +1358,19 @@ begin
   if Copy(Path, 1, 13) = 'bfgnormaldds/' then
   begin
     Result := ReadBfgNormalDds(StripExt(Copy(Path, 14, MaxInt)), MimeType);
+    ImageRead(Path, Start);
+    Exit;
+  end;
+  if Copy(Path, 1, 9) = 'bfgplain/' then
+  begin
+    MimeType := 'image/x-dds';
+    Result := DiskCacheGet(Path);
+    if Result = nil then
+    begin
+      Result := ReadBfgDds(StripExt(Copy(Path, 10, MaxInt)), MimeType, False, True);
+      if Result is TMemoryStream then
+        DiskCachePut(Path, TMemoryStream(Result), TimerSeconds(Timer, Start));
+    end;
     ImageRead(Path, Start);
     Exit;
   end;
