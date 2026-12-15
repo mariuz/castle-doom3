@@ -1655,6 +1655,7 @@ begin
   NormalMapsCompressed := 0;
   NormalMapsPlain := 0;
   Layer2Shapes := 0;
+  SpectrumSurfacesSkipped := 0;
   if FDebugDraw <> nil then
     FDebugDraw.MapChanged;
   if not Map.LoadMap(AMapName) then
@@ -1666,6 +1667,8 @@ begin
   MapName := AMapName;
   if Layer2Shapes > 0 then
     WritelnLog('Doom3Level', 'Vertex blended materials: %d second interaction sets', [Layer2Shapes]);
+  if SpectrumSurfacesSkipped > 0 then
+    WritelnLog('Doom3Level', 'Surfaces of a spectrum without a light of it (not drawn): %d', [SpectrumSurfacesSkipped]);
   UpdateViewLightImages;
   FreeEnvProbes;
   FGame.Health := 100;
