@@ -26,7 +26,7 @@ uses
   CastleVectors, CastleTransform, CastleScene, CastleClassUtils, CastleBoxes, X3DNodes, X3DFields,
   CastleCameras, CastleFrustum, CastleTriangles, Doom3Scene,
   Doom3Proc, Doom3MapFile, Doom3Md5, Doom3Collision, Doom3Portals, Doom3Decls, Doom3Expressions,
-  Doom3Materials, Doom3Gui,
+  Doom3Materials, Doom3Gui, Doom3StaticModels,
   Doom3LightEffects;
 
 type
@@ -390,6 +390,8 @@ type
     FFogSplitCount: Integer;
     { SplitCrowdedSurfaces, for the log }
     FCrowdedSurfaces, FCrowdedPieces: Integer;
+    { static model surfaces split (CrowdedModelCopy), for the log }
+    FCrowdedModelSurfaces, FCrowdedModelPieces: Integer;
     FFogShapeTest, FFogShapeMoved: Boolean;
     FFogShapeCount, FFogEntityCount: Integer;
     FFogScenes: array of TCastleScene;
@@ -543,6 +545,12 @@ type
       and the parts of the ones left out were black. Splits such surfaces
       of an area into pieces that at most D3CrowdedLights lights reach. }
     procedure SplitCrowdedSurfaces(const Model: TD3ProcModel; const Area: Integer);
+    { A static model entity's copy of Model whose surfaces over
+      D3CrowdedLights light boxes touch (in the world, placed by E) are
+      split like SplitCrowdedSurfaces' (hell1's rock func_static_9706: 26
+      lights, light_3457 past the 24 drawn); nil when none is. Pieces keep
+      the whole surface's normals. }
+    function CrowdedModelCopy(const E: TD3MapEntity; const Model: TD3StaticModel): TD3StaticModel;
     { the portals, and the areas each light reaches }
     procedure BuildLightAreas;
     { the fog lights whose box touches Box; a fog light on a mover is in
@@ -1045,7 +1053,7 @@ uses
   Math, TypInfo,
   CastleComponentSerialize, CastleLog, CastleStringUtils, CastleUriUtils,
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
-  Doom3Files, Doom3Images, Doom3StaticModels, Doom3Particles;
+  Doom3Files, Doom3Images, Doom3Particles;
 
 var
   { env CD3_LIGHT_TIME_OFFSET=old: light shaders' time minus shaderParm4,
@@ -2899,6 +2907,308 @@ begin
     for K := 0 to High(Pieces) do
       Pieces[K].Free;
   end;
+end;
+
+function TDoom3Map.CrowdedModelCopy(const E: TD3MapEntity; const Model: TD3StaticModel): TD3StaticModel;
+type
+  TLightBox = record
+    MinP, MaxP: TVector3;
+  end;
+var
+  Boxes: array of TLightBox;
+  Pieces: array of TInt32List;
+  WorldPos: array of TVector3;
+  Surf: TD3StaticSurface;
+
+  function LightsIn(const MinP, MaxP: TVector3): Integer;
+  var
+    I: Integer;
+  begin
+    Result := 0;
+    for I := 0 to High(Boxes) do
+      if (Boxes[I].MinP.X <= MaxP.X) and (Boxes[I].MaxP.X >= MinP.X) and
+         (Boxes[I].MinP.Y <= MaxP.Y) and (Boxes[I].MaxP.Y >= MinP.Y) and
+         (Boxes[I].MinP.Z <= MaxP.Z) and (Boxes[I].MaxP.Z >= MinP.Z) then
+        Inc(Result);
+  end;
+
+  procedure Bounds(const Triangles: TInt32List; out MinP, MaxP: TVector3);
+  var
+    I, K, A: Integer;
+    P: TVector3;
+  begin
+    MinP := Vector3(MaxSingle, MaxSingle, MaxSingle);
+    MaxP := -MinP;
+    for I := 0 to Triangles.Count - 1 do
+      for K := 0 to 2 do
+      begin
+        P := WorldPos[Surf.Indexes[Triangles[I] * 3 + K]];
+        for A := 0 to 2 do
+        begin
+          MinP.Data[A] := Min(MinP.Data[A], P.Data[A]);
+          MaxP.Data[A] := Max(MaxP.Data[A], P.Data[A]);
+        end;
+      end;
+  end;
+
+  function TriangleCenter(const T, Axis: Integer): Single;
+  begin
+    Result := (WorldPos[Surf.Indexes[T * 3]].Data[Axis] + WorldPos[Surf.Indexes[T * 3 + 1]].Data[Axis] +
+      WorldPos[Surf.Indexes[T * 3 + 2]].Data[Axis]) / 3;
+  end;
+
+  { Takes Triangles over }
+  procedure Split(const Triangles: TInt32List);
+  var
+    MinP, MaxP, HMin, HMax: TVector3;
+    Axis, Best, Count, Score, BestScore, I, K: Integer;
+    Middle: Single;
+    Halves, BestHalves: array [0..1] of TInt32List;
+  begin
+    Bounds(Triangles, MinP, MaxP);
+    Count := LightsIn(MinP, MaxP);
+    Best := -1;
+    BestHalves[0] := nil;
+    BestHalves[1] := nil;
+    if (Count > D3CrowdedLights) and (Triangles.Count > 1) then
+    begin
+      BestScore := MaxInt;
+      for Axis := 0 to 2 do
+      begin
+        Middle := (MinP.Data[Axis] + MaxP.Data[Axis]) / 2;
+        for K := 0 to 1 do
+          Halves[K] := TInt32List.Create;
+        for I := 0 to Triangles.Count - 1 do
+          Halves[Ord(TriangleCenter(Triangles[I], Axis) > Middle)].Add(Triangles[I]);
+        Score := MaxInt;
+        if (Halves[0].Count > 0) and (Halves[1].Count > 0) then
+        begin
+          Score := 0;
+          for K := 0 to 1 do
+          begin
+            Bounds(Halves[K], HMin, HMax);
+            Score := Score + LightsIn(HMin, HMax);
+          end;
+        end;
+        if Score < BestScore then
+        begin
+          BestScore := Score;
+          Best := Axis;
+          for K := 0 to 1 do
+            SwapLists(Halves[K], BestHalves[K]);
+        end;
+        for K := 0 to 1 do
+          FreeAndNil(Halves[K]);
+      end;
+      if (Best >= 0) and (BestScore >= 2 * Count) and (Triangles.Count < 16) then
+      begin
+        Best := -1;
+        for K := 0 to 1 do
+          FreeAndNil(BestHalves[K]);
+      end;
+    end;
+    if Best < 0 then
+    begin
+      SetLength(Pieces, Length(Pieces) + 1);
+      Pieces[High(Pieces)] := Triangles;
+      Exit;
+    end;
+    Triangles.Free;
+    for K := 0 to 1 do
+      Split(BestHalves[K]);
+  end;
+
+  procedure JoinPieces;
+  var
+    I, J, K, Best, BestCount, N: Integer;
+    MinP, MaxP, OtherMin, OtherMax: TVector3;
+  begin
+    I := 0;
+    while I < High(Pieces) do
+    begin
+      Bounds(Pieces[I], MinP, MaxP);
+      Best := -1;
+      BestCount := MaxInt;
+      for J := I + 1 to High(Pieces) do
+      begin
+        Bounds(Pieces[J], OtherMin, OtherMax);
+        for K := 0 to 2 do
+        begin
+          OtherMin.Data[K] := Min(OtherMin.Data[K], MinP.Data[K]);
+          OtherMax.Data[K] := Max(OtherMax.Data[K], MaxP.Data[K]);
+        end;
+        N := LightsIn(OtherMin, OtherMax);
+        if (N <= D3CrowdedLights) and (N < BestCount) then
+        begin
+          Best := J;
+          BestCount := N;
+        end;
+      end;
+      if Best < 0 then
+        Inc(I)
+      else
+      begin
+        Pieces[I].AddRange(Pieces[Best]);
+        Pieces[Best].Free;
+        Pieces[Best] := Pieces[High(Pieces)];
+        SetLength(Pieces, Length(Pieces) - 1);
+      end;
+    end;
+  end;
+
+  function PieceSurface(const Triangles: TInt32List; const AllNormals: TVector3List): TD3StaticSurface;
+  var
+    NewIndex: array of Int32;
+    I, K, V, Count: Integer;
+    HasColors, HasUV: Boolean;
+  begin
+    Result := TD3StaticSurface.Create;
+    Result.Material := Surf.Material;
+    Result.NormalsFinal := True;
+    HasColors := Surf.HasColors;
+    HasUV := Length(Surf.TexCoords) = Length(Surf.Positions);
+    SetLength(NewIndex, Length(Surf.Positions));
+    for I := 0 to High(NewIndex) do
+      NewIndex[I] := -1;
+    SetLength(Result.Indexes, Triangles.Count * 3);
+    SetLength(Result.Positions, Length(Surf.Positions));
+    SetLength(Result.Normals, Length(Surf.Positions));
+    if HasUV then
+      SetLength(Result.TexCoords, Length(Surf.Positions));
+    if HasColors then
+      SetLength(Result.Colors, Length(Surf.Positions));
+    Count := 0;
+    for I := 0 to Triangles.Count - 1 do
+      for K := 0 to 2 do
+      begin
+        V := Surf.Indexes[Triangles[I] * 3 + K];
+        if NewIndex[V] < 0 then
+        begin
+          NewIndex[V] := Count;
+          Result.Positions[Count] := Surf.Positions[V];
+          Result.Normals[Count] := AllNormals[V];
+          if HasUV then
+            Result.TexCoords[Count] := Surf.TexCoords[V];
+          if HasColors then
+            Result.Colors[Count] := Surf.Colors[V];
+          Inc(Count);
+        end;
+        Result.Indexes[I * 3 + K] := NewIndex[V];
+      end;
+    SetLength(Result.Positions, Count);
+    SetLength(Result.Normals, Count);
+    if HasUV then
+      SetLength(Result.TexCoords, Count);
+    if HasColors then
+      SetLength(Result.Colors, Count);
+  end;
+
+var
+  I, J, K: Integer;
+  M: TD3Material;
+  All: TInt32List;
+  AllNormals: TVector3List;
+  Rot: TMatrix3;
+  O, MinP, MaxP, P: TVector3;
+  Copied: Boolean;
+begin
+  Result := nil;
+  if SplitCrowded < 0 then
+  begin
+    SplitCrowded := Ord(GetEnvironmentVariable('CD3_SPLIT_CROWDED') <> '0');
+    if StrToIntDef(GetEnvironmentVariable('CD3_SPLIT_CROWDED'), 1) > 1 then
+      D3CrowdedLights := StrToInt(GetEnvironmentVariable('CD3_SPLIT_CROWDED'));
+  end;
+  if (SplitCrowded = 0) or (Model.Surfaces.Count = 0) then
+    Exit;
+  Rot := E.Rotation;
+  O := E.Origin;
+  { the lights whose box touches the entity's }
+  MinP := Vector3(MaxSingle, MaxSingle, MaxSingle);
+  MaxP := -MinP;
+  for I := 0 to 7 do
+  begin
+    P := Vector3(
+      IfThen(I and 1 <> 0, Model.BoundsMax.X, Model.BoundsMin.X),
+      IfThen(I and 2 <> 0, Model.BoundsMax.Y, Model.BoundsMin.Y),
+      IfThen(I and 4 <> 0, Model.BoundsMax.Z, Model.BoundsMin.Z));
+    P := O + RotateD3(Rot, P);
+    for K := 0 to 2 do
+    begin
+      MinP.Data[K] := Min(MinP.Data[K], P.Data[K]);
+      MaxP.Data[K] := Max(MaxP.Data[K], P.Data[K]);
+    end;
+  end;
+  Boxes := nil;
+  for I := 0 to High(FLights) do
+    if (FLights[I].Fog < 0) and
+       (FLights[I].VolumeMin.X <= MaxP.X) and (FLights[I].VolumeMax.X >= MinP.X) and
+       (FLights[I].VolumeMin.Y <= MaxP.Y) and (FLights[I].VolumeMax.Y >= MinP.Y) and
+       (FLights[I].VolumeMin.Z <= MaxP.Z) and (FLights[I].VolumeMax.Z >= MinP.Z) then
+    begin
+      SetLength(Boxes, Length(Boxes) + 1);
+      Boxes[High(Boxes)].MinP := FLights[I].VolumeMin;
+      Boxes[High(Boxes)].MaxP := FLights[I].VolumeMax;
+    end;
+  if Length(Boxes) <= D3CrowdedLights then
+    Exit;
+  Copied := False;
+  Result := TD3StaticModel.Create;
+  { it holds Model's surfaces too: FreeCrowdedCopy frees only the pieces }
+  Result.Surfaces.OwnsObjects := False;
+  Result.Name := Model.Name;
+  for J := 0 to Model.Surfaces.Count - 1 do
+  begin
+    Surf := Model.Surfaces[J];
+    M := Decls.Material(Surf.Material);
+    Pieces := nil;
+    if (Length(Surf.Indexes) >= 6) and (M.Deform = '') and (M.GuiSurf = '') and
+       (M.InteractionStageCount > 0) then
+    begin
+      SetLength(WorldPos, Length(Surf.Positions));
+      for I := 0 to High(WorldPos) do
+        WorldPos[I] := O + RotateD3(Rot, Surf.Positions[I]);
+      All := TInt32List.Create;
+      for I := 0 to Length(Surf.Indexes) div 3 - 1 do
+        All.Add(I);
+      Split(All);
+      JoinPieces;
+    end;
+    if Length(Pieces) > 1 then
+    begin
+      Copied := True;
+      Inc(FCrowdedModelSurfaces);
+      Inc(FCrowdedModelPieces, Length(Pieces));
+      AllNormals := Surf.ComputeNormals;
+      try
+        for K := 0 to High(Pieces) do
+          Result.Surfaces.Add(PieceSurface(Pieces[K], AllNormals));
+      finally
+        AllNormals.Free;
+      end;
+    end else
+      Result.Surfaces.Add(Surf);
+    for K := 0 to High(Pieces) do
+      Pieces[K].Free;
+  end;
+  if not Copied then
+  begin
+    FreeAndNil(Result);
+    Exit;
+  end;
+  Result.UpdateBounds;
+end;
+
+procedure FreeCrowdedCopy(var Copy: TD3StaticModel; const Original: TD3StaticModel);
+var
+  S: TD3StaticSurface;
+begin
+  if Copy = nil then
+    Exit;
+  for S in Copy.Surfaces do
+    if Original.Surfaces.IndexOf(S) < 0 then
+      S.Free;
+  FreeAndNil(Copy);
 end;
 
 procedure TDoom3Map.CollectFogLights;
@@ -6384,7 +6694,26 @@ var
   I: Integer;
   StaticRoot: TX3DRootNode;
   SkinDecl: TD3Skin;
+
+  { Model's shapes for E, its crowded surfaces split (CrowdedModelCopy) }
+  function BuildEntityNode: TX3DRootNode;
+  var
+    Crowded: TD3StaticModel;
+  begin
+    Crowded := CrowdedModelCopy(E, Model);
+    try
+      if Crowded <> nil then
+        Result := Crowded.BuildNode(SkinName, E.Pairs, B.Parms)
+      else
+        Result := Model.BuildNode(SkinName, E.Pairs, B.Parms);
+    finally
+      FreeCrowdedCopy(Crowded, Model);
+    end;
+  end;
+
 begin
+  FCrowdedModelSurfaces := 0;
+  FCrowdedModelPieces := 0;
   for E in FMapFile.Entities do
   begin
     if EntityInhibited(E) then
@@ -6420,7 +6749,7 @@ begin
     if (SkinName = '') and MergeableStatic(E, Materials) then
     begin
       D3NoLightFacing := NoFacingFor(E);
-      StaticRoot := Model.BuildNode(SkinName, E.Pairs, B.Parms);
+      StaticRoot := BuildEntityNode;
       D3NoLightFacing := False;
       FogEntity(StaticRoot, E, Model.BoundsMin, Model.BoundsMax);
       if MergeStaticEntity(E, StaticRoot, Model.BoundsMin, Model.BoundsMax,
@@ -6440,7 +6769,7 @@ begin
     begin
       B.Scene := TD3Scene.Create(nil);
       D3NoLightFacing := NoFacingFor(E);
-      StaticRoot := Model.BuildNode(SkinName, E.Pairs, B.Parms);
+      StaticRoot := BuildEntityNode;
       D3NoLightFacing := False;
       FogEntity(StaticRoot, E, Model.BoundsMin, Model.BoundsMax);
       B.Scene.Load(StaticRoot, True);
@@ -6472,6 +6801,9 @@ begin
     FBrushByName.TryAdd(LowerCase(E.Name), B);
     Inc(FStaticModelCount);
   end;
+  if FCrowdedModelSurfaces > 0 then
+    WritelnLog('Doom3Level', 'Static model surfaces with over %d lights: %d, split into %d',
+      [D3CrowdedLights, FCrowdedModelSurfaces, FCrowdedModelPieces]);
 end;
 
 procedure MergeEntityDef(const E: TD3MapEntity); forward;
