@@ -426,11 +426,16 @@ begin
   SetRow(Result, 3, 0, 0, 0, 1);
 end;
 
+function LightCenterTarget: Boolean;
+begin
+  Result := GetEnvironmentVariable('CD3_LIGHT_CENTER_TARGET') <> '0';
+end;
+
 function ProjectedLightMatrix(const Origin: TVector3; const Rot: TMatrix3;
   const Target, Up, Right, Start, End_: TVector3; const HasStartEnd: Boolean): TMatrix4;
 var
   T, U, R, TN: TVector3;
-  TT, UU, RR, S0, E0: Single;
+  TT, UU, RR, S0, E0, OfsS, OfsT: Single;
 begin
   T := RotateLocal(Rot, Target);
   U := RotateLocal(Rot, Up);
@@ -441,9 +446,21 @@ begin
   Result := TMatrix4.Zero;
   { w = q = depth along the target, 1 at the target }
   SetDotRow(Result, 3, T, Origin, 1 / TT, 0);
-  { s * w = 0.5 w + 0.5 (p . R) / |R|^2, t likewise with Up }
-  SetDotRow(Result, 0, T / TT * 0.5 + R / RR * 0.5, Origin, 1, 0);
-  SetDotRow(Result, 1, T / TT * 0.5 + U / UU * 0.5, Origin, 1, 0);
+  { s * w = 0.5 w + 0.5 (p . R) / |R|^2, t likewise with Up; then, like
+    Doom 3's R_SetLightProject and Doom 3 BFG's
+    R_ComputeSpotLightProjectionMatrix, shifted so the target is at the
+    image's center: a right or up vector leaning along the target moved
+    the image (commoutside's fan light_3966, up 140 -4 0 against target
+    0 -332 0: 3.4% of its width; env CD3_LIGHT_CENTER_TARGET=0) }
+  OfsS := 0;
+  OfsT := 0;
+  if LightCenterTarget then
+  begin
+    OfsS := 0.5 * TVector3.DotProduct(T, R) / RR;
+    OfsT := 0.5 * TVector3.DotProduct(T, U) / UU;
+  end;
+  SetDotRow(Result, 0, T / TT * (0.5 - OfsS) + R / RR * 0.5, Origin, 1, 0);
+  SetDotRow(Result, 1, T / TT * (0.5 - OfsT) + U / UU * 0.5, Origin, 1, 0);
   { falloff from start to end along the target }
   if HasStartEnd then
   begin
