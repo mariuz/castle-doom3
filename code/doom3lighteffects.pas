@@ -847,12 +847,14 @@ const
     angle to the surface too, like the diffuse part }
   SpecularCosine = ' * max(dot(normal_eye, light_dir), 0.0)';
 
+function VertexHalfAngle: Boolean; forward;
+
 function LightEffectCodeProfile(const N: String; const Profile: TD3LightProfile;
   const Uniforms: Boolean; const NoSpecular: Boolean = False;
   const Atlas: Boolean = False): String;
 var
   Decl, ProjM, FallM, NormV, Spec, AtlasDecl, Projection, Falloff, ColorPlug, KeepSt,
-    VertexDirDecl, VertexDirCode, SpecDirCode: String;
+    VertexDirDecl, VertexDirCode, SpecDirCode, LightHalfCode: String;
 begin
   { renderLight_t::noSpecular: the light adds no highlights (the specular
     scale of the shared code is a per-light uniform, d3_light_spec_<N>) }
@@ -975,6 +977,11 @@ begin
       'float d3_tl_shin;' + LineEnding +
       'vec3 d3_tl_lt_' + N + ';' + LineEnding +
       'float d3_tl_ok_' + N + ' = 0.0;' + LineEnding;
+    if VertexHalfAngle then
+      VertexDirDecl := VertexDirDecl +
+        '#if ' + N + ' < 12' + LineEnding +
+        'varying vec3 d3_tl_lv_' + N + ';' + LineEnding +
+        '#endif' + LineEnding;
     { Doom 3 lights only the triangles facing the light (R_CreateLightTris,
       unless two sided): a bump map doesn't catch a light behind its
       triangle (cpu: a wall panel lit by the lamp behind it). d3_tl_fn is
@@ -1003,11 +1010,22 @@ begin
       the interpolated tangent space (exact for far lights; a light a few
       dozen units away differs at the vertexes too). CGE's highlight (the
       same exponent) is scaled to it. }
+    if VertexHalfAngle then
+      { the light's half made at the vertexes, interpolated (Doom 3 BFG's
+        normalize( toLight ) in interaction.vertex) }
+      LightHalfCode :=
+        '#if ' + N + ' < 12' + LineEnding +
+        '    vec3 ht = d3_tl_lv_' + N + ' + d3_tl_vf;' + LineEnding +
+        '#else' + LineEnding +
+        '    vec3 ht = (dot(d3_tl_lt_' + N + ', d3_tl_lt_' + N + ') > 1e-8 ? normalize(d3_tl_lt_' + N + ') : vec3(0.0)) + d3_tl_vf;' + LineEnding +
+        '#endif' + LineEnding
+    else
+      LightHalfCode := '    vec3 ht = (dot(d3_tl_lt_' + N + ', d3_tl_lt_' + N + ') > 1e-8 ? normalize(d3_tl_lt_' + N + ') : vec3(0.0)) + d3_tl_vf;' + LineEnding;
     SpecDirCode :=
       '  if (d3_tl_ok_' + N + ' > 0.5)' + LineEnding +
       '  {' + LineEnding +
       '    vec3 nt = vec3(dot(d3_tl_tbn[0], normal_eye), dot(d3_tl_tbn[1], normal_eye), dot(d3_tl_tbn[2], normal_eye));' + LineEnding +
-      '    vec3 ht = (dot(d3_tl_lt_' + N + ', d3_tl_lt_' + N + ') > 1e-8 ? normalize(d3_tl_lt_' + N + ') : vec3(0.0)) + d3_tl_vf;' + LineEnding +
+      LightHalfCode +
       '    float sd = (dot(ht, ht) > 1e-8 && dot(nt, nt) > 1e-8) ?' + LineEnding +
       '      pow(max(dot(normalize(ht), normalize(nt)), 0.0), d3_tl_shin) : 0.0;' + LineEnding +
       '    vec3 hc = normalize(light_dir - normalize(castle_vertex_eye.xyz));' + LineEnding +
@@ -1061,9 +1079,62 @@ end;
 { The effect all lights share (SetLightVolume): the code, and with the
   atlas the atlas's fields (SharedUniforms, so equal effects of other
   scenes and later map loads share its programs). }
+var
+  { env CD3_VERTEX_HALF_ANGLE (-1: not read yet) }
+  FVertexHalfAngle: Integer = -1;
+
+{ The highlight's light direction made at the vertexes, like Doom 3 BFG's
+  interaction.vertex (normalize( toLight ), in tangent space, interpolated):
+  a lamp a few units from a large wall or door lit a broad highlight there
+  (erebus5's cave door, delta3's and commoutside's walls). }
+function VertexHalfAngle: Boolean;
+begin
+  if FVertexHalfAngle < 0 then
+    FVertexHalfAngle := Ord(GetEnvironmentVariable('CD3_VERTEX_HALF_ANGLE') <> '0');
+  Result := FVertexHalfAngle = 1;
+end;
+
+const
+  { The shared light effect's vertex part: each light's direction from the
+    vertex, normalized, in the vertex's tangent space (Doom3Materials'
+    VertexLightDirEffect makes the same tangent space). }
+  LightVertexCode =
+    '#ifndef D3_TL_LV_DECLARATIONS' + LineEnding +
+    '#define D3_TL_LV_DECLARATIONS' + LineEnding +
+    '#ifndef GL_ES' + LineEnding +
+    'attribute vec4 castle_Tangent;' + LineEnding +
+    'uniform mat3 castle_NormalMatrix;' + LineEnding +
+    '#endif' + LineEnding +
+    'uniform mat4 castle_CameraInverseMatrix;' + LineEnding +
+    '#endif' + LineEnding +
+    { a shape's first lights only: each is a varying (3 components), and
+      a shape with 24 lights ran out of them (erebus5, "cannot locate
+      suitable resource to bind variable") }
+    '#if <Light> < 12' + LineEnding +
+    'uniform vec4 d3_light_org_<Light>;' + LineEnding +
+    'varying vec3 d3_tl_lv_<Light>;' + LineEnding +
+    '#endif' + LineEnding +
+    'void PLUG_vertex_eye_space_extended(const in vec4 vertex_eye, const in vec3 normal_eye, const in vec3 normal_object)' + LineEnding +
+    '{' + LineEnding +
+    '#if <Light> < 12' + LineEnding +
+    '  vec3 t = castle_NormalMatrix * castle_Tangent.xyz;' + LineEnding +
+    '  vec3 b = castle_NormalMatrix * (cross(normal_object, castle_Tangent.xyz) * castle_Tangent.w);' + LineEnding +
+    '  vec3 n = castle_NormalMatrix * normal_object;' + LineEnding +
+    '  t = dot(t, t) > 1e-8 ? normalize(t) : vec3(0.0);' + LineEnding +
+    '  b = dot(b, b) > 1e-8 ? normalize(b) : vec3(0.0);' + LineEnding +
+    '  n = dot(n, n) > 1e-8 ? normalize(n) : vec3(0.0);' + LineEnding +
+    '  vec3 dw = d3_light_org_<Light>.xyz - (castle_CameraInverseMatrix * vertex_eye).xyz;' + LineEnding +
+    '  mat3 r = mat3(castle_CameraInverseMatrix);' + LineEnding +
+    { world to eye: the transpose of the camera's rotation }
+    '  vec3 de = vec3(dot(r[0], dw), dot(r[1], dw), dot(r[2], dw));' + LineEnding +
+    '  de = dot(de, de) > 1e-8 ? normalize(de) : vec3(0.0);' + LineEnding +
+    '  d3_tl_lv_<Light> = vec3(dot(t, de), dot(b, de), dot(n, de));' + LineEnding +
+    '#endif' + LineEnding +
+    '}' + LineEnding;
+
 function NewSharedLightEffect(const Profile: TD3LightProfile): TEffectNode;
 var
-  Part: TEffectPartNode;
+  Part, VPart: TEffectPartNode;
 begin
   Result := TEffectNode.Create;
   Result.Language := slGLSL;
@@ -1080,7 +1151,14 @@ begin
   Part := TEffectPartNode.Create;
   Part.ShaderType := stFragment;
   Part.Contents := LightEffectCodeProfile('<Light>', Profile, True, False, FAtlasOn);
-  Result.SetParts([Part]);
+  if VertexHalfAngle then
+  begin
+    VPart := TEffectPartNode.Create;
+    VPart.ShaderType := stVertex;
+    VPart.Contents := LightVertexCode;
+    Result.SetParts([Part, VPart]);
+  end else
+    Result.SetParts([Part]);
 end;
 
 function CreateLightEffect(const Index: Integer; const M: TMatrix4;
