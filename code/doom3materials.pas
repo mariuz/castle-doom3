@@ -2204,6 +2204,14 @@ begin
   { rendered after the opaque shapes, which the screen texture shows }
   Result.AlphaMode := amBlend;
   Result.ShadowCaster := False;
+  { Doom 3 sorts a material reading _currentRender after every other
+    translucent surface (SS_POST_PROCESS) and copies the screen then: the
+    decals and reflections behind the glass show through its haze
+    (delta2a's door window, its nameplate). Env CD3_HAZE_LATE=0: the screen
+    as the opaque shapes left it, drawn in the blended shapes' order. }
+  {$if declared(ScreenTexturesLate)}
+  Result.InternalReadsScreenLate := GetEnvironmentVariable('CD3_HAZE_LATE') <> '0';
+  {$endif}
 
   Effect := TEffectNode.Create;
   Effect.Language := slGLSL;
