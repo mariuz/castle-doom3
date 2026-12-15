@@ -609,3 +609,5 @@ Sound-driven lamps checked on average: admin 7 (`light_3654`, `breakable_light_f
 `chocolate_fix78t`: a skin's material names lose their extension like Doom 3's (monorail's door skin `a_smalldoor_04`). Mean 0.699 -> 0.699, 777 of 780 under 5; monorail 21 3.3 -> 0.5, 18 2.9 -> 0.4. The views that came out worse score the same without the fix when shot again (`CD3_SKIN_EXT=1`: comm1 17 0.8 / 0.8, phobos1 2 0.6 / 0.9, deltax 6 2.8 / 3.5). Over 5: comm1 12, le_enpro1 19, le_underground2 9 (5.3).
 
 fix79t (heat haze read late, CGE change AO): mean 0.699, delta2a 12 2.3 -> 0.6 (its door window's nameplate and glass smudges). The views that came out worse (phobos3 16 and 17, erebus3 7, phobos1 8, site3 13, delta2a 11) score the same shot again with and without the change (`CD3_HAZE_LATE=0`): noise.
+
+fix80t (an entity holding the eye casts through the port's own shadow volumes): commoutside 26 2.3 -> 1.6 (the eye inside an ammo pickup shadowed the outdoor light's whole rectangle). The run's worse views (mc_underground 13, erebus3 9, phobos2 5, phobos1 17, le_hell 23) score the same shot again with `CD3_EYE_INSIDE_OWN=0`: noise.

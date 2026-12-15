@@ -86,7 +86,8 @@ type
     { counter-clockwise triangles }
     Indexes: array of Int32;
     Edges: TD3ShadowEdges;
-    constructor Create(const AGeometry: TIndexedTriangleSetNode; const AIsVolume: Boolean);
+    constructor Create(const AGeometry: TIndexedTriangleSetNode; const AIsVolume: Boolean;
+      const KeepClosed: Boolean = False);
     destructor Destroy; override;
     function Volume(const Light: TObject; const LightPosition: TVector4;
       const Transform: TMatrix4; const LightBox: TBox3D): TD3ShadowVolume;
@@ -99,9 +100,10 @@ type
     open area geometry, which never casts. }
   TD3Scene = class(TCastleScene)
   strict private
-    FOpenCasters: specialize TObjectDictionary<TX3DNode, TD3OpenCaster>;
+    FOpenCasters, FInsideCasters: specialize TObjectDictionary<TX3DNode, TD3OpenCaster>;
     procedure GeometryDestroyed(const ANode: TX3DNode);
     function OpenCaster(const Geometry: TIndexedTriangleSetNode): TD3OpenCaster;
+    function InsideCaster(const Geometry: TIndexedTriangleSetNode): TD3OpenCaster;
     procedure ClearOpenCasters;
   protected
     procedure LocalRenderShadowVolume(const Params: TRenderParams;
@@ -299,7 +301,8 @@ end;
 
 { TD3OpenCaster -------------------------------------------------------------- }
 
-constructor TD3OpenCaster.Create(const AGeometry: TIndexedTriangleSetNode; const AIsVolume: Boolean);
+constructor TD3OpenCaster.Create(const AGeometry: TIndexedTriangleSetNode; const AIsVolume: Boolean;
+  const KeepClosed: Boolean);
 var
   Coord: TCoordinateNode;
   I, Swap: Integer;
@@ -334,7 +337,7 @@ begin
   if IsVolume then
     Exit;
   Edges := D3ShadowEdges(Positions, Indexes, Open);
-  if not Open then
+  if not Open and not KeepClosed then
   begin
     { CGE draws it }
     Positions := nil;
@@ -426,6 +429,11 @@ procedure TD3Scene.ClearOpenCasters;
 var
   N: TX3DNode;
 begin
+  if FInsideCasters <> nil then
+    for N in FInsideCasters.Keys do
+      if (FOpenCasters = nil) or not FOpenCasters.ContainsKey(N) then
+        N.RemoveDestructionNotification({$ifdef FPC}@{$endif} GeometryDestroyed);
+  FreeAndNil(FInsideCasters);
   if FOpenCasters = nil then
     Exit;
   for N in FOpenCasters.Keys do
@@ -437,6 +445,8 @@ procedure TD3Scene.GeometryDestroyed(const ANode: TX3DNode);
 begin
   if FOpenCasters <> nil then
     FOpenCasters.Remove(ANode);
+  if FInsideCasters <> nil then
+    FInsideCasters.Remove(ANode);
 end;
 
 function TD3Scene.OpenCaster(const Geometry: TIndexedTriangleSetNode): TD3OpenCaster;
@@ -451,9 +461,37 @@ begin
   end;
 end;
 
+function TD3Scene.InsideCaster(const Geometry: TIndexedTriangleSetNode): TD3OpenCaster;
+begin
+  if FInsideCasters = nil then
+    FInsideCasters := specialize TObjectDictionary<TX3DNode, TD3OpenCaster>.Create([doOwnsValues]);
+  if not FInsideCasters.TryGetValue(Geometry, Result) then
+  begin
+    Result := TD3OpenCaster.Create(Geometry, False, True);
+    FInsideCasters.Add(Geometry, Result);
+    if (FOpenCasters = nil) or not FOpenCasters.ContainsKey(Geometry) then
+      Geometry.AddDestructionNotification({$ifdef FPC}@{$endif} GeometryDestroyed);
+  end;
+end;
+
+{ Doom 3's volumes of a small entity whose box holds the eye (commoutside's
+  ammo_cells_large_4 at view 26's eye): CGE's depth fail volume of such a
+  closed mesh darkened every pixel of the light's rectangle, ours (each
+  casting triangle closed by both caps) is right. Env CD3_EYE_INSIDE_OWN=0
+  off. }
+function EyeInsideOwn: Boolean;
+begin
+  Result := GetEnvironmentVariable('CD3_EYE_INSIDE_OWN') <> '0';
+end;
+
 procedure TD3Scene.LocalRenderShadowVolume(const Params: TRenderParams;
   const ShadowVolumeRenderer: TBaseShadowVolumeRenderer);
+const
+  { the eye this near to a scene's box, the box at most this big }
+  InsideMargin = 8;
+  InsideMaxSize = 256;
 var
+  EyeInside: Boolean;
   Renderer: TGLShadowVolumeRenderer;
   Shape: TShape;
   ShapeNode: TAbstractShapeNode;
@@ -471,9 +509,16 @@ begin
          Params.Transformation^.Transform) then
       Exit;
   end;
-  if not IsShadowVolume then
+  EyeInside := False;
+  if (not IsShadowVolume) and OpenMeshesCast and EyeInsideOwn then
+  begin
+    Box := LocalBoundingBox.Transform(Params.Transformation^.Transform);
+    EyeInside := (not Box.IsEmpty) and (Box.MaxSize <= InsideMaxSize) and
+      Box.Grow(InsideMargin).Contains(Params.RenderingCamera.View.Translation);
+  end;
+  if not (IsShadowVolume or EyeInside) then
     inherited LocalRenderShadowVolume(Params, ShadowVolumeRenderer);
-  if not ((IsShadowVolume or (OpenMeshesCast and D3OpenShadows)) and CastShadows and Visible and Exists) then
+  if not ((IsShadowVolume or (OpenMeshesCast and (D3OpenShadows or EyeInside))) and CastShadows and Visible and Exists) then
     Exit;
   Renderer := ShadowVolumeRenderer as TGLShadowVolumeRenderer;
   if Renderer.LightPosition.W = 0 then
@@ -498,7 +543,10 @@ begin
     if Box.IsEmpty or ((not LightBox.IsEmpty) and not Box.Collides(LightBox)) then
       Continue;
     Caster := OpenCaster(TIndexedTriangleSetNode(Shape.OriginalGeometry));
-    if not (Caster.Open or Caster.IsVolume) then
+    if EyeInside and not (Caster.Open or Caster.IsVolume) then
+      Caster := InsideCaster(TIndexedTriangleSetNode(Shape.OriginalGeometry))
+    else
+    if not (Caster.Open or Caster.IsVolume) or (EyeInside and Caster.Open and not D3OpenShadows) then
       Continue;
     Renderer.InitCaster(Box);
     if not Renderer.CasterShadowPossiblyVisible then
