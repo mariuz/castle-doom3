@@ -2420,6 +2420,18 @@ begin
   end;
 end;
 
+function SkinDeclName(const S: String): String;
+var
+  Dot: Integer;
+begin
+  Result := S;
+  if Result = '*' then
+    Exit;
+  Dot := LastDelimiter('./', Result);
+  if (Dot > 0) and (Result[Dot] = '.') then
+    SetLength(Result, Dot - 1);
+end;
+
 function TD3DeclManager.Skin(const Name: String): TD3Skin;
 var
   Key, Body, Tok, Value: String;
@@ -2447,6 +2459,15 @@ begin
       Value := Lexer.NextStr;
       if SameText(Tok, 'model') then
         Continue;
+      { idDeclSkin::Parse finds both as materials, whose names lose what
+        follows their last dot: monorail's door skin a_smalldoor_04 maps
+        "models/mapobjects/doors/smalldoor.lwo" to "....lwo" (env
+        CD3_SKIN_EXT=1 keeps the extensions) }
+      if GetEnvironmentVariable('CD3_SKIN_EXT') <> '1' then
+      begin
+        Tok := SkinDeclName(Tok);
+        Value := SkinDeclName(Value);
+      end;
       Result.Mapping.Add(LowerCase(Tok) + '=' + Value);
     end;
   finally
