@@ -129,6 +129,7 @@ type
         { soft particles: the effect's radius uniform (nil: none) }
         SoftField: TX3DField;
         SoftOn: Boolean;
+        VoidField: TSFFloat;
       end;
     var
       FDecl: TD3ParticleDecl;
@@ -254,6 +255,12 @@ var
     walls: view 9's fire half as bright). Set by each map load
     (TDoom3Map: not D3BfgLook; env CD3_BFG_SOFT_PARTICLES=1 keeps them). }
   SoftParticlesLook: Boolean = True;
+  { Additive particles over the void (where nothing was drawn): Doom 3 BFG
+    adds them over its kept frame every frame. Set by the map
+    (TDoom3Map.ParticleVoidEffect: the effect, its frames field; nil: none)
+    and the frames now (TDoom3Map.SetFogVoidFrames). }
+  ParticleVoidEffect: function(const App: TAppearanceNode): TSFFloat of object;
+  ParticleVoidFrames: Single = 1;
 
 { This CGE can give shaders the depth buffer (ScreenTexture.depth, CGE
   change AG, doom3-port): soft particles work. }
@@ -978,6 +985,8 @@ begin
     FStages[I].SoftOn := True;
     if FStages[I].SoftField <> nil then
       FStages[I].Shape.Shading := shPhong;
+    if Assigned(ParticleVoidEffect) then
+      FStages[I].VoidField := ParticleVoidEffect(App);
     Root.AddChildren(FStages[I].Shape);
   end;
   { lit particle materials need the light volumes' shader library, like
@@ -1147,6 +1156,10 @@ begin
     Exit;
   end;
   FScene.Exists := True;
+  for I := 0 to High(FStages) do
+    if (FStages[I].VoidField <> nil) and
+       not SameValue(FStages[I].VoidField.Value, ParticleVoidFrames, 0.01) then
+      FStages[I].VoidField.Send(ParticleVoidFrames);
   { console r_useSoftParticles }
   for I := 0 to High(FStages) do
     if (FStages[I].SoftField <> nil) and (FStages[I].SoftOn <> SoftParticles) then

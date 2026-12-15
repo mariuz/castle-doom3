@@ -573,6 +573,8 @@ type
     procedure FogShapeNode(Node: TX3DNode);
     procedure VoidAddShapes(const Root: TX3DNode);
     procedure VoidAddShapeNode(Node: TX3DNode);
+    function VoidAddAppearance(const App: TAppearanceNode): TSFFloat;
+    function ParticleVoidAdd(const App: TAppearanceNode): TSFFloat;
     procedure CollectBlendLights;
     { blend light L's effect, in a shape's slot (0..BlendSlots - 1: each
       slot's uniforms have their own names) }
@@ -4104,6 +4106,7 @@ begin
   for F in FVoidAddFrames do
     if not SameValue(F.Value, Frames, 0.01) then
       F.Send(Frames);
+  ParticleVoidFrames := Frames;
 end;
 
 var
@@ -4120,6 +4123,23 @@ begin
 end;
 
 procedure TDoom3Map.VoidAddShapeNode(Node: TX3DNode);
+var
+  Frames: TSFFloat;
+begin
+  Frames := VoidAddAppearance(TShapeNode(Node).Appearance);
+  if Frames <> nil then
+  begin
+    FVoidAddFrames := Concat(FVoidAddFrames, [Frames]);
+    Inc(FVoidAddCount);
+  end;
+end;
+
+function TDoom3Map.ParticleVoidAdd(const App: TAppearanceNode): TSFFloat;
+begin
+  Result := VoidAddAppearance(App);
+end;
+
+function TDoom3Map.VoidAddAppearance(const App: TAppearanceNode): TSFFloat;
 const
   Code =
     '#ifndef D3_LIGHT_VOLUME_DECLARATIONS' + LineEnding +
@@ -4143,15 +4163,12 @@ const
     '    fragment_color.rgb *= d3_void_frames;' + LineEnding +
     '}' + LineEnding;
 var
-  Shape: TShapeNode;
-  App: TAppearanceNode;
   Effect: TEffectNode;
   Part: TEffectPartNode;
   Screen: TScreenTextureNode;
   Frames: TSFFloat;
 begin
-  Shape := TShapeNode(Node);
-  App := Shape.Appearance;
+  Result := nil;
   if (App = nil) or (App.AlphaMode <> amBlend) or (App.BlendMode = nil) or
      (App.BlendMode.SrcFactor <> bsOne) or (App.BlendMode.DestFactor <> bdOne) then
     Exit;
@@ -4163,7 +4180,6 @@ begin
   Effect.AddCustomField(TSFNode.Create(Effect, True, 'd3_void_depth', [TAbstractTextureNode], Screen));
   Frames := TSFFloat.Create(Effect, True, 'd3_void_frames', 1);
   Effect.AddCustomField(Frames);
-  FVoidAddFrames := Concat(FVoidAddFrames, [Frames]);
   Part := TEffectPartNode.Create;
   Part.ShaderType := stFragment;
   Part.Contents := Code;
@@ -4171,7 +4187,7 @@ begin
   if not LightVolumes then
     Effect.FdShaderLibraries.Items.Add('castle-shader:/EyeWorldSpace.glsl');
   App.FdEffects.Add(Effect);
-  Inc(FVoidAddCount);
+  Result := Frames;
 end;
 
 procedure TDoom3Map.SetFogLightsOn(const Value: Boolean);
@@ -7267,6 +7283,16 @@ begin
   Eyeballs := EyeballSurfaceCount;
   MapParticleDeforms.Clear;
   SoftParticlesLook := (not D3BfgLook) or (GetEnvironmentVariable('CD3_BFG_SOFT_PARTICLES') = '1');
+  { additive particles over the void, like the map's additive surfaces
+    (VoidAddShapes; env CD3_VOID_ADD_PARTICLES=0 none) }
+  ParticleVoidFrames := 1;
+  if VoidAddOn < 0 then
+    VoidAddOn := Ord(GetEnvironmentVariable('CD3_VOID_ADD') <> '0');
+  if (VoidAddOn = 1) and SoftParticlesAvailable and
+     (GetEnvironmentVariable('CD3_VOID_ADD_PARTICLES') <> '0') then
+    ParticleVoidEffect := @ParticleVoidAdd
+  else
+    ParticleVoidEffect := nil;
   BuildWorld;
   LoadProfileStep('world');
   BuildCollision(Base);
