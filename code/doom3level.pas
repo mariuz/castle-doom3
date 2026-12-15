@@ -417,6 +417,10 @@ type
       each shape's own box) and the counts }
     FBlendShapeEffects: array of TEffectNode;
     FBlendEntityBox: TBox3D;
+    { the entity BlendShapes works on (FogEntity): its shapes' points are
+      in its own frame }
+    FBlendOrigin: TVector3;
+    FBlendRot: TMatrix3;
     FBlendShapeCount, FBlendEffectCount: Integer;
     { the areas each fog light's box touches: its box shows while one of
       them is visible (Doom 3 draws the lights of the visible areas) }
@@ -3329,6 +3333,8 @@ begin
   if (Length(FBlendBoxes) = 0) and (Length(FFogBoxes) = 0) then
     Exit;
   Box := EntityBox(E.Origin, E.Rotation, LocalMin, LocalMax);
+  FBlendOrigin := E.Origin;
+  FBlendRot := E.Rotation;
   if Length(FBlendBoxes) > 0 then
     BlendShapes(Root, Box);
   Fogs := BoxFogs(Box);
@@ -4014,16 +4020,27 @@ begin
   { like the fog: translucent surfaces get none }
   if Shape.Appearance.AlphaMode = amBlend then
     Exit;
-  if FBlendEntityBox.IsEmpty then
+  { the shape's own box (an entity's in the world from its frame: with the
+    whole entity's box, a large model touching more blend lights than
+    slots gave every shape the first ones, le_hell_post's exit room lava
+    without the glare light_53914 over it; env CD3_BLEND_SHAPE_BOXES=0) }
+  Box := TBox3D.Empty;
+  CoordField := Shape.Geometry.CoordField;
+  if (CoordField <> nil) and (CoordField.Value is TCoordinateNode) and
+     (FBlendEntityBox.IsEmpty or (GetEnvironmentVariable('CD3_BLEND_SHAPE_BOXES') <> '0')) then
   begin
-    CoordField := Shape.Geometry.CoordField;
-    if (CoordField = nil) or not (CoordField.Value is TCoordinateNode) then
-      Exit;
     Points := TCoordinateNode(CoordField.Value).FdPoint.Items;
-    Box := TBox3D.Empty;
     for I := 0 to Points.Count - 1 do
       Box.Include(Points.L[I]);
+    if not (Box.IsEmpty or FBlendEntityBox.IsEmpty) then
+      { CGE (x, y, z) is Doom 3 (x, -z, y) }
+      Box := EntityBox(FBlendOrigin, FBlendRot,
+        Vector3(Box.Data[0].X, -Box.Data[1].Z, Box.Data[0].Y),
+        Vector3(Box.Data[1].X, -Box.Data[0].Z, Box.Data[1].Y));
   end else
+  if FBlendEntityBox.IsEmpty then
+    Exit
+  else
     Box := FBlendEntityBox;
   if Box.IsEmpty then
     Exit;
