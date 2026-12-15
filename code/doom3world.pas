@@ -1158,6 +1158,14 @@ type
     FCameraEntity: TD3MapEntity;
     FCameraAnim: TD3CameraAnim;
     FCameraStart: Single;
+    { The game time a camera ended at, while its targets start: a camera
+      they start counts from then, not from the frame's time (a long frame
+      overshot the end and every later camera and fade came that late;
+      Doom 3 checks at every 1/60 s tic). -1 otherwise. }
+    FCameraChainTime: Single;
+    { How late the event being run is (a frame command of a long frame):
+      a fade it starts counts from its moment. }
+    FEventLate: Single;
     FCameraOffset: TVector3;
     FCameraCycles: Integer;
     { skipping a cinematic also skips the cameras started by it until then }
@@ -3191,6 +3199,7 @@ constructor TD3Game.Create(const AMap: TDoom3Map);
 begin
   inherited Create;
   FMap := AMap;
+  FCameraChainTime := -1;
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
   DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') <> '0';
@@ -3482,6 +3491,7 @@ begin
   FScriptMovers.Clear;
   FCameraEntity := nil;
   FCameraAnim := nil;
+  FCameraChainTime := -1;
   FSkipUntil := 0;
   FSkipRanOut := False;
   if FSkipping then
@@ -9518,7 +9528,8 @@ procedure TD3Game.ActivateTargets(const E: TD3MapEntity; const Delay: Single);
 var
   P: TD3PendingTargets;
 begin
-  P.Time := FTime + Max(0, Delay);
+  { a late event's delay counts from its own moment }
+  P.Time := FTime - FEventLate + Max(0, Delay);
   P.Entity := E;
   FPending.Add(P);
 end;
@@ -10170,6 +10181,18 @@ begin
   end;
 end;
 
+var
+  FEventLateOn: Integer = -1;
+
+{ Events that a long frame made late count from their own moment (env
+  CD3_EVENT_LATE=0: from the frame's time). }
+function EventLateOn: Boolean;
+begin
+  if FEventLateOn < 0 then
+    FEventLateOn := Ord(GetEnvironmentVariable('CD3_EVENT_LATE') <> '0');
+  Result := FEventLateOn = 1;
+end;
+
 procedure TD3Game.UpdateTriggers(const AFeet: TVector3);
 var
   Feet, Delta: TVector3;
@@ -10179,6 +10202,7 @@ var
   Steps: Integer;
   P: TD3PendingTargets;
   I: Integer;
+  OldLate: Single;
 begin
   { the player carried by the mover it stands on (where the view puts it
     after this update; a bigger step is a teleport) }
@@ -10280,7 +10304,16 @@ begin
       P := FPending[I];
       FPending.Delete(I);
       Inc(Steps);
-      ActivateTargetsNow(P.Entity);
+      { the frame came after the firing's moment: what it starts (a fade, a
+        delayed relay) counts from that moment, like Doom 3's tics }
+      OldLate := FEventLate;
+      if EventLateOn then
+        FEventLate := Min(0.5, Max(0, FTime - P.Time));
+      try
+        ActivateTargetsNow(P.Entity);
+      finally
+        FEventLate := OldLate;
+      end;
       I := 0; // activations may have added (or removed) items
     end else
       Inc(I);
@@ -17070,6 +17103,7 @@ procedure TD3Game.AnimatedFrameCommand(const Sender: TD3Md5Instance; const Comma
 var
   A, Found: TD3Animated;
   Cmd, Arg, Shader: String;
+  OldLate: Single;
 begin
   Found := nil;
   for A in FAnimated do
@@ -17098,8 +17132,17 @@ begin
     StartFx(Shader, EntityOriginNow(A.Model.Entity), A.Model.Entity.Rotation, A.Model.Entity);
   end else
   if Cmd = 'call' then
+  begin
     { a global script function (idGameLocal::CallFrameCommand) }
-    CallScript(Arg, A.Model.Entity.Name);
+    OldLate := FEventLate;
+    if EventLateOn then
+      FEventLate := Min(Sender.FrameCommandLate, 0.5);
+    try
+      CallScript(Arg, A.Model.Entity.Name);
+    finally
+      FEventLate := OldLate;
+    end;
+  end;
 end;
 
 procedure TD3Game.SpawnAnimated(const ME: TD3ModelEntity);
@@ -17331,6 +17374,8 @@ begin
   end;
   FCameraEntity := E;
   FCameraStart := FTime;
+  if EventLateOn and (FCameraChainTime >= 0) and (FCameraChainTime <= FTime) then
+    FCameraStart := FCameraChainTime;
   RemoveCinematicEnemies(E);
   if FCameraAnim <> nil then
     WritelnLog('Doom3World', 'Cinematic camera %s at %.2f s (%.2f s long, %d cycles)',
@@ -17380,6 +17425,8 @@ begin
 end;
 
 procedure TD3Game.UpdateCamera;
+var
+  OldLate: Single;
 begin
   if (FCameraAnim = nil) or (FTime - FCameraStart < FCameraAnim.Duration) then
     Exit;
@@ -17387,7 +17434,18 @@ begin
   if FCameraCycles > 0 then
     FCameraStart := FCameraStart + FCameraAnim.Duration
   else
-    StopCamera;
+  begin
+    FCameraChainTime := FCameraStart + FCameraAnim.Duration;
+    OldLate := FEventLate;
+    if EventLateOn then
+      FEventLate := Min(0.5, Max(0, FTime - FCameraChainTime));
+    try
+      StopCamera;
+    finally
+      FCameraChainTime := -1;
+      FEventLate := OldLate;
+    end;
+  end;
 end;
 
 procedure TD3Game.SkipCinematic;
@@ -17518,10 +17576,10 @@ procedure TD3Game.StartFade(const Target: TVector4; const Seconds: Single);
 begin
   FFadeFrom := FadeColor;
   FFadeTo := Target;
-  FFadeStart := FTime;
+  FFadeStart := FTime - FEventLate;
   FFadeTime := Max(0, Seconds);
   if not TVector4.PerfectlyEquals(FFadeFrom, FFadeTo) then
-    WritelnLog('Doom3World', 'Fade to %s in %.2f s (at %.2f s)', [FFadeTo.ToString, FFadeTime, FTime]);
+    WritelnLog('Doom3World', 'Fade to %s in %.2f s (at %.2f s)', [FFadeTo.ToString, FFadeTime, FFadeStart]);
 end;
 
 function TD3Game.FadeColor: TVector4;

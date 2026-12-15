@@ -297,6 +297,10 @@ type
     FrameCommands: TStrings;
     { Called for each frame command the playing animation passes. }
     OnFrameCommand: TD3FrameCommandEvent;
+    { While OnFrameCommand runs: how long ago (in the anim's time) the
+      command's frame came, so a long frame's commands can count from
+      their own moment (a fade one starts, Doom 3 fires them each tic). }
+    FrameCommandLate: Single;
     { The anim playing (its name in the decl, e.g. "idle2"). }
     PlayingAnim: String;
     { The entity's shader parameters (_color, shaderParmN; scripts'
@@ -2851,7 +2855,9 @@ begin
       begin
         Line := FCmdTexts[I];
         Anim := PlayingAnim;
+        FrameCommandLate := Max(0, ToTime - K / FAnim.FrameRate);
         OnFrameCommand(Self, Line);
+        FrameCommandLate := 0;
         { the command started another anim: the old loop went on with the
           list's next lines, which are not this anim's any more }
         if (Anim <> PlayingAnim) or (FCmdAnim <> Anim) then
