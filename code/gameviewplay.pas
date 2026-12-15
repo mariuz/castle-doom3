@@ -75,6 +75,9 @@ type
       (the background is the sky then). }
     FVoidHistory: TDrawableImage;
     FVoidHistoryOn, FVoidHistoryValid: Boolean;
+    { console r_singleLight: the one light left on, -1 all (kept every
+      frame, as Doom 3 BFG filters at render time: scripts turn lights on) }
+    FSingleLight: Integer;
     FVoidHistoryTime: Single;
     FRemoteTime: Single;
     { the x-ray view (xrayRenderMap windows): a viewport of the map's
@@ -928,6 +931,7 @@ end;
 procedure TViewPlay.Start;
 begin
   inherited Start;
+  FSingleLight := -1;
   FMoveSweep := GetEnvironmentVariable('CD3_MOVE_SWEEP') <> '0';
   WalkNavigation.OnMoveAllowed := @NavigationMoveAllowed;
   if StartMinimized then
@@ -6414,9 +6418,16 @@ begin
   begin
     { only one light on (Doom 3 BFG's r_singleLight takes its render
       world index; here the light's name): to compare one light's look }
-    for I := 0 to Map.LightCount - 1 do
-      Map.SetLightOn(I, I = Map.FindLight(Trim(Args)));
-    WritelnLog('Console', 'Single light: %s (%d)', [Trim(Args), Map.FindLight(Trim(Args))]);
+    { "r_singleLight" alone: all lights again }
+    if Trim(Args) = '' then
+      FSingleLight := -1
+    else
+    begin
+      FSingleLight := Map.FindLight(Trim(Args));
+      if FSingleLight < 0 then
+        FSingleLight := -2; // no such light: all off
+    end;
+    WritelnLog('Console', 'Single light: %s (%d)', [Trim(Args), FSingleLight]);
   end else
   if Cmd = 'lightsat' then
   begin
@@ -9643,6 +9654,8 @@ begin
     neck: in a doorway it can be past the door's portal) }
   ApplyViewBob;
   Map.UpdateVisibility(Camera);
+  if FSingleLight <> -1 then
+    Map.SingleLight(FSingleLight);
   RemoveViewBob;
   UpdateSky;
   UpdatePortalSky;

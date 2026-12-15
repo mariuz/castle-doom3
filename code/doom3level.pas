@@ -810,6 +810,8 @@ type
     { Switch a light on or off (like idLight::On / Off); portal visibility
       still turns it off in hidden areas. }
     procedure SetLightOn(const I: Integer; const Value: Boolean);
+    { every light but I off for this frame (console r_singleLight) }
+    procedure SingleLight(const I: Integer);
     { Show each light's color on its model. }
     procedure UpdateLightModels;
     { Dim a light to one of its Levels (0: off), like idLight's
@@ -7636,6 +7638,15 @@ begin
     ((FPortals = nil) or (not FPortalCulling) or AnyAreaVisible(FPortals, FLights[I].Areas));
   if FLights[I].Fog >= 0 then
     ApplyFog(FLights[I].Fog);
+end;
+
+procedure TDoom3Map.SingleLight(const I: Integer);
+var
+  K: Integer;
+begin
+  for K := 0 to High(FLights) do
+    if K <> I then
+      FLights[K].Node.IsOn := False;
 end;
 
 procedure TDoom3Map.SetLightParm(const I, Parm: Integer; const Value: Single);
