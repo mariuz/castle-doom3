@@ -40,6 +40,14 @@ var
   { Set by the map: a caster (and each of its triangles) outside the light's
     box casts nothing, like Doom 3's light culling. }
   D3ShadowLightBox: TD3LightBoxEvent;
+  { Set by the map: True when a caster's box (world) is wholly outside the
+    light's volume (a projected light's frustum: behind its apex too), so
+    it casts nothing for it. Doom 3 BFG makes a light's triangles outside
+    its frustum facing, out of the shadow volume (r_cullDynamicShadowTriangles):
+    erebus4's klaxon spot sits on its bulb's face and the bulb shadowed the
+    whole beam. Env CD3_CULL_OUTSIDE_CASTERS=0 off. }
+  D3ShadowCasterOutside: function (const LightNode: TObject; const LocalBox: TBox3D;
+    const Transform: TMatrix4): Boolean of object;
 
 type
   TD3ShadowEdge = record
@@ -454,6 +462,15 @@ var
   Volume: TD3ShadowVolume;
   LightBox, Box: TBox3D;
 begin
+  if (not IsShadowVolume) and Assigned(D3ShadowCasterOutside) and
+     ((ShadowVolumeRenderer as TGLShadowVolumeRenderer).CurrentLight <> nil) then
+  begin
+    Box := LocalBoundingBox;
+    if (not Box.IsEmpty) and
+       D3ShadowCasterOutside((ShadowVolumeRenderer as TGLShadowVolumeRenderer).CurrentLight, Box,
+         Params.Transformation^.Transform) then
+      Exit;
+  end;
   if not IsShadowVolume then
     inherited LocalRenderShadowVolume(Params, ShadowVolumeRenderer);
   if not ((IsShadowVolume or (OpenMeshesCast and D3OpenShadows)) and CastShadows and Visible and Exists) then

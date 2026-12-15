@@ -507,6 +507,8 @@ type
     procedure BuildWorld;
     procedure BuildCollision(const Base: String);
     function ShadowLightBox(const LightNode: TObject; out Box: TBox3D): Boolean;
+    function ShadowCasterOutside(const LightNode: TObject; const Box: TBox3D;
+      const Placement: TMatrix4): Boolean;
     procedure BuildShadowCasters(const WorldModel: TD3CollisionModel);
     procedure BuildLights(const Root: TX3DRootNode);
     procedure BuildBrushEntities;
@@ -1204,6 +1206,8 @@ begin
   FPrelightShadows := True;
   FPrelitLights := TList.Create;
   D3ShadowLightBox := @ShadowLightBox;
+  if GetEnvironmentVariable('CD3_CULL_OUTSIDE_CASTERS') <> '0' then
+    D3ShadowCasterOutside := @ShadowCasterOutside;
   FShadowLight := -1;
   { 1 until 2026-12-09 (then a second light cost Mars City 1 34 -> 8 FPS);
     since CGE change AC (lights only reach the shapes their box touches, a
@@ -1236,6 +1240,8 @@ begin
   FreeAndNil(FPrelitLights);
   if TMethod(D3ShadowLightBox).Data = Pointer(Self) then
     D3ShadowLightBox := nil;
+  if TMethod(D3ShadowCasterOutside).Data = Pointer(Self) then
+    D3ShadowCasterOutside := nil;
   FreeAndNil(FBrushes);
   FreeAndNil(FReferencedNames);
   FreeAndNil(FGuiSurfaces);
@@ -5241,6 +5247,51 @@ begin
   try
     Result := Sun.Field('shadowCascades') <> nil;
   finally FreeAndNil(Sun) end;
+end;
+
+{ Whether a caster's box (its local one, placed by Placement: a tilted
+  bulb's world box reaches past its light) is wholly outside a shadow light's volume: its 8
+  corners in the light's coordinates (LightTexCoord's matrix: s w, t w, the
+  falloff, w) all out by one plane, like Doom 3 BFG's TriangleCulled. The
+  apex plane keeps half a unit: a box touching the apex (a bulb with the
+  light on its face) is behind it. }
+function TDoom3Map.ShadowCasterOutside(const LightNode: TObject; const Box: TBox3D;
+  const Placement: TMatrix4): Boolean;
+var
+  I, C, Plane: Integer;
+  M: TMatrix4;
+  P: TVector4;
+  WGrad: Single;
+  Inside: array [0..6] of Boolean;
+  Corner: TVector3;
+begin
+  Result := False;
+  for I in FShadowLights do
+    if (I <= High(FLights)) and (FLights[I].Node = LightNode) then
+    begin
+      if FLights[I].Fog >= 0 then
+        Exit;
+      M := FLights[I].Matrix;
+      WGrad := Vector3(M.Data[0, 3], M.Data[1, 3], M.Data[2, 3]).Length;
+      for Plane := 0 to 6 do
+        Inside[Plane] := False;
+      for C := 0 to 7 do
+      begin
+        Corner := Vector3(Box.Data[C and 1].X, Box.Data[(C shr 1) and 1].Y, Box.Data[(C shr 2) and 1].Z);
+        P := M * Vector4(Placement.MultPoint(Corner), 1);
+        if P.X > 0 then Inside[0] := True;
+        if P.X < P.W then Inside[1] := True;
+        if P.Y > 0 then Inside[2] := True;
+        if P.Y < P.W then Inside[3] := True;
+        if P.Z > 0 then Inside[4] := True;
+        if P.Z < 1 then Inside[5] := True;
+        if (WGrad < 1e-9) or (P.W > 0.5 * WGrad) then Inside[6] := True;
+      end;
+      for Plane := 0 to 6 do
+        if not Inside[Plane] then
+          Exit(True);
+      Exit;
+    end;
 end;
 
 function TDoom3Map.ShadowLightBox(const LightNode: TObject; out Box: TBox3D): Boolean;

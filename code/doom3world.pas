@@ -463,6 +463,9 @@ type
     JointModel: TD3ModelEntity;
     Joint: String;
     Oriented: Boolean;
+    { the func_rotating turning Child, its spin in the child's own frame
+      (set when the bindings are sorted) }
+    SpinMover: TD3Mover;
   end;
 
   { An entity moved by script events (idMover's move, moveTo, rotateOnce,
@@ -18365,9 +18368,24 @@ begin
   end;
 end;
 
+var
+  BoundSpinKnown: Boolean = False;
+  BoundSpinValue: Boolean;
+
+function BoundSpin: Boolean;
+begin
+  if not BoundSpinKnown then
+  begin
+    BoundSpinKnown := True;
+    BoundSpinValue := GetEnvironmentVariable('CD3_BOUND_SPIN') <> '0';
+  end;
+  Result := BoundSpinValue;
+end;
+
 procedure TD3Game.UpdateBindings;
 var
   Bnd, P: TD3Binding;
+  Mv: TD3Mover;
   I, K: Integer;
   M: TMatrix4;
   T, Scale: TVector3;
@@ -18398,11 +18416,28 @@ begin
         Dec(K);
       end;
     end;
+    { a bound func_rotating spins in its master's frame (Doom 3's
+      idRotating: erebus4's klaxon bulb on its tilted origin swept its
+      spotlight's cone; the binding set its rotation every frame and the
+      spin was lost). Env CD3_BOUND_SPIN=0 off. }
+    for Bnd in FBindings do
+    begin
+      Bnd.SpinMover := nil;
+      if BoundSpin then
+        for Mv in FMovers do
+          if (Mv.Kind = mkRotating) and (Mv.Brush <> nil) and (Mv.Brush.Scene = Bnd.Child) then
+          begin
+            Bnd.SpinMover := Mv;
+            Break;
+          end;
+    end;
     FBindingsSorted := True;
   end;
   for Bnd in FBindings do
   begin
     M := BindingParentMatrix(Bnd) * Bnd.ChildInParent;
+    if Bnd.SpinMover <> nil then
+      M := M * RotationMatrixRad(DegToRad(Bnd.SpinMover.Angle), Bnd.SpinMover.RotAxis);
     { most parents don't move: don't touch their children's scenes }
     if TMatrix4.Equals(M, Bnd.Child.Transform, 0.01) then
       Continue;
