@@ -5878,7 +5878,7 @@ var
   TI: Integer;
   NewLights: TD3IntArray;
   Same: Boolean;
-  Samples: array [0..14] of TVector3;
+  Samples: array [0..24] of TVector3;
   SampleCount: Integer;
 
   { How much light I matters in the view: its greatest strength at the eye
@@ -5896,17 +5896,22 @@ var
   const
     Sides: array [0..4] of array [0..1] of Single =
       ((0, 0), (-0.6, -0.35), (0.6, -0.35), (-0.6, 0.35), (0.6, 0.35));
-    Distances: array [0..2] of Single = (64, 160, 320);
+    Distances: array [0..4] of Single = (64, 160, 320, 600, 1000);
   var
     Side: TVector3;
-    Q, D: Integer;
+    Q, D, DistanceCount: Integer;
   begin
     SampleCount := 0;
     if not FGuiViewKnown then
       Exit;
+    { env CD3_FAR_SHADOW_SAMPLES=0: up to 320 ahead (phobos3's view 9: its
+      walls 900 away are lit by lights that cast nothing then) }
+    DistanceCount := Length(Distances);
+    if GetEnvironmentVariable('CD3_FAR_SHADOW_SAMPLES') = '0' then
+      DistanceCount := 3;
     Side := TVector3.CrossProduct(FGuiViewDir, FGuiViewUp);
     for Q := 0 to High(Sides) do
-      for D := 0 to High(Distances) do
+      for D := 0 to DistanceCount - 1 do
       begin
         Samples[SampleCount] := P + (FGuiViewDir + Side * Sides[Q][0] + FGuiViewUp * Sides[Q][1]) * Distances[D];
         Inc(SampleCount);
