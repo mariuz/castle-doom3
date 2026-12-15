@@ -2904,6 +2904,12 @@ begin
   Result.Material := Mat;
   SetupStage(Result, M.StageColorExpr, bmAdd, M.Diffuse2TexOps, nil, Parms);
   ApplyBlendMode(Result, bmAdd, -1);
+  { shadowed light by light like the first set (CGE change AN: added in
+    each shadow light's pass, where that light isn't in shadow, not drawn
+    with every light after the shadows); env CD3_LAYER2_SHADOWS=0 off }
+  {$if declared(ShadowVolumesAdditiveReceivers)}
+  Result.InternalAdditiveReceiver := GetEnvironmentVariable('CD3_LAYER2_SHADOWS') <> '0';
+  {$endif}
   StageDepthMode(Result, 0, M);
   ApplyDeformEffects(Result, M, Parms);
 end;
