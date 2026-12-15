@@ -1573,6 +1573,7 @@ var
   Eye: TD3Md5Eyeball;
   EyeIndexes: TInt32List;
   M: TD3Material;
+  GlassKind: TD3SpecialShape;
   Extra: TShapeNode;
   Extras: array of TShapeNode;
 begin
@@ -1612,7 +1613,8 @@ begin
       MaterialName := SkinDecl.Remap(MaterialName);
     { a GUI surface (guiSurf: the admin elevator's screen) is kept, hidden
       until SetGuiAppearance gives it the entity's GUI }
-    if (Decls.Material(MaterialName).IsInvisible and (Decls.Material(MaterialName).GuiSurf = '')) or
+    if (Decls.Material(MaterialName).IsInvisible and (Decls.Material(MaterialName).GuiSurf = '') and
+        not (Decls.Material(MaterialName).DrawAsGlass and (GetEnvironmentVariable('CD3_MD5_GLASS') <> '0'))) or
        (Length(Mesh.Tris) = 0) then
       Continue;
     FCoords[I] := TCoordinateNode.Create;
@@ -1656,6 +1658,14 @@ begin
     if Xray then
       Shape.Appearance := XrayModelAppearance(MaterialName)
     else
+    { a glass-like material (a reflection, a heat haze) like a static
+      model's: commoutside's rover windshield, rover_env's cube map, was a
+      plain tint (view 22); env CD3_MD5_GLASS=0 }
+    if Decls.Material(MaterialName).DrawAsGlass and (GetEnvironmentVariable('CD3_MD5_GLASS') <> '0') then
+    begin
+      Shape.Appearance := GlassAppearance(MaterialName, GlassKind, Parms);
+      SetupSpecialShape(Shape, GlassKind);
+    end else
       Shape.Appearance := MaterialAppearance(MaterialName, Parms);
     if Decls.Material(MaterialName).GuiSurf <> '' then
       Shape.Visible := False;
