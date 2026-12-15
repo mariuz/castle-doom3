@@ -950,11 +950,17 @@ begin
   inherited Destroy;
 end;
 
+function SkinDeclName(const S: String): String; forward;
+
 function TD3Skin.Remap(const Material: String): String;
 var
   I: Integer;
 begin
   I := Mapping.IndexOfName(LowerCase(Material));
+  { a surface's material named with an extension is the same material
+    (idDeclManager::MakeNameCanonical) }
+  if (I < 0) and (GetEnvironmentVariable('CD3_SKIN_EXT') <> '1') then
+    I := Mapping.IndexOfName(LowerCase(SkinDeclName(Material)));
   if I < 0 then
     I := Mapping.IndexOfName('*');
   if I >= 0 then
