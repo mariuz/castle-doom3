@@ -1683,10 +1683,15 @@ begin
   { the spawn spot's targets, and the play testing items when the map wasn't
     reached from the level before or a new game (Doom 3's console map
     command: the map list, --autotest, the command line); a save already
-    holds what they did }
+    holds what they did. Doom 3 BFG fires "devmap" only after its devmap
+    command, not after map (idPlayer::Spawn, serverInfo's "devmap" key):
+    on its data the items stay where they are (delta4's play testing
+    weapons float in view 2 in Chocolate DOOM-3-BFG); env CD3_DEVMAP=1
+    fires it there too, 0 never }
   if FPendingRestore = '' then
     FGame.StartSpawnSpot((FCarryInfo = '') and not NewGame and
-      (GetEnvironmentVariable('CD3_DEVMAP') <> '0'));
+      (GetEnvironmentVariable('CD3_DEVMAP') <> '0') and
+      (not ((D3Fs <> nil) and D3Fs.IsBfg) or (GetEnvironmentVariable('CD3_DEVMAP') = '1')));
   NewGame := False;
   FCarryInfo := '';
   { dhewm3 autosaves at a level's start ("AutoSave: <the map's name>"; its

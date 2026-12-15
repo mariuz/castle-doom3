@@ -10186,6 +10186,13 @@ var
 
 { Events that a long frame made late count from their own moment (env
   CD3_EVENT_LATE=0: from the frame's time). }
+function TicCeil(const T: Single): Single;
+begin
+  { the first of Doom 3's 1/60 s game tics at or after T: it notices an
+    event (a camera's end, a delayed firing) at its next tic }
+  Result := Ceil(T * 60 - 0.001) / 60;
+end;
+
 function EventLateOn: Boolean;
 begin
   if FEventLateOn < 0 then
@@ -10308,7 +10315,7 @@ begin
         delayed relay) counts from that moment, like Doom 3's tics }
       OldLate := FEventLate;
       if EventLateOn then
-        FEventLate := Min(0.5, Max(0, FTime - P.Time));
+        FEventLate := Min(0.5, Max(0, FTime - TicCeil(P.Time)));
       try
         ActivateTargetsNow(P.Entity);
       finally
@@ -17374,8 +17381,10 @@ begin
   end;
   FCameraEntity := E;
   FCameraStart := FTime;
-  if EventLateOn and (FCameraChainTime >= 0) and (FCameraChainTime <= FTime) then
-    FCameraStart := FCameraChainTime;
+  { started late (by a camera that ended in a long frame, through the
+    pending firings, or a delayed relay): from the event's moment }
+  if EventLateOn then
+    FCameraStart := FTime - FEventLate;
   RemoveCinematicEnemies(E);
   if FCameraAnim <> nil then
     WritelnLog('Doom3World', 'Cinematic camera %s at %.2f s (%.2f s long, %d cycles)',
@@ -17438,7 +17447,7 @@ begin
     FCameraChainTime := FCameraStart + FCameraAnim.Duration;
     OldLate := FEventLate;
     if EventLateOn then
-      FEventLate := Min(0.5, Max(0, FTime - FCameraChainTime));
+      FEventLate := Min(0.5, Max(0, FTime - TicCeil(FCameraChainTime)));
     try
       StopCamera;
     finally
