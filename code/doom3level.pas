@@ -426,6 +426,10 @@ type
       them is visible (Doom 3 draws the lights of the visible areas) }
     FFogAreas: array of TD3IntArray;
     FFogLightsOn: Boolean;
+    { Doom 3's fog pass after the translucent surfaces: each fog box's far
+      faces read the screen's depth late (CGE change AO) and fog the opaque
+      surface there; the surfaces get no fog of their own (CollectFogLights) }
+    FScreenFog: Boolean;
     { the names other entities' keys or the map's script name: those
       entities stay scenes of their own }
     FReferencedNames: specialize TDictionary<String, Boolean>;
@@ -1051,6 +1055,10 @@ var
     room for a few more from effects and projectiles below
     D3MaxLightsPerShape. }
   D3CrowdedLights: Integer = 20;
+  { Fog drawn over the screen after the translucent surfaces (1), in the
+    surfaces' shaders (0), or as env CD3_FOG_SCREEN says (-1); for the next
+    map loaded }
+  D3ScreenFog: Integer = -1;
 
 { The data is Doom 3 BFG's and classic mode is off. }
 function D3BfgLook: Boolean;
@@ -3247,6 +3255,20 @@ var
 begin
   if FogLightsState < 0 then
     FogLightsState := Ord(GetEnvironmentVariable('CD3_FOG_LIGHTS') <> '0');
+  { Doom 3 draws the fog pass after the translucent surfaces (2004's
+    RB_STD_DrawView, BFG's RB_DrawViewInternal): a glass filters the lit
+    surface behind it, the fog of that surface is added over it. Mixed into
+    each opaque surface, the glass drawn later darkened the fog too:
+    caverns1's door window, half of Chocolate DOOM-3-BFG's. Env
+    CD3_FOG_SCREEN=0: the fog in the surfaces' shaders. }
+  {$if declared(ScreenTexturesLate)}
+  if D3ScreenFog < 0 then
+    FScreenFog := SoftParticlesAvailable and (GetEnvironmentVariable('CD3_FOG_SCREEN') <> '0')
+  else
+    FScreenFog := SoftParticlesAvailable and (D3ScreenFog = 1);
+  {$else}
+  FScreenFog := False;
+  {$endif}
   if FogLightsState = 0 then
     Exit;
   for E in FMapFile.Entities do
@@ -3422,7 +3444,7 @@ begin
       office_fog, was darker than Chocolate DOOM-3-BFG's there. Env
       CD3_BLACK_FOG_BOX=1 draws them. }
     FFogScenes[F].Exists := (C.W > 0) and
-      (BlackFogBox or (C.X + C.Y + C.Z > 0.001));
+      (BlackFogBox or FScreenFog or (C.X + C.Y + C.Z > 0.001));
     FFogScenes[F].Translation := Box.Data[0] - FFogHomes[F].Data[0];
   end;
 end;
@@ -3445,6 +3467,8 @@ begin
     view 16, light_6779). The box's faces show it where the screen's depth
     is the far plane (env CD3_FOG_VOID=0: the plain fog over the sky). }
   Void := OnBox and SoftParticlesAvailable and (GetEnvironmentVariable('CD3_FOG_VOID') <> '0');
+  if OnBox and FScreenFog then
+    Void := True;
   if Void then
   begin
     Screen := TScreenTextureNode.Create;
@@ -3509,10 +3533,10 @@ begin
     '  float u = min(64.0 * depth, 63.5) - 0.5;' + LineEnding +
     '  return mix(d3_fog_texel(floor(u)), d3_fog_texel(floor(u) + 1.0), fract(u));' + LineEnding +
     '}' + LineEnding +
-    'float d3_fog_share(vec4 fog, float top, float up, vec3 box_min, vec3 box_max, vec3 p, float eye_y)' + LineEnding +
+    'float d3_fog_share(vec4 fog, float top, float up, vec3 box_min, vec3 box_max, vec3 p, float eye_y, float ez)' + LineEnding +
     '{' + LineEnding +
     '  if (fog.w <= 0.0 || any(lessThan(p, box_min)) || any(greaterThan(p, box_max))) return 0.0;' + LineEnding +
-    '  float depth = clamp(-castle_vertex_eye.z / fog.w, 0.0, 1.0);' + LineEnding +
+    '  float depth = clamp(-ez / fog.w, 0.0, 1.0);' + LineEnding +
     '  return d3_fog_image(depth) * d3_fog_enter(up * eye_y - top, up * p.y - top);' + LineEnding +
     '}' + LineEnding;
   for I := 0 to High(Fogs) do
@@ -3553,23 +3577,41 @@ begin
   Code := Code +
     'void PLUG_fog_apply(inout vec4 fragment_color, const vec3 normal_eye_fragment)' + LineEnding +
     '{' + LineEnding +
-    '  vec3 p = position_eye_to_world_space(castle_vertex_eye).xyz;' + LineEnding +
+    '  vec4 pe = castle_vertex_eye;' + LineEnding +
     '  float eye_y = position_eye_to_world_space(vec4(0.0, 0.0, 0.0, 1.0)).y;' + LineEnding +
     '  float a;' + LineEnding;
   if Void then
+  begin
     Code := Code +
       '  vec4 clip = castle_ProjectionMatrix * castle_vertex_eye;' + LineEnding +
-      '  bool void_here = texture2D(d3_fog_depth, clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0)).r >= 0.99999;' + LineEnding;
+      '  float screen_depth = texture2D(d3_fog_depth, clamp(clip.xy / clip.w * 0.5 + 0.5, 0.0, 1.0)).r;' + LineEnding +
+      '  bool void_here = screen_depth >= 0.99999;' + LineEnding;
+    { the opaque surface on this face's ray, when it is nearer than the
+      face: its eye space depth from the screen's, by the face's own (the
+      window depth is 1 - k / z with an infinite far plane: the shadow
+      volumes'; castle_ProjectionMatrix's near didn't fit the screen's
+      depth, 11% too far), the face's point scaled to it }
+    if OnBox and FScreenFog then
+      Code := Code +
+        '  if (!void_here && screen_depth < gl_FragCoord.z) {' + LineEnding +
+        '    pe = vec4(castle_vertex_eye.xyz * ((1.0 - gl_FragCoord.z) / max(1.0 - screen_depth, 1e-7)), 1.0);' + LineEnding +
+        '  }' + LineEnding;
+  end;
+  Code := Code +
+    '  vec3 p = position_eye_to_world_space(pe).xyz;' + LineEnding;
   for I := 0 to High(Fogs) do
   begin
     N := IntToStr(I);
     Code := Code +
       '  a = d3_fog_share(d3_fog_color_' + N + ', d3_fog_top_' + N + ', d3_fog_up_' + N + ', d3_fog_min_' + N + ', d3_fog_max_' + N +
-      ', p, eye_y);' + LineEnding;
+      ', p, eye_y, pe.z);' + LineEnding;
     if OnBox then
     begin
       if Void then
         Code := Code + '  if (void_here) a = 1.0 - pow(1.0 - min(a, 1.0), d3_fog_frames);' + LineEnding;
+      { an off fog light (black) darkens the surfaces, not the void }
+      if FScreenFog then
+        Code := Code + '  if (void_here && dot(d3_fog_color_' + N + '.rgb, vec3(1.0)) < 0.001) a = 0.0;' + LineEnding;
       Code := Code +
         '  fragment_color = vec4(d3_fog_color_' + N + '.rgb, a);' + LineEnding;
     end
@@ -3788,7 +3830,7 @@ var
   All: TD3IntArray;
   I: Integer;
 begin
-  if (Length(FFogBoxes) = 0) or (Scene.RootNode = nil) then
+  if (Length(FFogBoxes) = 0) or (Scene.RootNode = nil) or FScreenFog then
     Exit;
   SetLength(All, Length(FFogBoxes));
   for I := 0 to High(All) do
@@ -3803,7 +3845,7 @@ procedure TDoom3Map.FogShapes(const Root: TX3DNode; const Fogs: TD3IntArray; con
 var
   I: Integer;
 begin
-  if Length(Fogs) = 0 then
+  if (Length(Fogs) = 0) or FScreenFog then
     Exit;
   FFogShapeFogs := Fogs;
   FFogShapeTest := TestBoxes;
@@ -4087,7 +4129,9 @@ begin
   begin
     B := FFogBoxes[F];
     Root := TX3DRootNode.Create;
-    Root.AddChildren(FogEffect([F], True, -1));
+    { screen fog: the surface behind a face counts only in the box (Doom 3
+      fogs the triangles in it), not one in front of the box }
+    Root.AddChildren(FogEffect([F], True, Iff(FScreenFog, 8, -1)));
     Coord := TCoordinateNode.Create;
     for I := 0 to 7 do
       Coord.FdPoint.Items.Add(Vector3(
@@ -4107,6 +4151,16 @@ begin
     Shape.Geometry := Faceset;
     Shape.Appearance := TAppearanceNode.Create;
     Shape.Appearance.Material := Material;
+    {$if declared(ScreenTexturesLate)}
+    if FScreenFog then
+    begin
+      { after the blended shapes, over every surface: the effect fogs the
+        opaque one on the face's ray (the screen's depth) }
+      Shape.Appearance.InternalReadsScreenLate := True;
+      Shape.Appearance.DepthMode := TDepthModeNode.Create;
+      Shape.Appearance.DepthMode.DepthFunc := dmfAlways;
+    end;
+    {$endif}
     Root.AddChildren(Shape);
     FFogScenes[F] := TCastleScene.Create(nil);
     FFogScenes[F].SetTransient;

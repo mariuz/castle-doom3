@@ -420,7 +420,19 @@ begin
   try
     Map := TDoom3Map.Create(World);
     World.Add(Map);
+    { the fog of the screen leaves the surfaces without one }
+    D3ScreenFog := 1;
+    Check(Map.LoadMap('testmap'), 'load testmap for its screen fog');
+    Both := 0;
+    for I := 0 to Map.AreaCount - 1 do
+      CountEffects(Map.AreaScene(I));
+    {$if declared(ScreenTexturesLate)}
+    CheckEquals(0, Both, 'screen fog: no surface has a fog effect');
+    {$endif}
+    { the surfaces' own fog }
+    D3ScreenFog := 0;
     Check(Map.LoadMap('testmap'), 'load testmap for its fog lights');
+    D3ScreenFog := -1;
     Game := TD3Game.Create(Map);
     Game.Spawn;
     Fog := Map.FindLight('fog_1');
