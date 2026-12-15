@@ -1982,6 +1982,11 @@ begin
     if (Length(Surf.Indexes) < 3) or (Length(Surf.Vertexes) = 0) then
       Continue;
     M := Decls.Material(Surf.Material);
+    if SpectrumUnlit(M) then
+    begin
+      Inc(SpectrumSurfacesSkipped);
+      Continue;
+    end;
     GuiUrl := '';
     if M.GuiSurf <> '' then
     begin

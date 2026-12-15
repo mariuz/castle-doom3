@@ -54,6 +54,16 @@ const
 var
   { second interaction sets drawn since the map's load started (its log) }
   Layer2Shapes: Integer;
+  { surfaces left out by SpectrumUnlit since the map's load started }
+  SpectrumSurfacesSkipped: Integer;
+
+{ A translucent material of a spectrum whose stages are all lit (bump,
+  diffuse, specular): only lights of its spectrum light it (Doom 3 BFG's
+  R_AddSingleModel), and those are left out of the map's world, so it
+  draws nothing there (an opaque one still hides what is behind it: cpu's
+  view 10) (commoutside's pentastic1_spectrum decals, lit by the
+  room's lights before; env CD3_SPECTRUM_SURFACES=1 draws them). }
+function SpectrumUnlit(const M: TD3Material): Boolean;
 
 { The node to add to the scene for a shape whose stage has an "if"
   condition: a Switch holding it, shown while the condition holds
@@ -2702,6 +2712,13 @@ begin
   XrayScale := Scale;
   for I := 0 to XraySurfaces.Count - 1 do
     XraySurfaces[I].Scale.Send(Scale);
+end;
+
+function SpectrumUnlit(const M: TD3Material): Boolean;
+begin
+  Result := (M.Spectrum <> 0) and M.Translucent and (M.StageCount > 0) and
+    (M.StageCount = M.InteractionStageCount) and
+    (GetEnvironmentVariable('CD3_SPECTRUM_SURFACES') <> '1');
 end;
 
 function XrayModelAppearance(const MaterialName: String): TAppearanceNode;
