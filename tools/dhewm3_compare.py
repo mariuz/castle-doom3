@@ -288,6 +288,12 @@ def ours_demo(args):
         i = args.index('--times')
         with open(args[i + 1]) as f:
             times = [float(t) for t in f.read().split()]
+        # env CD3_REF_LAG: seconds taken off each reference time. Off by
+        # default: 0.0333 matched le_enpro1 19's fade (6.0 -> 0.1; Chocolate
+        # ran at 30 FPS, its fade starting on its frame) but script lights
+        # switched on at phobos2 2 were then still off (1.2 -> 7.4)
+        lag = float(os.environ.get('CD3_REF_LAG', '0'))
+        times = [t - lag for t in times]
         del args[i:i + 2]
     repeat = max(1, option(args, '--repeat', 1))
     gap = 0.3
