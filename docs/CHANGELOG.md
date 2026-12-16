@@ -8,6 +8,7 @@
 - Scripts' `sys.random` draws Doom 3's numbers, seeded the same at every map's start: random light ramps repeat from run to run (deltax).
 - Seen from outside the map, a fog box shows when only entities it touches are in view, not only the map's own surfaces (hell1).
 - Comparison runs: the frames a timed demo spends on its own steps (moving the eye, screenshots) step one tic of game time, so slow maps' views are shot on Chocolate DOOM-3-BFG's times (hell1's were up to 15 s late).
+- Hanging lamps fixed to a swaying mover turn with it: admin's swinging lamp by the elevator, and the light of its bulbs, now swing like Doom 3's.
 
 ## 0.22.0
 
