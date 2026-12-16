@@ -9082,6 +9082,20 @@ begin
     else
       Container.Fps.MaxSensibleSecondsPassed := TFramesPerSecond.DefaultMaxSensibleSecondsPassed;
   end;
+  { the steps before a WT: / WTF: (a setviewpos, W:0.1) mustn't step past
+    its time either: a slow frame there (an eye that draws every area)
+    landed mc_underground 22's shot 0.12 s late, its circling light 12
+    degrees on }
+  if (Action <> 'WT') and (Action <> 'WTF') then
+    for I := FDemoIndex + 1 to Min(FDemoIndex + 4, FDemoCommands.Count - 1) do
+    begin
+      Part := Trim(FDemoCommands[I]);
+      if IsPrefix('WT:', Part, False) or IsPrefix('WTF:', Part, False) then
+      begin
+        DemoTimeCap(StrToFloatDef(Copy(Part, Pos(':', Part) + 1, MaxInt), 0), SecondsPassed);
+        Break;
+      end;
+    end;
   if Action = 'WTF' then
   begin
     { WT, and if that time is more than 0.5 s past (a skipped cinematic
