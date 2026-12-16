@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Spline movers move along the curve's length at Doom 3's pace (idPhysics_Parametric), not its parameter: le_hell_post's boat ride matches Chocolate DOOM-3-BFG's (view 1 4.6 -> 3.7).
 - Script events: speakers' `On` / `Off` (idSound's DoSound: delta1's `ms1_speaker`), the player's `startSoundShader` / `startSound` (erebus6's cough), and light events on entities that aren't lights are ignored as Doom 3 does (delta1's holograms' `setLightParm`) instead of being logged as unsupported.
 - Monsters' script events `setDamageGroupScale(All)`, `getDamageGroupScale`, `startEmitter`, `stopEmitter`, `setSkin`, `avoidObstacles`, `setWaitState` / `getWaitState` (erebus6's hunter: shielded but for its heart, its heart's fire, its enraged skin); a hit's damage zone comes from the mesh triangle the shot hits, like Doom 3's.
 - Corpses take damage like Doom 3's: shot past -20 health by a gibbing weapon, a body gibs (env `CD3_CORPSE_GIB=0`).

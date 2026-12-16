@@ -512,6 +512,9 @@ type
     { startSpline: moving along a curve (control points, Doom 3
       coordinates) instead of a line, turning with its direction }
     Spline: array of TVector3;
+    { the curve's length at SplineSteps + 1 even parameter steps (idPhysics_
+      Parametric moves along the length: GetTimeForLength) }
+    SplineLengths: array of Single;
     SplineYaw0, SplineAngleYaw0: Single;
     { sys.waitFor waits while a move or a single rotation goes on }
     function Busy: Boolean;
@@ -19166,6 +19169,36 @@ begin
   Result := D[Degree];
 end;
 
+const
+  SplineSteps = 512;
+
+{ The parameter where the curve has gone Fraction of its length (Lengths:
+  the length at SplineSteps + 1 even parameter steps). }
+function SplineParamForLength(const Lengths: array of Single; const Fraction: Single): Single;
+var
+  Target, A: Single;
+  Lo, Hi, Mid: Integer;
+begin
+  if Length(Lengths) < 2 then
+    Exit(Fraction);
+  Target := EnsureRange(Fraction, 0, 1) * Lengths[High(Lengths)];
+  Lo := 0;
+  Hi := High(Lengths);
+  while Hi - Lo > 1 do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Lengths[Mid] < Target then
+      Lo := Mid
+    else
+      Hi := Mid;
+  end;
+  if Lengths[Hi] - Lengths[Lo] <= 0 then
+    A := 0
+  else
+    A := (Target - Lengths[Lo]) / (Lengths[Hi] - Lengths[Lo]);
+  Result := (Lo + A) / High(Lengths);
+end;
+
 { Yaw (degrees) of the curve's direction at T. }
 function SplineYaw(const P: array of TVector3; const T: Single): Single;
 var
@@ -19375,9 +19408,13 @@ begin
       F := MoveFraction(FTime - M.MoveStart, M.MoveDuration, M.AccelTime, M.DecelTime);
       if Length(M.Spline) > 0 then
       begin
-        { along the curve, turning with it from the angles it had }
-        M.Origin := SplinePoint(M.Spline, F);
-        M.Angles.Y := M.SplineAngleYaw0 + SplineYaw(M.Spline, F) - M.SplineYaw0;
+        { along the curve, turning with it from the angles it had; the
+          fraction is of the curve's length (env CD3_SPLINE_ARC=0: of its
+          parameter) }
+        if Length(M.SplineLengths) > 1 then
+          F := Min(1, SplineParamForLength(M.SplineLengths, F)) + Ord(F >= 1);
+        M.Origin := SplinePoint(M.Spline, Min(F, 1));
+        M.Angles.Y := M.SplineAngleYaw0 + SplineYaw(M.Spline, Min(F, 1)) - M.SplineYaw0;
       end else
         M.Origin := M.MoveFrom + (M.MoveTo - M.MoveFrom) * F;
       if F >= 1 then
@@ -20157,6 +20194,17 @@ begin
               Dist := 0;
               for I := 1 to High(M.Spline) do
                 Dist := Dist + (M.Spline[I] - M.Spline[I - 1]).Length;
+              M.SplineLengths := nil;
+              if GetEnvironmentVariable('CD3_SPLINE_ARC') <> '0' then
+              begin
+                SetLength(M.SplineLengths, SplineSteps + 1);
+                M.SplineLengths[0] := 0;
+                for I := 1 to SplineSteps do
+                  M.SplineLengths[I] := M.SplineLengths[I - 1] +
+                    (SplinePoint(M.Spline, I / SplineSteps) - SplinePoint(M.Spline, (I - 1) / SplineSteps)).Length;
+                { a speed is along the curve's own length }
+                Dist := M.SplineLengths[SplineSteps];
+              end;
               M.MoveStart := FTime;
               if M.MoveSpeed > 0 then
                 M.MoveDuration := Dist / M.MoveSpeed
