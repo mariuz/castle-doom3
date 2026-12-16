@@ -7378,8 +7378,22 @@ begin
     if (Best < 0) or (Mon.JointScales[I] > Mon.JointScales[Best]) then
       Best := I;
   end;
-  if not Immune or (Best < 0) or (Mon.JointScales[Best] <= 0) then
+  if not Immune or (Best < 0) then
     Exit;
+  { all of it shielded for now: the weak spot all the same (a zone's
+    joint), ready for when it opens }
+  if Mon.JointScales[Best] <= 0 then
+  begin
+    Best := -1;
+    for I := 0 to High(Mon.JointZones) do
+      if Mon.JointZones[I] <> '' then
+      begin
+        Best := I;
+        Break;
+      end;
+    if Best < 0 then
+      Exit;
+  end;
   if Mon.Model.Instance.JointPosition(Mon.Model.Instance.Model.Joints[Best].Name, P) then
     Result := Mon.Model.Instance.Scene.LocalToWorld(P);
 end;
