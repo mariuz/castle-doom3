@@ -2,12 +2,58 @@
 
 ## Unreleased
 
+## 0.22.0
+
+Much closer to Doom 3 BFG, checked against Chocolate DOOM-3-BFG at 827 views of 47 maps at the same places and game times: 822 within an image difference of 5 (680 of 720 in 0.21.0), the mean difference 0.66 (1.34 in the first timed run). Fog, heat haze and the void are drawn in Doom 3's order; lamps follow their sounds and keys as Doom 3 BFG plays them; open md5 meshes cast Doom 3's shadows from every pose; hanging lamps swing on their articulated figures. Monsters idle, land, override their animations and go dormant like Doom 3's, scripts run tic by tic in long frames, and the view turns with a ridden mover. New tools after Unreal's: a visual logger (`vislog`), actor labels (`g_debugActors`), one-view comparisons (`tools/view_check.py`), log summaries (`tools/logscan.py`) and console `r_singleLight`, `castshadows`, `pickall`, `joints`.
+
+**Rendering**
+
+- **Lights keep their highlights on Doom 3 BFG's data**: Doom 3 BFG reads a light's `nospecular` key but its renderer never uses it, so every light there has highlights; the port turned them off (le_exis2's inducer, deltax, phobos3, cpu). The 2004 look still honours the key (env `CD3_BFG_NOSPECULAR=1` on BFG data too). Comparison mean 0.710 -> 0.663.
+- **Broken lamps flicker with their break, then their buzz**: a looping sound shader with a lead-in (`light_broken_*`) plays its first file once and then loops the second, both from the sound's start, as idSoundEmitterLocal::StartSound does; the lamp followed one of the two files picked at random (delta1's wall lit at the break's loudness, view 11 6.9 -> 0.9; comm1 17 5.1 -> 0.5; env `CD3_LIGHT_LEADIN=0`).
+- **Fog is drawn after the translucent surfaces**, like Doom 3's fog pass: the fog box's far faces read the screen's depth and fog the opaque surface behind each pixel, so glass no longer darkens the fog behind it (caverns1's door window; CGE change AO, env `CD3_FOG_SCREEN=0`).
+- **Heat haze reads the screen after the other blended shapes** (Doom 3's post process sort): delta2a's door window showed its nameplate and smudges through the haze again (CGE change AO, env `CD3_HAZE_LATE=0`).
+- **The void keeps the last frame and fogs blend over it**, as Doom 3 BFG clears no color; additive glows and particles add as many frames over it as Chocolate draws; a fog box outside every area is drawn only with a surface of it in view, and one that is off draws nothing (site3 15 28.6 -> 2.0, enpro 17 20.1 -> 0.6, le_hell 31 5.0 -> 2.5).
+- **Open md5 meshes cast Doom 3's shadows from each pose's triangles** (the rover's hood no longer shadows its cabin, commoutside 22), and an entity whose box holds the eye, up to 1024 across, casts through the port's own volumes instead of a depth fail volume that darkened the whole light (delta1's reactor ring, view 18).
+- **md5 models draw all their material's stages** under their `if` conditions, their glass (reflections, heat haze: the rover's windshield) and their GUI surfaces (admin's elevator doors' lock screen and lamp).
+- **Hanging lamps swing on their articulated figures**: `idAFEntity_Generic` models bound to a mover hang by their constraints and lag behind it (mc_underground's lamp, view 7 9.4 -> 3.1); `sway` is idMover's decelerating sine with Doom 3's amplitude and phase; a light that moves loses its precomputed shadow volume like Doom 3 BFG's `lightHasMoved`; a bound `func_rotating` keeps spinning in its master's frame.
+- **Shadow lights are ranked up to 1000 units ahead** (320 before: phobos3's far walls had no shadows), and a caster wholly outside a shadow light's frustum casts nothing for it (erebus4's klaxon bulb shadowed its whole beam).
+- **Highlights are made at the vertexes**, like Doom 3 BFG's `interaction.vertex`: a lamp a few units from a large wall lights a broad highlight as there (erebus5 5 4.2 -> 1.6, commoutside 16 3.9 -> 0.1).
+- **Vertex blended rock is shadowed light by light** (CGE change AN): hell's and phobos3's second rock set was drawn after the shadows with every light.
+- **Projected lights are centered on their target** like R_SetLightProject (21 of 107 BFG projected lights moved, commoutside's fan 2.4 -> 1.2); blend lights are picked by each shape's own box (le_hell_post's exit room got its glare).
+- **Mask stages weigh the glow after them by the plain image's alpha** (hell's lava rocks glow only in their cracks; on BFG data the mask is the image's plain version); translucent surfaces of a `spectrum` without a light of it aren't drawn (commoutside's pentagrams).
+- **Static models with `noDynamicInteractions` light their back faces** (phobos1's terrain); static model surfaces that over 20 lights reach are split like area surfaces (hell1's rock lost its 25th light).
+- **Texture keywords compose in Doom 3's order** (le_hell_post's lava, view 2 7.9 -> 1.0); skin names and the material names in a skin lose their extension like Doom 3's decl names (the security zombies' red goggles; monorail's door skin).
+- **No soft particles on Doom 3 BFG's look** (it has no `softeningRadius`: site3's fire was half as bright).
+- **The near clip plane is Doom 3's `r_znear` 3**: an eye against a wall sees past it the same way.
+
+**Gameplay**
+
+- **The view turns with a ridden mover** like idPush's rotational push (le_hell_post's boat follows a spline; env `CD3_RIDE_TURNS=0`).
+- **Scripts run tic by tic in long frames**: threads waiting on a script mover and the map's threads in `sys.waitFrame` get a turn at every 1/60 s tic, and a continuous `rotate` starts at its tic (le_underground2's arm 5.3 -> 0.4; delta1's reactor rings ramp up at Doom 3's speed).
+- **Events a long frame made late count from their own moment**, rounded up to Doom 3's next tic: cameras, delayed firings and fades (le_enpro1's white fade, view 19 17.6 -> 3.5).
+- **Monsters behave like Doom 3's around dormancy**: one cut off at the start thinks its first 6 frames, a dormant model's anim clocks go on, a monster dead into its death model can still go dormant, and `overrideAnim` stops a channel's state and lets it take the other channel's anim.
+- **Walking monsters land on the floor** at their second thinking frame (monorail's commando stood 3 units up), and `playAnim` of an anim the model doesn't have leaves the channel as it was.
+- **Monsters open doors only in a frame they moved** (an idle imp beside a door no longer keeps it open: commoutside).
+- **In noclip the view stays the player's during cinematics**, their fades, scripts and sounds going on; on Doom 3 BFG data a map started directly keeps its play testing items like Doom 3 BFG's `map` command.
+- Crash fixes: `becomeSolid` and other events ran `overrideAnim`'s code; an md5 model's glass surface freed while drawn.
+
+**Tools**
+
+- **Visual logger** (Unreal's): `vislog start [file] [rate]` writes the player's, the awake monsters' and the characters' state 10 times a second as JSON lines; `python tools/vislog.py html` makes a page with top-down tracks, a time slider and the log lines of each moment; `track`, `at`, `events`.
+- **Actor labels** (Unreal's Gameplay Debugger): `g_debugActors 1|2 [range]` labels the monsters and characters, and for the one nearest the crosshair its health, state, dormancy, script state, animation and script call stack.
+- **One-view comparisons**: `python tools/view_check.py <map> <view> [--repeat 3]` shoots one Chocolate DOOM-3-BFG view at its moment and scores it, with a sheet ours / Chocolate / difference; `tools/dhewm3_compare.py delta <run A> <run B>` lists the views that got worse or better, `either` scores a run against both Chocolate runs; repeated shots score the closest and flag views that vary (flicker).
+- **Log summaries**: `python tools/logscan.py [log] [other log]` (errors, warnings, missing files, long frames, memory, kills, and what changed between two logs).
+- Console `r_singleLight <name>` (one light on, as in Doom 3 BFG), `castshadows <entity> 0|1`, `pickall [range]`, `joints <entity> [name]`, `portals`, `lightprofile`; a demo `O:` step runs several commands split by `;` in one frame, `WT:` / `WTF:` wait for a game time (and a fade), and the steps before a timed step are capped so it lands on its moment.
+
+**Also**
+
 - **In noclip the view stays the player's during cinematics**, like Doom 3 (the cinematic, its fades and scripts run on). The Chocolate DOOM-3-BFG comparison no longer skips cinematics: 702 of 720 views under 5 (709 against either run), mean difference 1.34.
 - **The void keeps the last frame**, like Doom 3 BFG (which clears no color), and fogs blend over it frame after frame, instead of the sky showing where nothing is drawn: Chocolate DOOM-3-BFG comparison 694 of 720 views under 5 (708 against either run); site3's view 15 28.6 -> 2.0, enpro's 17 20.1 -> 0.6, recycling1's 9 17.6 -> 3.1.
 - md5 models draw their materials' other stages under their `if` conditions and their GUI surfaces (admin's elevator doors: the lock screen and the green lamp, as in Doom 3 BFG).
 - **The near clip plane is Doom 3's** (`r_znear` 3, it was 2): a wall closer to the eye than that is cut away like in Doom 3, so an eye against a wall sees past it the same way (alphalabs1's Chocolate DOOM-3-BFG view 6: 5.5 -> 1.3).
 - **Monsters open doors only when they move**, like Doom 3 (an AI touches triggers only in a frame its origin changed): an idle imp beside a door no longer keeps it open (commoutside). Chocolate DOOM-3-BFG comparison: 687 of 720 views within an image difference of 5.
 - **Comparison shots at Chocolate DOOM-3-BFG's game times**, and the demo step `WTF:` (wait for a game time, and for a fade when late).
+
 ## 0.21.0
 
 Closer to Doom 3 BFG's look, checked against Chocolate DOOM-3-BFG at 720 views of 47 maps (680 within an image difference of 5): eight shadow lights, light at Doom 3's angle and only on the triangles facing it, flickering and buzzing lamps that follow their tables and sounds like Doom 3's, sky surfaces that hide what is behind them, fog lights, vertex blended rock and Doom 3 BFG's own sounds and images. The player walks, jumps and climbs ladders like Doom 3 and pushes and stands on moveables; monsters walk around each other and kick moveables out of their way; animations cross-fade; an autosave at each level's start; gamma.
