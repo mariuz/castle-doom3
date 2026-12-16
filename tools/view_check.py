@@ -127,6 +127,10 @@ def main(args):
     if vislog:
         env['CD3_VISLOG'] = os.path.abspath(out_dir)
     cmd = [os.path.join(ROOT, exe), '-basepath', local_path('BFG_BASE'), '--mute', '--minimized']
+    # env CD3_VIEW_VISIBLE=1: a visible window (the void views' kept frame is copied every frame,
+    # not only when a screenshot renders offscreen)
+    if os.environ.get('CD3_VIEW_VISIBLE') == '1':
+        cmd.remove('--minimized')
     if classic:
         cmd.append('--classic')
     cmd += ['--autotest', 'game/' + m, os.path.join(shots, 's'), '--demo', demo]
