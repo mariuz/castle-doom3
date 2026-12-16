@@ -19659,6 +19659,14 @@ begin
         EventResult := D3VectorValue(CgeToD3(PlayerFeet));
       'getName': EventResult := D3StringValue('player1');
       'getHealth': EventResult := D3FloatValue(Health);
+      { idEntity::Event_StartSoundShader on the player (erebus6's cough):
+        the sound at the eye; startSound names a key of the player's def }
+      'startSoundShader':
+        begin
+          WritelnLog('Doom3World', 'Player sound shader %s', [D3ValueToString(Args[0])]);
+          PlaySoundAt(D3ValueToString(Args[0]), FPlayerEye);
+        end;
+      'startSound': PlayerSound(D3ValueToString(Args[0]));
       { idPlayer::Event_EnableWeapon / DisableWeapon / SelectWeapon }
       'enableWeapon': FWeaponsDisabled := False;
       'disableWeapon': FWeaponsDisabled := True;
@@ -19944,6 +19952,11 @@ begin
   end else
   if (Light >= 0) and ((N = 'setShaderParm') or (N = 'setLightParm')) then
     FMap.SetLightParm(Light, Round(ArgF(0)), ArgF(1))
+  else
+  { idLight's events on another entity: Doom 3 ignores an event the class
+    doesn't respond to (idClass::ProcessEventArgPtr); delta1's holograms }
+  if (Light < 0) and ((N = 'setLightParm') or (N = 'setLightParms') or (N = 'setRadius') or
+     (N = 'setRadiusXYZ')) then
   else
 
   { idEntity::SetModel on a brush entity (a mover a script spawned) }
