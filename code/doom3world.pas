@@ -1950,6 +1950,9 @@ type
     OverrideAnims: Boolean;
     { MoverWaitTics (env CD3_MOVER_TICS=0: off) }
     MoverTics: Boolean;
+    { the map's sys.waitFrame threads get a turn per 1/60 s tic too, and
+      rotate starts at the tic (env CD3_FRAME_TICS=0: once a frame) }
+    FrameTics: Boolean;
     { walking actors land on the floor (env CD3_ACTOR_LANDS=0 off) }
     ActorLands: Boolean;
     CinematicHidesPlayer: Boolean;
@@ -3208,6 +3211,7 @@ begin
   SpawnThinkFrames := StrToIntDef(GetEnvironmentVariable('CD3_SPAWN_THINK_FRAMES'), 6);
   OverrideAnims := GetEnvironmentVariable('CD3_OVERRIDE_ANIM') <> '0';
   MoverTics := GetEnvironmentVariable('CD3_MOVER_TICS') <> '0';
+  FrameTics := MoverTics and (GetEnvironmentVariable('CD3_FRAME_TICS') <> '0');
   ActorLands := GetEnvironmentVariable('CD3_ACTOR_LANDS') <> '0';
   CinematicHidesPlayer := GetEnvironmentVariable('CD3_CINEMATIC_HIDES_PLAYER') <> '0';
   ParticlePauseTime := -1;
@@ -6346,8 +6350,12 @@ begin
     for J := 0 to FScript.ThreadCount - 1 do
     begin
       T := FScript.ThreadAt(J);
-      if (T.State = tsWaitEntity) and FScriptMovers.TryGetValue(T.WaitingFor, M) and
-         not ScriptMoverBusy(M) then
+      if ((T.State = tsWaitEntity) and FScriptMovers.TryGetValue(T.WaitingFor, M) and
+          not ScriptMoverBusy(M)) or
+         { the map's threads that wait a frame (sys.waitFrame: delta1's
+           reactor_move ramps the rings' speed over 410 tics, which took
+           twice as long at 30 FPS) }
+         (FrameTics and (T.State = tsWaitFrame) and (T.Tag = 0)) then
       begin
         SetLength(Waiting, Length(Waiting) + 1);
         Waiting[High(Waiting)] := T;
@@ -19610,9 +19618,15 @@ begin
       'rotate':
         begin
           { degrees per second around each axis, until stopped }
-          M.RotFrom := M.Angles;
+          { idMover::Event_Rotate: linear from now, the script's tic
+            (FScriptNow: delta1's reactor ramps its rings' speed a tic at
+            a time) }
+          if M.Rotating and M.RotContinuous and FrameTics then
+            M.RotFrom := M.RotFrom + M.RotSpeed * (FScriptNow - M.RotStart)
+          else
+            M.RotFrom := M.Angles;
           M.RotSpeed := Args[0].V;
-          M.RotStart := FTime;
+          M.RotStart := Iff(FrameTics, FScriptNow, FTime);
           M.Rotating := True;
           M.RotContinuous := True;
         end;
