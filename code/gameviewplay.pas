@@ -7193,7 +7193,7 @@ var
   Target, Dir, Side, NewEye, Back, Away, Close: TVector3;
   TargetName, What: String;
   Slot, MemI, I: Integer;
-  Fists: Boolean;
+  Fists, TargetCapped: Boolean;
   Feet: TVector3;
   Mon: TD3Monster;
   HuntAlive: Boolean;
@@ -7420,6 +7420,7 @@ begin
     end;
     { time since something died (the target may change back and forth) or
       the target was hurt (a boss: Sabaoth's 1750 took longer than 25 s) }
+    TargetCapped := False;
     for Mon in FGame.Monsters do
       if SameText(Mon.Model.Entity.Name, TargetName) then
       begin
@@ -7431,6 +7432,7 @@ begin
         FFightTargetHealthOf := TargetName;
         FFightTargetHealth := Mon.Health;
         FFightTargetDamage := Mon.DamageTaken;
+        TargetCapped := Mon.HasDamageCap;
       end;
     FFightOnTarget := FFightOnTarget + SecondsPassed;
     if FFightOnTarget > 25 then
@@ -7443,6 +7445,18 @@ begin
       Exit(False);
     end;
     Slot := FGame.BestFightSlot;
+    { a monster whose damage is capped until the player's hell time
+      (erebus6's berserk hunter): the artifact first, as a player does }
+    if TargetCapped and not FGame.PowerUpActive(PowerupHelltime) then
+      for I := 0 to High(FGame.WeaponDefs) do
+        if FGame.HasWeapon(I) and (Pos('bloodstone', LowerCase(FGame.WeaponDefs[I])) > 0) then
+        begin
+          if FGame.IdealSlot <> I then
+            WritelnLog('GameViewPlay', 'Fight: %s takes damage only in hell time: the artifact',
+              [TargetName]);
+          Slot := I;
+          Break;
+        end;
     if (Slot >= 0) and (Slot <> FGame.IdealSlot) then
       FGame.SelectWeapon(Slot);
     Dir := Target - Camera.Translation;
