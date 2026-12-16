@@ -9417,6 +9417,7 @@ var
   Cls: String;
 begin
   Clear;
+  D3ScriptRandomReset;
   FDeadTime := 0;
   { idPlayer::Spawn: the level's "no_Weapons" (Mars City 1 before the
     player gets them) }

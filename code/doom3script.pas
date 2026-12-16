@@ -305,10 +305,38 @@ function D3FloatToStr(const F: Single): String;
 { vec * idAngles(Angles).ToMat3 (sys.rotateVector) }
 function D3RotateVector(const V, Angles: TVector3): TVector3;
 
+{ sys.random's numbers: Doom 3's idRandom (seed = 69069 * seed + 1, 15
+  bits), seeded with 0 at every map's start like gameLocal.random, so a
+  map's script draws the same numbers in every run (env CD3_SCRIPT_RANDOM=0:
+  Pascal's Random) }
+procedure D3ScriptRandomReset;
+function D3ScriptRandomFloat: Single;
+
 implementation
 
 uses
   Math, TypInfo, CastleLog, Doom3Files;
+
+var
+  ScriptRandSeed: Cardinal = 0;
+  ScriptRandOn: Integer = -1;
+
+procedure D3ScriptRandomReset;
+begin
+  ScriptRandSeed := 0;
+end;
+
+function D3ScriptRandomFloat: Single;
+begin
+  if ScriptRandOn < 0 then
+    ScriptRandOn := Ord(GetEnvironmentVariable('CD3_SCRIPT_RANDOM') <> '0');
+  if ScriptRandOn = 0 then
+    Exit(Random);
+  {$push}{$Q-}{$R-}
+  ScriptRandSeed := 69069 * ScriptRandSeed + 1;
+  {$pop}
+  Result := (ScriptRandSeed and $7FFF) / ($7FFF + 1);
+end;
 
 { vec * idAngles(Angles).ToMat3 (pitch yaw roll, degrees): vec.x times the
   forward row plus vec.y times the left row plus vec.z times the up row }
@@ -3216,7 +3244,7 @@ begin
     R := D3FloatValue(60)
   else
   if N = 'random' then
-    R := D3FloatValue(Random * D3ValueToFloat(Args[0]))
+    R := D3FloatValue(D3ScriptRandomFloat * D3ValueToFloat(Args[0]))
   else
   if N = 'sin' then
     R := D3FloatValue(Sin(DegToRad(D3ValueToFloat(Args[0]))))
