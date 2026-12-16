@@ -65,9 +65,12 @@ def demo_for(cfg, times, views, repeat, gap, extra):
         cmd += ['--times', times]
     steps = subprocess.check_output(cmd, text=True).strip().split(',')
     # the steps before the first view, then one block per view
-    head, blocks, block = [], [], None
+    # the first view's step also has the cfg's setup commands (god;noclip;...)
+    head, blocks, block, setup = [], [], None, ''
     for s in steps:
-        if s.startswith('O:setviewpos'):
+        if s.startswith('O:') and 'setviewpos' in s:
+            setup = setup or s[2:s.index('setviewpos')]
+            s = 'O:' + s[s.index('setviewpos'):]
             block = [s]
             blocks.append(block)
         elif block is None:
@@ -86,6 +89,10 @@ def demo_for(cfg, times, views, repeat, gap, extra):
         elif not times:
             # waits only: the views after come at the same time
             out += [s for s in b if s != 'S']
+    for i, s in enumerate(out):
+        if s.startswith('O:setviewpos'):
+            out[i] = 'O:' + setup + s[2:]
+            break
     out.append('Q')
     return ','.join(out), len(blocks)
 
