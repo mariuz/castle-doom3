@@ -9740,6 +9740,11 @@ var
   I, J, K: Integer;
   DamageDef, Def: TStringList;
 begin
+  { idGameLocal::InhibitEntitySpawn: not there at this skill (le_enpro2's
+    trigger_once_23 is "not_easy" and "not_medium"; env
+    CD3_TRIGGER_SKILL=0 spawns them all) }
+  if TDoom3Map.EntityInhibited(E) and (GetEnvironmentVariable('CD3_TRIGGER_SKILL') <> '0') then
+    Exit;
   { the volume: the entity's collision model (brush triggers), placed at
     its origin and rotated }
   if FMap.Collision = nil then

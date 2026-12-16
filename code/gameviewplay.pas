@@ -7696,6 +7696,9 @@ const
   RideHoldMax = 30;
   WalkWatchMax = 300;
 var
+  FacingT: TD3Trigger;
+  FacingMark: Integer;
+  FacingDone: Boolean;
   Step, SegLen, Ahead, Yaw, D: Single;
   P, Q, Dir, OldDir: TVector3;
   Seg: Integer;
@@ -7961,6 +7964,26 @@ begin
     end;
     if Step = 0 then
       WalkStuck(SecondsPassed);
+  end;
+  { a facing trigger ahead (trigger_facing, "facing" 1): look along its
+    angle on the way in, as a player there would (le_enpro2's imp closet) }
+  { (the next few marks: the first that can fire; one still waiting for
+    an activation, "triggerFirst", can't) }
+  FacingDone := False;
+  for FacingMark := FRouteNextMark to Min(FRouteNextMark + 3, High(FRouteMarks)) do
+  begin
+    if FacingDone or (FRouteMarks[FacingMark] > High(FRoute)) or
+       (PointsDistance(CgeToD3(Camera.Translation), FRoute[FRouteMarks[FacingMark]]) >= 400) then
+      Break;
+    for FacingT in FGame.Triggers do
+      if FacingT.Facing and not FacingT.Disabled and not FacingT.WaitingForActivation and
+         SameText(FacingT.Entity.Name, FRouteMarkNames[FacingMark]) then
+      begin
+        FViewHoldPoint := Camera.Translation + D3ToCge(FacingT.FacingDir) * 500;
+        FViewHoldUntil := FViewClock + 1.5;
+        FacingDone := True;
+        Break;
+      end;
   end;
   while (Step > 0) and (FRouteSeg < High(FRoute)) do
   begin
