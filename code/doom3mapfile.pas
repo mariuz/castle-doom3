@@ -29,6 +29,8 @@ type
     procedure SetValue(const Key, Value: String);
     function Value(const Key: String; const Default: String = ''): String;
     function HasKey(const Key: String): Boolean;
+    { all its pairs, "key" "value" each (the console's keys) }
+    function PairsText: String;
     function FloatValue(const Key: String; const Default: Single = 0): Single;
     function IntValue(const Key: String; const Default: Integer = 0): Integer;
     function BoolValue(const Key: String; const Default: Boolean = False): Boolean;
@@ -215,6 +217,15 @@ begin
     Result := FPairs.ValueFromIndex[I]
   else
     Result := Default;
+end;
+
+function TD3MapEntity.PairsText: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to FPairs.Count - 1 do
+    Result := Result + Format('"%s" "%s" ', [FPairs.Names[I], FPairs.ValueFromIndex[I]]);
 end;
 
 function TD3MapEntity.HasKey(const Key: String): Boolean;

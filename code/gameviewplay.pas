@@ -5988,6 +5988,16 @@ begin
         Console.Print('Cannot load GUI ' + Args);
     finally FreeAndNil(Gui) end;
   end else
+  if Cmd = 'keys' then
+  begin
+    { keys <entity>: the map entity's key / value pairs }
+    if FGame.FindEntity(Trim(Args)) = nil then
+      S := 'no entity ' + Trim(Args)
+    else
+      S := Trim(Args) + ': ' + FGame.FindEntity(Trim(Args)).PairsText;
+    Console.Print('Keys: ' + S);
+    WritelnLog('Keys', S);
+  end else
   if Cmd = 'ent' then
   begin
     { a built entity (brush entity or static model): scene state }
