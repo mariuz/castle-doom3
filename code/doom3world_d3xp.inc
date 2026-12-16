@@ -556,6 +556,7 @@ var
   GS: TD3GuiSurface;
   ME: TD3ModelEntity;
   Proj: TD3Projectile;
+  Sp: TD3Speaker;
   Light, I: Integer;
   V, Dir, Normal: TVector3;
   Dist, Len: Single;
@@ -814,6 +815,26 @@ begin
             FTriggers[I].Disabled := N = 'Off';
             Result := True;
           end;
+        { idSound's On / Off (DoSound): starts or stops the speaker's sound;
+          delta1's ms1_speaker }
+        for Sp in FSpeakers do
+          if Sp.Entity = E then
+          begin
+            Result := True;
+            if N = 'Off' then
+            begin
+              Sp.On := False;
+              Sp.Source.Sound := nil;
+            end else
+            if Sp.Looping then
+            begin
+              Sp.On := True;
+              Sp.Source.Sound := Sp.Sound;
+            end else
+              Sp.Source.Play(Sp.Sound);
+          end;
+        if (not Result) and (E.ClassName_ = 'speaker') then
+          Result := True;
         if not Result then
           Unsupported(Format('event "%s" on %s (%s)', [N, E.Name, E.ClassName_]));
       end;
@@ -846,6 +867,10 @@ begin
     'setShaderParm':
       E.SetValue('shaderParm' + IntToStr(Round(ArgF(0))), Format('%g', [ArgF(1)], DefaultFormatSettings));
     'setShaderParms', 'setColor':
+      ;
+    { idLight's events on another entity: Doom 3 ignores an event its class
+      doesn't respond to (idClass::ProcessEventArgPtr): delta1's holograms }
+    'setLightParm', 'setLightParms', 'setRadius', 'setRadiusXYZ':
       ;
     'startSoundShader', 'startSound':
       begin

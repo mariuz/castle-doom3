@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Script events: speakers' `On` / `Off` (idSound's DoSound: delta1's `ms1_speaker`), the player's `startSoundShader` / `startSound` (erebus6's cough), and light events on entities that aren't lights are ignored as Doom 3 does (delta1's holograms' `setLightParm`) instead of being logged as unsupported.
 - Monsters' script events `setDamageGroupScale(All)`, `getDamageGroupScale`, `startEmitter`, `stopEmitter`, `setSkin`, `avoidObstacles`, `setWaitState` / `getWaitState` (erebus6's hunter: shielded but for its heart, its heart's fire, its enraged skin); a hit's damage zone comes from the mesh triangle the shot hits, like Doom 3's.
 - Corpses take damage like Doom 3's: shot past -20 health by a gibbing weapon, a body gibs (env `CD3_CORPSE_GIB=0`).
 - Articulated figures' cone and pyramid limits are full widths, half each way like Doom 3; a hanging figure's cone holds its whole chain, its joints' friction keeps it near rigid: mc_underground's swinging lamp swings about 30 degrees each way with its mover instead of hanging still (view 7 3.2 -> 1.2).
