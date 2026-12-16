@@ -1081,6 +1081,8 @@ uses
   CastleRenderOptions, CastleTimeUtils, CastleShapes, Doom3Roq,
   Doom3Files, Doom3Images, Doom3Particles;
 
+function LightKeyNoSpecular(const E: TD3MapEntity): Boolean; forward;
+
 var
   { env CD3_LIGHT_TIME_OFFSET=old: light shaders' time minus shaderParm4,
     and no new offset when a light comes on }
@@ -2429,7 +2431,7 @@ begin
         Point.Radius := LightRadius.Length + LightCenter.Length + 1;
       end;
       SetLightVolume(Point, FSharedLightEffects, N, LightMatrix, Profile,
-        E.BoolValue('nospecular'), True);
+        LightKeyNoSpecular(E), True);
       Node := Point;
     end else
     if Projected then
@@ -2514,7 +2516,7 @@ begin
     FLights[N].Tint := ProjectionTint(ProjectionImage);
     FLights[N].NoShadows := E.BoolValue('noshadows') or
       ((Shader <> nil) and Shader.NoShadows);
-    FLights[N].NoSpecular := E.BoolValue('nospecular');
+    FLights[N].NoSpecular := LightKeyNoSpecular(E);
     FLights[N].ProjectionImage := ProjectionImage;
     FLights[N].Tile := TVector4.Zero;
     FLights[N].FalloffImage := FalloffImage;
@@ -4283,6 +4285,16 @@ end;
 function D3BfgLook: Boolean;
 begin
   Result := (D3Fs <> nil) and D3Fs.IsBfg and not D3ClassicMode;
+end;
+
+{ A light's "nospecular" key: Doom 3 BFG reads it into renderLight_t but its
+  renderer never uses it (its lights all have highlights): only with the
+  2004 look (le_exis2's light_54143 lit the inducer's rings without them,
+  view 2; env CD3_BFG_NOSPECULAR=1 honours it on BFG data too) }
+function LightKeyNoSpecular(const E: TD3MapEntity): Boolean;
+begin
+  Result := E.BoolValue('nospecular') and
+    not (D3BfgLook and (GetEnvironmentVariable('CD3_BFG_NOSPECULAR') <> '1'));
 end;
 
 class function TDoom3Map.DataLightScale: Single;
