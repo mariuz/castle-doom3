@@ -366,6 +366,17 @@ begin
       V := FromBind(BodyJoint[B1], V);
       P := AddPinned(V);
       FBodyPoints[B1] := Concat(FBodyPoints[B1], [P]);
+      { a fixed one holds the whole body in the master's frame, not only
+        its anchor: admin's env_swinglight_long_wbulbs_fixed (bone1 fixed
+        to "world") hung straight down from its swaying mover's pivot and
+        its bulbs' lights never moved, where Doom 3's tilt 20 degrees with
+        it (view 1's elevator doors, lit by tim_light_3216; env
+        CD3_HANGING_FIXED=0 the anchor only) }
+      if (C.Kind = acFixed) and (GetEnvironmentVariable('CD3_HANGING_FIXED') <> '0') then
+      begin
+        FInvMass[FBodyCenter[B1]] := 0;
+        FPinned := Concat(FPinned, [FBodyCenter[B1]]);
+      end;
       if C.LimitAngle > 0 then
       begin
         Up := AddPinned(V + Vector3(0, 0, 16));
