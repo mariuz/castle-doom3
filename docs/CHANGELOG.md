@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.23.0
+
+Gameplay closer to Doom 3: the Lost Mission plays through with nothing left unsupported, Resurrection of Evil's berserk hunter can be beaten, and hanging lamps, spline movers, gibs and moveables follow Doom 3's rules. Against Chocolate DOOM-3-BFG at 720 timed views of 47 maps (the same places and game times), 716 are within an image difference of 5 and all 720 within 5 of one of its two runs; the mean difference is 0.63 (0.66 in 0.22.0).
+
+- Shots hit a monster's drawn mesh where it sticks out of its collision cylinder (the hunter's heart; env `CD3_MESH_HITS=0`), and the fight bot raises the artifact's hell time against a monster that only takes damage then: erebus6's berserk hunter dies in about two minutes.
+- Comparison runs start Chocolate DOOM-3-BFG with `in_mouse 0` and dhewm3 with `in_nograb 1`: neither grabs the mouse.
 - The Lost Mission's last unsupported pieces: `trigger_facing` (fires only while the player looks within its `angleLimit`, idTrigger_Multi::CheckFacing: le_enpro1's two imp ambushes never came), `func_shoot_projectile` (le_enpro2's and le_underground2's plasma shooters), `setShader` on map lights (le_underground2's strobing lamps) and activating a `func_mover` (shown, like idMover).
 - Spline movers move along the curve's length at Doom 3's pace (idPhysics_Parametric), not its parameter: le_hell_post's boat ride matches Chocolate DOOM-3-BFG's (view 1 4.6 -> 3.7).
 - Script events: speakers' `On` / `Off` (idSound's DoSound: delta1's `ms1_speaker`), the player's `startSoundShader` / `startSound` (erebus6's cough), and light events on entities that aren't lights are ignored as Doom 3 does (delta1's holograms' `setLightParm`) instead of being logged as unsupported.
