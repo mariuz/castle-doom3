@@ -337,9 +337,13 @@ def ours_demo(args):
     # god and noclip after the first wait, like the cfg's (monorail's
     # cinematic leaves the player on trigger_once_41, which fades back in:
     # noclip touches no triggers)
-    steps = ['WT:%.1f' % start, 'O:god', 'O:notarget', 'O:noclip', 'O:ui_showGun 0', 'O:g_showHud 0']
+    # ...and in one frame with the first setviewpos, like the cfg's lines:
+    # the frame before the eye moves is the one kept under the void
+    # (erebus1's view 1, out of the map: the opening cinematic's last frame)
+    steps = ['WT:%.1f' % start]
+    setup = 'god;notarget;noclip;ui_showGun 0;g_showHud 0;'
     for k, (x, y, z, yaw) in enumerate(views):
-        steps.append('O:setviewpos %.1f %.1f %.1f %.0f' % (x, y, z, yaw))
+        steps.append('O:%ssetviewpos %.1f %.1f %.1f %.0f' % (setup if k == 0 else '', x, y, z, yaw))
         if k < len(times):
             # a few frames at the place first, even when that time is past;
             # late (after a skipped cinematic), also until a fade is over

@@ -245,6 +245,9 @@ type
       and the eye in its local space: RideEnd moves the player with it }
     FRide: TCastleTransform;
     FRideLocal, FRideEye: TVector3;
+    { the mover's x axis, flat, when the ride's frame began (its turn turns
+      the view: idPush's rotational push) }
+    FRideAxis: TVector3;
     FRideLogged: Boolean;
     { seconds the walk still waits after the mover under the feet moved
       (le_hell_post: the boat over the lava, the route goes off its side) }
@@ -699,6 +702,7 @@ type
     procedure VisLogStop;
     procedure VisLogUpdate;
     procedure CopyVoidHistory;
+    procedure RideTurnView;
   strict private
     { Doom 3 BFG's g_viewNodalX, g_viewNodalZ: how far the eye is ahead of
       and over the neck the view turns around }
@@ -748,6 +752,7 @@ function D3GetCurrentThread: PtrUInt; stdcall; external 'kernel32' name 'GetCurr
 {$endif}
 
 function GameWindowMinimized: Boolean; forward;
+function SaveScreenOffscreen(const Container: TCastleContainer): TRGBImage; forward;
 function VoidFrameRate: Single; forward;
 
 var
@@ -5277,7 +5282,25 @@ begin
   if Cmd = 'setviewpos' then
   begin
     P := ParseVector3(Args, CgeToD3(Camera.Translation));
+    { the frame before the jump, for the void: a window draws every frame,
+      a minimized one only its screenshots (erebus1's view 1, an eye out
+      of the map over the opening cinematic's last frame in Chocolate
+      DOOM-3-BFG; env CD3_VOID_MINIMIZED=0 off), when no screenshot left
+      one yet: later ones keep the last shot's frame, its fog frames
+      counted from there (a late setviewpos counted from 0.1 s before
+      the shot: phobos3's view 16, all fog over the void, 0.8 -> 11.0) }
+    if FVoidHistoryOn and (not FVoidHistoryValid) and GameWindowMinimized and
+       (GetEnvironmentVariable('CD3_VOID_MINIMIZED') <> '0') then
+      SaveScreenOffscreen(Container).Free;
     PlaceCamera(D3ToCge(P), StrToFloatDef(Copy(Args, LastDelimiter(' ', Args) + 1, MaxInt), CameraYaw));
+    { it moves the player: during a cinematic the view goes back there,
+      not to the eye kept at the cinematic's start (a cfg's noclip and
+      setviewpos in one frame) }
+    if FInCinematic then
+    begin
+      FPlayerEye := Camera.Translation;
+      FPlayerDir := Camera.Direction;
+    end;
   end else
   if Cmd = 'r_useportals' then
   begin
@@ -9022,7 +9045,7 @@ end;
 
 procedure TViewPlay.RunDemoStep(const SecondsPassed: Single);
 var
-  Cmd, Action, Param: String;
+  Cmd, Action, Param, Part: String;
   P, I: Integer;
   Parts: TStringArray;
   Mon: TD3Monster;
@@ -9207,9 +9230,15 @@ begin
     end;
   end else
   if Action = 'O' then
-    HandleConsoleCommand(LowerCase(Trim(Copy(Param, 1, Pos(' ', Param + ' ') - 1))),
-      Trim(Copy(Param, Pos(' ', Param + ' ') + 1, MaxInt)))
-  else
+  begin
+    { "O:god;noclip;setviewpos ..." runs them in one frame, like a
+      console script's line (Chocolate DOOM-3-BFG's cfgs: the frame
+      before the eye moves is the one kept under the void) }
+    for Part in Param.Split([';']) do
+      if Trim(Part) <> '' then
+        HandleConsoleCommand(LowerCase(Trim(Copy(Trim(Part), 1, Pos(' ', Trim(Part) + ' ') - 1))),
+          Trim(Copy(Trim(Part), Pos(' ', Trim(Part) + ' ') + 1, MaxInt)));
+  end else
   if Action = 'L' then
     LoadLevel(Param)
   else
@@ -9349,6 +9378,8 @@ begin
   begin
     FRideEye := Camera.Translation;
     FRideLocal := FRide.WorldToLocal(FRideEye);
+    FRideAxis := FRide.LocalToWorldDirection(Vector3(1, 0, 0));
+    FRideAxis.Y := 0;
   end;
   FGame.SetPlayerRide(FRide, FRideLocal, FRideEye);
 end;
@@ -9377,6 +9408,7 @@ begin
     Exit;
   end;
   Camera.Translation := Camera.Translation + Delta;
+  RideTurnView;
   FGame.PlayerCarried(Delta);
   if FRide <> FRideHeldOn then
   begin
@@ -9394,6 +9426,30 @@ begin
     WritelnLog('GameViewPlay', 'Player rides a mover (%s) at %s', [FRide.Name, CgeToD3(FRideEye).ToString]);
   end;
   FRide := nil;
+end;
+
+{ idPush::TryRotatePushEntity: an actor standing on a turning pusher turns
+  its view by the pusher's yaw (le_hell_post's boat follows a spline: the
+  view stayed looking at the cave wall; env CD3_RIDE_TURNS=0 off) }
+procedure TViewPlay.RideTurnView;
+var
+  NewAxis, Dir, Up: TVector3;
+  Angle: Single;
+begin
+  if GetEnvironmentVariable('CD3_RIDE_TURNS') = '0' then
+    Exit;
+  NewAxis := FRide.LocalToWorldDirection(Vector3(1, 0, 0));
+  NewAxis.Y := 0;
+  if (FRideAxis.Length < 0.01) or (NewAxis.Length < 0.01) then
+    Exit;
+  { from the old axis to the new around +Y (up) }
+  Angle := ArcTan2(TVector3.CrossProduct(FRideAxis, NewAxis).Y,
+    TVector3.DotProduct(FRideAxis, NewAxis));
+  if Abs(Angle) < 1e-6 then
+    Exit;
+  Dir := RotatePointAroundAxisRad(Angle, Camera.Direction, Vector3(0, 1, 0));
+  Up := RotatePointAroundAxisRad(Angle, Camera.Up, Vector3(0, 1, 0));
+  Camera.SetWorldView(Camera.Translation, Dir, Up);
 end;
 
 procedure TViewPlay.RouteAfterRide;
