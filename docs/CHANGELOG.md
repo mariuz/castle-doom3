@@ -7,6 +7,7 @@
 - Cinematic cameras end on the tic Doom 3 BFG's integer millisecond clock gives: le_enpro1's white fade after its exit cameras, 6.0 -> 3.2.
 - Scripts' `sys.random` draws Doom 3's numbers, seeded the same at every map's start: random light ramps repeat from run to run (deltax).
 - Seen from outside the map, a fog box shows when only entities it touches are in view, not only the map's own surfaces (hell1).
+- Comparison runs: the frames a timed demo spends on its own steps (moving the eye, screenshots) step one tic of game time, so slow maps' views are shot on Chocolate DOOM-3-BFG's times (hell1's were up to 15 s late).
 
 ## 0.22.0
 
