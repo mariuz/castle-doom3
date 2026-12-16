@@ -329,6 +329,8 @@ type
     { a demo WT: / WTF: capped the next frame's step so the game's clock
       lands on its time (DemoTimeCap) }
     FDemoStepCapped: Boolean;
+    { 0 not looked at yet, 1 the demo has no WT: / WTF: steps, 2 it has }
+    FDemoTimed: Integer;
     FRecordFrames: Integer;
     FBobSavedPos, FBobSavedDir, FBobSavedUp: TVector3;
     FPlayerEye, FPlayerDir: TVector3;
@@ -9104,6 +9106,30 @@ begin
       Container.Fps.MaxSensibleSecondsPassed := 1 / FRecordFps
     else
       Container.Fps.MaxSensibleSecondsPassed := TFramesPerSecond.DefaultMaxSensibleSecondsPassed;
+  end;
+  { in a timed demo (WT: / WTF: steps: the comparisons with Chocolate
+    DOOM-3-BFG) the frame after a console command or a screenshot steps
+    one 1/60 s tic, like the reference's setviewpos and screenshot frames:
+    at 2 to 4 FPS each of them stepped 0.25 to 0.5 s, a view of 3 shots
+    took 1.5 s of game time against the reference's 1, and hell1's views
+    were shot 9 to 15 s late from run to run (view 25 0.9 or 33.2). Env
+    CD3_DEMO_HARNESS_CAP=0: off }
+  if FDemoTimed = 0 then
+  begin
+    FDemoTimed := 1;
+    for I := 0 to FDemoCommands.Count - 1 do
+      if IsPrefix('WT:', Trim(FDemoCommands[I]), False) or IsPrefix('WTF:', Trim(FDemoCommands[I]), False) then
+      begin
+        FDemoTimed := 2;
+        Break;
+      end;
+    if GetEnvironmentVariable('CD3_DEMO_HARNESS_CAP') = '0' then
+      FDemoTimed := 1;
+  end;
+  if (FDemoTimed = 2) and ((Action = 'O') or (Action = 'S')) and not FGame.Skipping then
+  begin
+    Container.Fps.MaxSensibleSecondsPassed := 1 / 60;
+    FDemoStepCapped := True;
   end;
   { the steps before a WT: / WTF: (a setviewpos, W:0.1) mustn't step past
     its time either: a slow frame there (an eye that draws every area)
