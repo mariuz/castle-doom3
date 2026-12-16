@@ -54,6 +54,8 @@ type
     FDemoHeld: array of TKey;
     FShots: Integer;
     FQuitting: Boolean;
+    { an autotest of a map that doesn't exist: quitting with exit code 2 }
+    FNoMapQuit: Boolean;
     { environment probes (r_envProbes): one EnvironmentLight per area,
       baked from the map; nil until baked for the current map }
     FEnvProbes: TCastleScene;
@@ -1038,7 +1040,25 @@ begin
     LoadGame(StartSave);
     StartSave := '';
   end else
-    LoadLevel(ViewPlay.MapName);
+  begin
+    { no such map (a mistyped --autotest name): nothing to play; an
+      autotest stops with an error, else the bundled test level (it went
+      on without a map and crashed) }
+    if not TDoom3Map.MapExists(MapName) then
+    begin
+      WritelnWarning('GameViewPlay', 'No map "%s" to start', [MapName]);
+      if AutoTestPrefix <> '' then
+      begin
+        WritelnLog('AutoTest', 'Stopped: no map "%s"', [MapName]);
+        ExitCode := 2;
+        FNoMapQuit := True;
+        Application.Terminate;
+      end else
+        MapName := 'testmap';
+    end;
+    if not FNoMapQuit then
+      LoadLevel(MapName);
+  end;
   ApplySettings;
   { the menu's brightness, over everything the view shows }
   InsertFront(TBrightnessOverlay.Create(FreeAtStop));
@@ -9522,6 +9542,11 @@ var
 begin
   HangWatchBeat;
   inherited Update(SecondsPassed, HandleInput);
+  if FNoMapQuit then
+  begin
+    Application.Terminate;
+    Exit;
+  end;
   if FGame = nil then
     Exit;
   if (FVisLog <> nil) or (GetEnvironmentVariable('CD3_VISLOG') <> '') then

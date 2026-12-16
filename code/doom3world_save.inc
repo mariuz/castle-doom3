@@ -1020,6 +1020,9 @@ var
 
 begin
   Result := False;
+  { a saved game's moveables are where it left them }
+  for I := 0 to FMoveables.Count - 1 do
+    FMoveables[I].DropPending := False;
   L := TStringList.Create;
   try
     L.Text := Text;
