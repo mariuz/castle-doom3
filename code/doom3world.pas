@@ -7382,9 +7382,14 @@ begin
     Mon.StateTime := 0;
     WritelnLog('Doom3World', 'Killed %s (%s, %s; %s)', [Mon.Model.Entity.Name, Mon.Model.Entity.ClassName_,
       DamageDefName, DormancyInfo(Mon.Model)]);
-    { idAFEntity_Gibbable: gibbed by a gibbing def, or by taking it past
-      -20, when the monster can be ("gib") }
-    Gib := (Info.Gib or (Mon.Health < -20)) and
+    { idActor::Damage: gibbed when taken past -20 by a gibbing def ("gib"
+      on the damage def and the monster both); every pistol and fist kill
+      of a zombie gibbed it (env CD3_GIB_RULE=old: either) }
+    if GetEnvironmentVariable('CD3_GIB_RULE') = 'old' then
+      Gib := Info.Gib or (Mon.Health < -20)
+    else
+      Gib := Info.Gib and (Mon.Health < -20);
+    Gib := Gib and
       Mon.Model.Entity.BoolValue('gib', (Mon.Model.EntityDef <> nil) and
         (StrToIntDef(Mon.Model.EntityDef.Values['gib'], 0) <> 0));
     if Gib then

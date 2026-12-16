@@ -10730,10 +10730,12 @@ begin
         { a light's color, a projectile in flight, a monster's body, god }
         Map.SetLightParm(Map.FindLight('light_1'), 0, 0.25);
         Game.SpawnProjectile('projectile_test', 'blob_1', D3ToCge(Vector3(-100, -100, 60)), D3ToCge(Vector3(0, 1, 0)));
-        { a plain kill (blob_1 has 80 health; past -20 it gibs) and a gib }
-        Game.DamageMonster(Game.Monsters[0], 90, '', Vector3(1, 0, 0));
-        Check(not Game.Monsters[0].Gibbed, 'a plain kill doesn''t gib');
-        Game.DamageMonster(Game.Monsters[1], 1000, '', Vector3(1, 0, 0));
+        { a plain kill (blob_1 has 80 health) and a gib: past -20 by a
+          gibbing damage def, like idActor::Damage; a gibbing def that only
+          kills doesn't gib, nor does a big hit of a def without "gib" }
+        Game.DamageMonster(Game.Monsters[0], 90, 'damage_test_gib', Vector3(1, 0, 0));
+        Check(not Game.Monsters[0].Gibbed, 'a plain kill doesn''t gib, even by a gibbing def');
+        Game.DamageMonster(Game.Monsters[1], 1000, 'damage_test_gib', Vector3(1, 0, 0));
         Check(Game.Monsters[1].Gibbed, 'a big hit gibs');
         Game.God := True;
         Game.Update(0.05, D3ToCge(Vector3(330, 0, 0)) + Vector3(0, PlayerEyeHeight, 0));
