@@ -894,6 +894,9 @@ type
     Brush: TD3BrushEntity;
     Velocity: TVector3;
     AtRest, WasBound: Boolean;
+    { idPhysics_RigidBody's dropToFloor: put on the floor at the first
+      update (not "nodrop", not after a load) }
+    DropPending: Boolean;
     Bounce, MinDamageVelocity, MaxDamageVelocity: Single;
     DamageDef: String;
     { damage on (not with damageWhenActive until enabled); DamageUntil > 0
@@ -1721,6 +1724,7 @@ type
     function PlayerViewAxis: TMatrix3;
     procedure UpdateMoveables(const SecondsPassed: Single);
     procedure UpdateMoveablesStep(const SecondsPassed: Single);
+    procedure DropMoveablesToFloor;
     { moveables' spin: turn it by Rot (Doom 3 world, an axis times radians)
       about its center; settle it onto its nearest face }
     procedure TurnMoveable(const M: TD3Moveable; const Rot: TVector3);
@@ -5274,6 +5278,8 @@ begin
   M := TD3Moveable.Create;
   M.Brush := B;
   M.AtRest := True;
+  M.DropPending := not E.BoolValue('nodrop') and
+    (GetEnvironmentVariable('CD3_MOVEABLE_DROP') <> '0');
   M.Bounce := EnsureRange(E.FloatValue('bouncyness', 0.6), 0, 1);
   M.DamageDef := E.Value('def_damage');
   M.CanDamage := not E.BoolValue('damageWhenActive');
@@ -7855,13 +7861,154 @@ const
   MaxStep = 1 / 60;
 var
   Steps, I: Integer;
+  M: TD3Moveable;
 begin
+  for M in FMoveables do
+    if M.DropPending then
+    begin
+      DropMoveablesToFloor;
+      Break;
+    end;
   { in steps of at most 1/60 s, like UpdateBrass: with long frames one
     step's gravity bent a throw under the player }
   Steps := Max(1, Ceil(SecondsPassed / MaxStep));
   for I := 1 to Steps do
     UpdateMoveablesStep(SecondsPassed / Steps);
   UpdateMoveableStanding;
+end;
+
+function TransformSegmentCollision(const T: TCastleTransform; const A, B: TVector3): Boolean; forward;
+
+procedure TD3Game.DropMoveablesToFloor;
+const
+  { idPhysics_RigidBody::DropToFloorAndRest's sweep each frame }
+  Reach = 128;
+  MaxPasses = 40;
+var
+  M, O: TD3Moveable;
+  Center, HalfW, Offset, OC, OH: TVector3;
+  HitDist, CornerDist, Gap, Down, Lo, Hi, Mid: Single;
+  Corner, Pass, Moved, Dropped, Step: Integer;
+  WasPickable, Any: Boolean;
+  B: TD3BrushEntity;
+  Column: TBox3D;
+  Top: TVector3;
+begin
+  { Doom 3 sweeps each body's clip model down 128 a frame, in the entities'
+    order, until it touches something (the world or another body): then it
+    rests there, even when what it touches drops away later. Here every
+    frame's sweep at once, pass by pass. }
+  Dropped := 0;
+  for Pass := 1 to MaxPasses do
+  begin
+    Any := False;
+    for M in FMoveables do
+    begin
+      if not M.DropPending then
+        Continue;
+      if M.Brush.Hidden or (M.Brush.Scene = nil) or (FindBinding(M.Brush.Scene) <> nil) then
+      begin
+        M.DropPending := False;
+        Continue;
+      end;
+      Center := M.Center;
+      HalfW := M.WorldHalfSize;
+      HitDist := MaxSingle;
+      WasPickable := M.Brush.Scene.Pickable;
+      M.Brush.Scene.Pickable := False;
+      try
+        for Corner := 0 to 4 do
+        begin
+          Offset := TVector3.Zero;
+          if Corner > 0 then
+          begin
+            Offset.X := HalfW.X * 0.9 * (1 - 2 * ((Corner - 1) and 1));
+            Offset.Y := HalfW.Y * 0.9 * (1 - 2 * ((Corner - 1) shr 1));
+          end;
+          if MapRay(D3ToCge(Center + Offset), D3ToCge(Vector3(0, 0, -1)),
+               Reach + HalfW.Z + 1, CornerDist) and (CornerDist < HitDist) then
+            HitDist := CornerDist;
+        end;
+      finally
+        M.Brush.Scene.Pickable := WasPickable;
+      end;
+      { clip only brush entities (a shelf's full_clip brushes): not
+        pickable, they collide; how far, by halving }
+      Column := TBox3D.Empty;
+      Column.Include(D3ToCge(Center + Vector3(-HalfW.X, -HalfW.Y, HalfW.Z)));
+      Column.Include(D3ToCge(Center + Vector3(HalfW.X, HalfW.Y, -HalfW.Z - Reach)));
+      for B in FMap.Brushes do
+      begin
+        if (B.Scene = nil) or B.Hidden or B.Scene.Pickable or not B.Scene.Collides or
+           (B = M.Brush) or not B.Scene.Exists or not Column.Collision(B.Scene.WorldBoundingBox) then
+          Continue;
+        for Corner := 0 to 4 do
+        begin
+          Offset := TVector3.Zero;
+          if Corner > 0 then
+          begin
+            Offset.X := HalfW.X * 0.9 * (1 - 2 * ((Corner - 1) and 1));
+            Offset.Y := HalfW.Y * 0.9 * (1 - 2 * ((Corner - 1) shr 1));
+          end;
+          Top := Center + Offset;
+          Hi := Min(HitDist, Reach + HalfW.Z + 1);
+          if not TransformSegmentCollision(B.Scene, D3ToCge(Top), D3ToCge(Top - Vector3(0, 0, Hi))) then
+            Continue;
+          Lo := 0;
+          for Step := 1 to 12 do
+          begin
+            Mid := (Lo + Hi) / 2;
+            if TransformSegmentCollision(B.Scene, D3ToCge(Top), D3ToCge(Top - Vector3(0, 0, Mid))) then
+              Hi := Mid
+            else
+              Lo := Mid;
+          end;
+          HitDist := Min(HitDist, Lo);
+        end;
+      end;
+      for O in FMoveables do
+      begin
+        if (O = M) or O.Brush.Hidden or (O.Brush.Scene = nil) then
+          Continue;
+        OC := O.Center;
+        OH := O.WorldHalfSize;
+        if (Abs(OC.X - Center.X) >= OH.X + HalfW.X - 0.5) or
+           (Abs(OC.Y - Center.Y) >= OH.Y + HalfW.Y - 0.5) then
+          Continue;
+        Gap := (Center.Z - OC.Z) - (HalfW.Z + OH.Z);
+        if (Gap < -2) or (Gap > Reach) then
+          Continue;
+        HitDist := Min(HitDist, Max(0, Gap) + HalfW.Z);
+      end;
+      Down := Min(Reach, HitDist - HalfW.Z);
+      if Down <= 0.25 then
+      begin
+        { touching (or in) something: at rest where it is }
+        M.DropPending := False;
+        Continue;
+      end;
+      Center.Z := Center.Z - Down;
+      M.Brush.Scene.Translation := D3ToCge(Center - M.Turned(M.CenterOffset));
+      Any := True;
+      if Down < Reach then
+      begin
+        M.DropPending := False;
+        Inc(Dropped);
+      end;
+    end;
+    if not Any then
+      Break;
+  end;
+  Moved := 0;
+  for M in FMoveables do
+    if M.DropPending then
+    begin
+      { nothing under it within the passes: it falls }
+      M.DropPending := False;
+      M.AtRest := False;
+      Inc(Moved);
+    end;
+  WritelnLog('Doom3World', 'Moveables dropped to the floor: %d (%d left falling)', [Dropped, Moved]);
 end;
 
 function TD3Game.StoodMoveableTop(out Top: Single): Boolean;

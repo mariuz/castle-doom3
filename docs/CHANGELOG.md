@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Moveables drop to the floor at the start like Doom 3's rigid bodies (onto the world, other moveables and shelves' clip brushes): cpuboss 4 2.4 -> 0.7.
+- An autotest of a map that doesn't exist stops with exit code 2 instead of crashing.
+
 ## 0.22.0
 
 Much closer to Doom 3 BFG, checked against Chocolate DOOM-3-BFG at 827 views of 47 maps at the same places and game times: 822 within an image difference of 5 (680 of 720 in 0.21.0), the mean difference 0.66 (1.34 in the first timed run). Fog, heat haze and the void are drawn in Doom 3's order; lamps follow their sounds and keys as Doom 3 BFG plays them; open md5 meshes cast Doom 3's shadows from every pose; hanging lamps swing on their articulated figures. Monsters idle, land, override their animations and go dormant like Doom 3's, scripts run tic by tic in long frames, and the view turns with a ridden mover. New tools after Unreal's: a visual logger (`vislog`), actor labels (`g_debugActors`), one-view comparisons (`tools/view_check.py`), log summaries (`tools/logscan.py`) and console `r_singleLight`, `castshadows`, `pickall`, `joints`.
