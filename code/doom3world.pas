@@ -7340,8 +7340,24 @@ var
   Zone: String;
   Scale: Single;
 begin
-  if (Mon.State = msDead) or Mon.NoDamage then
+  if Mon.NoDamage then
     Exit;
+  if Mon.State = msDead then
+  begin
+    { idActor::Damage goes on for a corpse: its health keeps falling, and
+      past -20 a gibbing damage def gibs it (a shotgun blast or a rocket
+      at a body; env CD3_CORPSE_GIB=0: corpses take no damage) }
+    if Mon.Gibbed or not Mon.Model.Holder.Exists or
+       (GetEnvironmentVariable('CD3_CORPSE_GIB') = '0') then
+      Exit;
+    Info := DamageInfo(DamageDefName, Amount);
+    Mon.Health := Max(-999, Mon.Health - Amount);
+    if Info.Gib and (Mon.Health < -20) and
+       Mon.Model.Entity.BoolValue('gib', (Mon.Model.EntityDef <> nil) and
+         (StrToIntDef(Mon.Model.EntityDef.Values['gib'], 0) <> 0)) then
+      GibMonster(Mon, Direction, DamageDefName);
+    Exit;
+  end;
   Info := DamageInfo(DamageDefName, Amount);
   { idPlayer::DamageFeedback multiplies the player's damage by
     PowerUpModifier( BERSERK ), which reads as SPEED: 1.7 with berserk }
