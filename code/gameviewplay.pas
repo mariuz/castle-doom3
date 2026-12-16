@@ -3873,8 +3873,11 @@ begin
   begin
     if WasOn then
     begin
-      { off the top, still climbing: over the edge }
-      if Forward and not Grounded and (Bot or (CgeToD3(Camera.Direction).Z > -0.2)) then
+      { off the top, still climbing: over the edge (also when a long frame's
+        climb and walk already put the feet over the ledge: its floor is
+        above the feet; CI's 2 FPS frames climb 50 units at once) }
+      if Forward and ((not Grounded) or (Dist < FGame.EyeHeight - 1)) and
+         (Bot or (CgeToD3(Camera.Direction).Z > -0.2)) then
       begin
         FLadderMountTime := 0.35;
         FGame.PlayerOnLadder := True;

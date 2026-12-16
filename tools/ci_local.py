@@ -65,7 +65,7 @@ def main():
             # minimized and muted (screenshots render offscreen), unless
             # CD3_CI_VISIBLE=1
             flags = '' if os.environ.get('CD3_CI_VISIBLE') == '1' else '--mute --minimized '
-            l = ('  timeout 600 ./castle-doom3.exe %s--autotest "$map" "test_output/$name" --demo "$demo" || status=$?\n'
+            l = ('  env $runenv timeout 600 ./castle-doom3.exe %s--autotest "$map" "test_output/$name" --demo "$demo" || status=$?\n'
                  '  cp "%s" "test_output/$name.log"' % (flags, log))
         out.append(l)
     script = '\n'.join(out) + '\necho "CI autotests passed"\n'
