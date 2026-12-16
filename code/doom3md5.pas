@@ -206,6 +206,9 @@ type
       few updates: the scene and its renderer still use them until they
       have processed the change (freed at once, they crashed it later) }
     FReplacedAppearances: array of TAppearanceNode;
+    { texture coordinates a glass mesh's reflection replaced by a generator
+      (SetupSpecialShape): the tangents still read them (FTexCoords) }
+    FKeptTexCoords: array of TTextureCoordinateNode;
     FReplacedAge: Integer;
     { JOINTMOD_LOCAL: the rotation is in the joint's own frame }
     FModLocal: array of Boolean;
@@ -477,6 +480,10 @@ var
   { Size of the joint boxes relative to the box of the joint's vertexes:
     smaller than the mesh, so they stay inside it. }
   ShadowHullScale: Single = 0.6;
+  { Meshes that aren't closed cast Doom 3's way from each pose's triangles
+    (TD3Scene.OpenMeshesCast, PoseStamp) instead of joint boxes: 1, 0 the
+    joint boxes, -1 as env CD3_MD5_OPEN_CASTERS says }
+  D3Md5OpenCasters: Integer = -1;
   { a mesh's material is drawn with all its stages, each under its "if"
     condition, like static models (env CD3_MD5_STAGES=0: only the first,
     always) }
@@ -489,6 +496,13 @@ uses
   CastleLog, CastleUtils,
   Doom3Files, Doom3Bfg, Doom3Decls, Doom3MapFile, Doom3LightEffects,
   Doom3Collision;
+
+function Md5OpenCasters: Boolean;
+begin
+  if D3Md5OpenCasters < 0 then
+    D3Md5OpenCasters := Ord(GetEnvironmentVariable('CD3_MD5_OPEN_CASTERS') <> '0');
+  Result := D3Md5OpenCasters = 1;
+end;
 
 { Doom 3 stores unit quaternions as x y z, w = -sqrt(1 - x2 - y2 - z2). }
 function QuatFromXYZ(const V: TVector3): TQuaternion;
@@ -1664,6 +1678,8 @@ begin
     if Decls.Material(MaterialName).DrawAsGlass and (GetEnvironmentVariable('CD3_MD5_GLASS') <> '0') then
     begin
       Shape.Appearance := GlassAppearance(MaterialName, GlassKind, Parms);
+      TexCoord.KeepExistingBegin;
+      FKeptTexCoords := Concat(FKeptTexCoords, [TexCoord]);
       SetupSpecialShape(Shape, GlassKind);
     end else
       Shape.Appearance := MaterialAppearance(MaterialName, Parms);
@@ -1700,8 +1716,12 @@ begin
   end;
   { big meshes that aren't closed cast with joint boxes: the open shapes
     wouldn't cast at all (CGE skips them) }
+  { Doom 3's own rule casts open meshes too (TD3OpenCaster, from each
+    pose's triangles: PoseStamp): joint boxes shadowed a model's own hood
+    and cabin (commoutside's rover, view 22); env CD3_MD5_OPEN_CASTERS=0
+    the joint boxes }
   UseHulls := (not Xray) and (TriangleCount > MaxShadowCastingTriangles) and
-    not (ClosedMeshesCastShadows and AllClosed);
+    not (ClosedMeshesCastShadows and AllClosed) and not Md5OpenCasters;
   FUseHulls := UseHulls;
   if UseHulls then
   begin
@@ -1717,6 +1737,7 @@ begin
   FScene := TD3Scene.Create(nil);
   FScene.Load(Root, True);
   FScene.CastShadows := (not Xray) and ((not UseHulls) or (ShadowHullCount > 0));
+  TD3Scene(FScene).OpenMeshesCast := (not Xray) and Md5OpenCasters;
   ApplyPose;
   { prefer an idle animation, as the game does }
   if not PlayAnim('idle') then
@@ -1816,10 +1837,18 @@ begin
 end;
 
 destructor TD3Md5Instance.Destroy;
+var
+  I: Integer;
 begin
   FreeAndNil(FScene);
   { no scene uses them now }
   FreeReplacedAppearances;
+  for I := 0 to High(FKeptTexCoords) do
+  begin
+    FKeptTexCoords[I].KeepExistingEnd;
+    FKeptTexCoords[I].FreeIfUnused;
+  end;
+  FKeptTexCoords := nil;
   FAnims.Free;
   { after the nodes whose expressions read them }
   FreeAndNil(Parms);
@@ -1865,6 +1894,8 @@ begin
         FModel.SkinMeshTo(I, FMatrices, PVector3(FCoords[I].FdPoint.Items.L), SkinScale);
       FCoords[I].FdPoint.Changed;
     end;
+  if FScene is TD3Scene then
+    Inc(TD3Scene(FScene).PoseStamp);
   { the eyes' texture coordinates follow the skinned origin and focus }
   for I := 0 to High(FEyeballs) do
     if FCoords[FEyeballs[I].MeshIndex] <> nil then

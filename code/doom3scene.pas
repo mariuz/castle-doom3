@@ -86,9 +86,14 @@ type
     { counter-clockwise triangles }
     Indexes: array of Int32;
     Edges: TD3ShadowEdges;
+    { the scene's PoseStamp the positions are from }
+    Stamp: Cardinal;
     constructor Create(const AGeometry: TIndexedTriangleSetNode; const AIsVolume: Boolean;
       const KeepClosed: Boolean = False);
     destructor Destroy; override;
+    { the geometry's points again (an animated mesh: the triangles and
+      edges stay), the volumes made again }
+    procedure Refresh(const AStamp: Cardinal);
     function Volume(const Light: TObject; const LightPosition: TVector4;
       const Transform: TMatrix4; const LightBox: TBox3D): TD3ShadowVolume;
   end;
@@ -112,6 +117,9 @@ type
     { Shapes with open edges cast too (TD3OpenCaster), not only the closed
       ones CGE draws. For models that don't change their shape. }
     OpenMeshesCast: Boolean;
+    { Bumped by the owner whenever the geometry's points move (md5 poses):
+      the open casters copy them again }
+    PoseStamp: Cardinal;
     { The shapes are a light's precomputed shadow volume ("_prelight_..."):
       their triangles are drawn into the stencil buffer as they are, like
       Doom 3 does. Extruded again from the light (as a caster) most of a
@@ -356,6 +364,22 @@ var
   ScratchVertexes: TVector4List;
   UseCounter: Int64;
 
+procedure TD3OpenCaster.Refresh(const AStamp: Cardinal);
+var
+  Coord: TCoordinateNode;
+  I: Integer;
+begin
+  Stamp := AStamp;
+  if (Positions = nil) or not (Geometry.Coord is TCoordinateNode) then
+    Exit;
+  Coord := TCoordinateNode(Geometry.Coord);
+  if Coord.FdPoint.Count <> Length(Positions) then
+    Exit;
+  for I := 0 to High(Positions) do
+    Positions[I] := Coord.FdPoint.Items.L[I];
+  FVolumes.Clear;
+end;
+
 function TD3OpenCaster.Volume(const Light: TObject; const LightPosition: TVector4;
   const Transform: TMatrix4; const LightBox: TBox3D): TD3ShadowVolume;
 var
@@ -456,6 +480,7 @@ begin
   if not FOpenCasters.TryGetValue(Geometry, Result) then
   begin
     Result := TD3OpenCaster.Create(Geometry, IsShadowVolume);
+    Result.Stamp := PoseStamp;
     FOpenCasters.Add(Geometry, Result);
     Geometry.AddDestructionNotification({$ifdef FPC}@{$endif} GeometryDestroyed);
   end;
@@ -468,6 +493,7 @@ begin
   if not FInsideCasters.TryGetValue(Geometry, Result) then
   begin
     Result := TD3OpenCaster.Create(Geometry, False, True);
+    Result.Stamp := PoseStamp;
     FInsideCasters.Add(Geometry, Result);
     if (FOpenCasters = nil) or not FOpenCasters.ContainsKey(Geometry) then
       Geometry.AddDestructionNotification({$ifdef FPC}@{$endif} GeometryDestroyed);
@@ -543,6 +569,8 @@ begin
     if Box.IsEmpty or ((not LightBox.IsEmpty) and not Box.Collides(LightBox)) then
       Continue;
     Caster := OpenCaster(TIndexedTriangleSetNode(Shape.OriginalGeometry));
+    if (Caster.Stamp <> PoseStamp) and (Caster.Open or Caster.IsVolume) then
+      Caster.Refresh(PoseStamp);
     if EyeInside and not (Caster.Open or Caster.IsVolume) then
       Caster := InsideCaster(TIndexedTriangleSetNode(Shape.OriginalGeometry))
     else
