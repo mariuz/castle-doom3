@@ -264,6 +264,8 @@ type
       no steering around other monsters and moveables }
     IgnoreObstacles: Boolean;
     IgnoreObstaclesRead: Boolean;
+    { damage that got through (a damage cap may keep the health) }
+    DamageTaken: Int64;
     PainAnimName: String;
     LastHitZone: String;
     PainAnim: Boolean;
@@ -7115,31 +7117,68 @@ begin
   end;
 end;
 
+var
+  { CD3_MESH_HITS: -1 not read yet }
+  MeshHitsOn: Integer = -1;
+
 function TD3Game.RayMonster(const Origin, Dir: TVector3; const MaxDist: Single;
   out Dist: Single): TD3Monster;
 var
   Mon: TD3Monster;
-  D, ToCenter, Closest: TVector3;
-  T: Single;
+  D, ToCenter, Closest, Entrance, LocalOrigin, LocalDir, LocalHit: TVector3;
+  T, EntranceDist, Scale: Single;
+  Box: TBox3D;
+  Scene: TCastleTransform;
+  MaterialName: String;
 begin
-  { monsters as vertical cylinders }
+  { monsters as vertical cylinders (their box's size) }
   Result := nil;
   Dist := MaxDist;
   D := Dir.Normalize;
+  if MeshHitsOn < 0 then
+    MeshHitsOn := Ord(GetEnvironmentVariable('CD3_MESH_HITS') <> '0');
   for Mon in FMonsters do
   begin
     if (Mon.State = msDead) or not Mon.Model.Holder.Exists then
       Continue;
     ToCenter := Mon.Center - Origin;
     T := TVector3.DotProduct(ToCenter, D);
-    if (T <= 0) or (T >= Dist) then
-      Continue;
-    Closest := Origin + D * T;
-    if (Sqr(Closest.X - Mon.Center.X) + Sqr(Closest.Z - Mon.Center.Z) < Sqr(Mon.Radius)) and
-       (Abs(Closest.Y - Mon.Center.Y) < Mon.Height / 2) then
+    if (T > 0) and (T < Dist) then
     begin
-      Result := Mon;
-      Dist := T;
+      Closest := Origin + D * T;
+      if (Sqr(Closest.X - Mon.Center.X) + Sqr(Closest.Z - Mon.Center.Z) < Sqr(Mon.Radius)) and
+         (Abs(Closest.Y - Mon.Center.Y) < Mon.Height / 2) then
+      begin
+        Result := Mon;
+        Dist := T;
+        Continue;
+      end;
+    end;
+    { Doom 3's shots hit the combat model, the drawn mesh: parts out of the
+      box (the hunter's heart, a raised arm) are hit too; the mesh's
+      triangles where its bounding box is in the way. Env CD3_MESH_HITS=0:
+      the cylinders only }
+    if (MeshHitsOn = 0) or (Mon.Model.Instance = nil) or (Mon.Model.Instance.Scene = nil) or
+       not Mon.Model.Holder.Visible then
+      Continue;
+    Scene := Mon.Model.Instance.Scene;
+    Box := Scene.WorldBoundingBox;
+    if Box.IsEmpty or not Box.TryRayEntrance(Entrance, EntranceDist, Origin, D) or
+       (EntranceDist >= Dist) then
+      Continue;
+    LocalOrigin := Scene.WorldToLocal(Origin);
+    LocalDir := Scene.WorldToLocalDirection(D);
+    if LocalDir.IsZero then
+      Continue;
+    Scale := LocalDir.Length;
+    if Mon.Model.Instance.MaterialHit(LocalOrigin, LocalDir, Dist * Scale, MaterialName, LocalHit) then
+    begin
+      T := PointsDistance(Origin, Scene.LocalToWorld(LocalHit));
+      if T < Dist then
+      begin
+        Result := Mon;
+        Dist := T;
+      end;
     end;
   end;
 end;
@@ -7452,6 +7491,7 @@ begin
     end;
   end;
   Dec(Mon.Health, Damage);
+  Inc(Mon.DamageTaken, Max(0, Damage));
   { idActor::Damage: the health is checked against a damage cap }
   if Mon.HasDamageCap and (Mon.Health < Mon.DamageCap) then
     Mon.Health := Mon.DamageCap;

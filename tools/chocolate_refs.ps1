@@ -95,7 +95,7 @@ foreach ($Map in $Maps) {
   }
   for ($Try = 1; $Try -le 2; $Try++) {
     if (Test-Path $Shots) { Remove-Item (Join-Path $Shots "*") -Force }
-    $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath `"$SavePath`" $Look +set r_fullscreen 0 +set r_windowWidth 1600 +set r_windowHeight 900 +set r_windowX $WindowX +set r_windowY 40 +set s_volume_dB -100 +map game/$Map +exec ref_$Map.cfg"
+    $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath `"$SavePath`" $Look +set r_fullscreen 0 +set in_mouse 0 +set r_windowWidth 1600 +set r_windowHeight 900 +set r_windowX $WindowX +set r_windowY 40 +set s_volume_dB -100 +map game/$Map +exec ref_$Map.cfg"
     $P = Start-Process $Exe -ArgumentList $Arguments -WorkingDirectory $SavePath -PassThru
     if (-not $P.WaitForExit(600 * 1000)) { Stop-Process $P -Force; Write-Host "$Map : Chocolate DOOM-3-BFG timeout" }
     Remove-Item (Join-Path $Dest "*") -Force -ErrorAction SilentlyContinue

@@ -73,7 +73,7 @@ foreach ($Map in $Maps) {
     "--seconds", "$Seconds", "--frames-per-second", "$FramesPerSecond")
   if ($Dhewm3Extra) { foreach ($L in ($Dhewm3Extra -split ';')) { $CfgArgs += "--pre"; $CfgArgs += $L.Trim() } }
   & python @CfgArgs
-  $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath $SavePath +set r_fullscreen 0 +set r_mode 3 +set s_volume 0 +set g_skill 1$(if ($Game) { " +set fs_game $Game" }) +map $Map +exec census_$Name.cfg"
+  $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath $SavePath +set r_fullscreen 0 +set in_nograb 1 +set r_mode 3 +set s_volume 0 +set g_skill 1$(if ($Game) { " +set fs_game $Game" }) +map $Map +exec census_$Name.cfg"
   $P = Start-Process $Dhewm3 -ArgumentList $Arguments -WorkingDirectory (Split-Path $Dhewm3) -PassThru
   if (-not $P.WaitForExit($TimeoutSeconds * 1000)) { Stop-Process $P -Force; Write-Host "$Map : dhewm3 timeout" }
   if (-not (Test-Path $DhewmLog)) { Write-Host "$Map : no dhewm3 log"; continue }
