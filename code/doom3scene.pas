@@ -515,8 +515,8 @@ procedure TD3Scene.LocalRenderShadowVolume(const Params: TRenderParams;
 const
   { the eye this near to a scene's box, the box at most this big }
   InsideMargin = 8;
-  InsideMaxSize = 256;
 var
+  InsideMaxSize: Single;
   EyeInside: Boolean;
   Renderer: TGLShadowVolumeRenderer;
   Shape: TShape;
@@ -536,6 +536,12 @@ begin
       Exit;
   end;
   EyeInside := False;
+  { delta1's reactor ring, 900 across, with view 18's eye in its box: the
+    depth fail volume blackened half the view; not monorail's 1216 long
+    column trim xian_func_static_32 at view 4, whose own volumes left the
+    corridor lit where Chocolate's is black; env CD3_EYE_INSIDE_MAX=256 as
+    before) }
+  InsideMaxSize := StrToFloatDef(GetEnvironmentVariable('CD3_EYE_INSIDE_MAX'), 1024);
   if (not IsShadowVolume) and OpenMeshesCast and EyeInsideOwn then
   begin
     Box := LocalBoundingBox.Transform(Params.Transformation^.Transform);
