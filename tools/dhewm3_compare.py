@@ -326,8 +326,12 @@ def ours_demo(args):
         times = [start + 2.05 + k * (view_wait * 60 + 1) / 60.0 for k in range(len(views))]
     else:
         # the reference's clock (tools/chocolate_timed.ps1): its first view
-        # can come before the cfg's first wait would here
-        start = min(start, max(0.5, times[0] - 0.5))
+        # can come before the cfg's first wait would here. The demo runs a
+        # command a frame: the 7 steps up to the first view's WTF: took
+        # 0.5 s at 15 FPS, and view 1 was shot up to 1.1 s late on 15 maps
+        # (hell1's lightning flash, 0.11 s, missed); Chocolate DOOM-3-BFG's
+        # cfg puts the eye there 60 frames before its shot too
+        start = min(start, max(0.5, times[0] - 1.5))
     # cinematics run on, not skipped, like the cfg's: in noclip the view
     # stays the player's (idPlayer::CalculateRenderView), their fades show;
     # god and noclip after the first wait, like the cfg's (monorail's
