@@ -17632,18 +17632,52 @@ begin
   end;
 end;
 
+{ The tic a camera started on a tic ends on, counted like Doom 3 BFG:
+  its clock is whole milliseconds, floor(tic * 1000 / 60), and
+  idCameraAnim::GetViewParms stops at the first tic whose
+  (time - starttime) * frameRate / 1000, integers, reaches the last frame:
+  half the time a tic after the exact end (le_enpro1's exit cameras ended
+  a tic early here, its white fade 2 tics early). Env CD3_CAMERA_MS=0: the
+  exact end's next tic. }
+var
+  CameraMs: Integer = -1;
+
+function CameraEndTime(const Start, Duration: Single): Single;
+var
+  N: Int64;
+  StartMs, NeedMs: Int64;
+begin
+  if CameraMs < 0 then
+    CameraMs := Ord(GetEnvironmentVariable('CD3_CAMERA_MS') <> '0');
+  N := Round(Start * 60);
+  if (CameraMs = 0) or (Abs(N / 60 - Start) > 0.0005) then
+    Exit(TicCeil(Start + Duration));
+  StartMs := (N * 1000) div 60;
+  NeedMs := StartMs + Ceil(Duration * 1000 - 0.01);
+  N := (NeedMs * 60) div 1000;
+  while (N * 1000) div 60 < NeedMs do
+    Inc(N);
+  Result := N / 60;
+end;
+
 procedure TD3Game.UpdateCamera;
 var
-  OldLate: Single;
+  OldLate, EndTime: Single;
 begin
-  if (FCameraAnim = nil) or (FTime - FCameraStart < FCameraAnim.Duration) then
+  if FCameraAnim = nil then
+    Exit;
+  if FCameraCycles <= 1 then
+    EndTime := CameraEndTime(FCameraStart, FCameraAnim.Duration)
+  else
+    EndTime := FCameraStart + FCameraAnim.Duration;
+  if FTime < EndTime - 0.0005 then
     Exit;
   Dec(FCameraCycles);
   if FCameraCycles > 0 then
     FCameraStart := FCameraStart + FCameraAnim.Duration
   else
   begin
-    FCameraChainTime := FCameraStart + FCameraAnim.Duration;
+    FCameraChainTime := EndTime;
     OldLate := FEventLate;
     if EventLateOn then
       FEventLate := Min(0.5, Max(0, FTime - TicCeil(FCameraChainTime)));
