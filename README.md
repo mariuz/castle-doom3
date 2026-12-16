@@ -17,7 +17,7 @@ It reads Doom 3's own file formats at runtime: PK4 archives, `.proc` render geom
 
 - a **route bot** walks each map on foot (items, triggers, elevators, the level's end) and its scripted events are compared with a baseline (`docs/baselines/events_*.json`: in the latest BFG run 1671 of the 2004 game's 1680 events, 511 of Resurrection of Evil's 515, 236 of the Lost Mission's 237; no key event missed);
 - a **fighting bot** plays them mortal: it picks weapons, fights, dodges projectiles, keeps out of lava and crushers, saves and loads on death (Lost Mission, 0.14.0: 399 kills and 17 deaths over the 8 maps, le_hell and le_hell_post without a death to lava, hurt walls or stompers);
-- views are shot at the same places in **dhewm3** and **Chocolate DOOM-3-BFG** and compared (mean brightness within about 5%).
+- views are shot at the same places in **dhewm3** and **Chocolate DOOM-3-BFG** and compared: against Chocolate DOOM-3-BFG, at the same places and game times on the BFG data, 822 of 827 views of 47 maps are within an image difference of 5 (0.22.0; the rest are lamps whose sound starts at a random point in Doom 3 BFG and one fade two tics apart).
 
 Data: the free Doom 3 demo (the title menu can download it), Doom 3 / Resurrection of Evil (GOG, Steam, CD) and the Doom 3 BFG Edition, whose binary `.resources` containers are read too. Doom 3's own HUD, main menu (New Game, Load / Save Game, Options with key bindings) and PDA show when the data has them; so do BFG's Flash HUD, PDA and menus (with their settings pages) and its Bink videos.
 
@@ -168,6 +168,23 @@ Like Doom 3's developer cvars (and Unreal's light volume and collision views), c
 | | |
 |---|---|
 | ![The collision model in room A: the cyan playerclip wall and the orange monster clip strip](docs/screenshot-debug-collision.jpg) | ![Lights through the walls](docs/screenshot-debug-lights.jpg) |
+
+### Debugging gameplay and comparing views
+
+After Unreal's Gameplay Debugger, Visual Logger and screenshot tests:
+
+| Tool | What it does |
+|---|---|
+| `g_debugActors 1` | labels the awake monsters and the characters within 1024 (`2`: also dormant, asleep and dead ones): names, and for the one nearest the crosshair its health, state, dormancy, distance, script state, legs animation and the script's call stack; screenshots show them |
+| `vislog start [file] [rate]` / `vislog stop` | writes the player's, the awake monsters' and the characters' state 10 times a second of game time as JSON lines (env `CD3_VISLOG=<dir>` records every map); `python tools/vislog.py html <file.jsonl> --log <log>` makes a page with top-down tracks, a time slider and that moment's log lines; `track <file> <name>` prints one entity's changes, `at <file> <time>` everyone then, `events <file> [regex]` log lines with their game time |
+| `python tools/view_check.py <map> <view> [--repeat 3]` | shoots one Chocolate DOOM-3-BFG comparison view at its game time and scores it, with a sheet: ours, Chocolate, the difference brightened 4 times (`partcheck/view_check/`) |
+| `python tools/dhewm3_compare.py delta <run A> <run B>` | the views that got worse or better between two comparison runs; `either` scores a run against both Chocolate runs |
+| `python tools/logscan.py [log] [other log]` | sums a log up: errors, warnings, missing files by kind, the worst long frames, memory, kills; with two logs what changed |
+| `r_singleLight <name>` | leaves one map light on every frame (`none` all off, no argument all on), as Doom 3 BFG's `r_singleLight` |
+| `lightsat`, `pick [x y]`, `pickall [range]` | the lights reaching the player and how strongly; what the view's center ray (or a point of the view) hits, its textures and lights; everything along the ray |
+| `castshadows <entity> 0\|1`, `joints <entity> [name]`, `ent <name>`, `dormancy <monster>`, `portals` | one entity's shadows on or off; where a model's joints are; an entity's state; why a monster is dormant; the eye area's portals |
+
+Demo scripts (`--demo`) wait for game times (`WT:<seconds>`, `WTF:` also for a fade) and land a frame on them, and an `O:` step runs several console commands split by `;` in one frame, like a Doom 3 console script.
 
 ---
 
