@@ -75,6 +75,8 @@ type
     { a hinge's axis (model space; HasAxis false: none given) }
     Axis: TD3AFVector;
     HasAxis: Boolean;
+    { the joint's friction (0: none given) }
+    Friction: Single;
   end;
 
   TD3ArticulatedFigure = class
@@ -473,6 +475,18 @@ begin
   end;
 end;
 
+{ Cone and pyramid angles are full widths: mc_underground's swinglight
+  (coneLimit 60, its mover rolling 60 degrees) swings 30 each way in Doom 3
+  and hung still here, inside a 60 degree half angle (view 7). Env
+  CD3_AF_LIMIT_HALF=0: the whole angle each way. }
+function AFLimitHalf: Single;
+begin
+  if GetEnvironmentVariable('CD3_AF_LIMIT_HALF') = '0' then
+    Result := 1
+  else
+    Result := 0.5;
+end;
+
 function AFLimitKeys: Boolean;
 begin
   Result := GetEnvironmentVariable('CD3_AF_LIMIT_KEYS') <> '0';
@@ -509,12 +523,16 @@ begin
         only "cone" / "pyramid" were read, so no figure had its limits
         (env CD3_AF_LIMIT_KEYS=0: those only) }
       if (Key = 'cone') or ((Key = 'conelimit') and AFLimitKeys) then
-        { cone ( axis ), angle }
-        C.LimitAngle := NumberAt(Values, 1)
+        { cone ( axis ), angle: the cone's full width at its top, half of
+          it each way (idAFConstraint_ConeLimit::Setup's coneAngle * 0.5) }
+        C.LimitAngle := NumberAt(Values, 1) * AFLimitHalf
+      else
+      if Key = 'friction' then
+        C.Friction := NumberAt(Values, 0)
       else
       if (Key = 'pyramid') or ((Key = 'pyramidlimit') and AFLimitKeys) then
         { pyramid ( axis ), angle1, angle2, yaw }
-        C.LimitAngle := Max(NumberAt(Values, 1), NumberAt(Values, 2))
+        C.LimitAngle := Max(NumberAt(Values, 1), NumberAt(Values, 2)) * AFLimitHalf
       else
       if Key = 'limit' then
         { a hinge's limit: angle, width, shaft angle }

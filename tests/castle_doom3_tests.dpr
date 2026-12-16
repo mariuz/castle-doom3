@@ -6179,7 +6179,8 @@ begin
   Joints := B.JointList(Model.Joints);
   CheckEquals(1, Length(Joints), 'the torso moves the body joint (not origin, the root)');
   CheckEquals(Ord(acBallAndSocket), Ord(AF.Constraints[0].Kind), 'the neck: ball and socket');
-  CheckNear(40, AF.Constraints[0].LimitAngle, 'its cone');
+  { (the cone's 40 is its full width: 20 each way) }
+  CheckNear(20, AF.Constraints[0].LimitAngle, 'its cone');
   CheckEquals(Ord(acUniversal), Ord(AF.Constraints[1].Kind), 'a shoulder: universal');
   CheckEquals(Ord(avJoint), Ord(AF.Constraints[1].Anchor.Kind), 'positioned at joint( arm_l )');
   P := AF.Constraints[1].Anchor.Evaluate(Model.Joints, Ok);
@@ -6199,7 +6200,7 @@ begin
     CheckEquals('*Hips -*Chest', AF.Bodies[0].ContainedJoints, 'contained joints');
     CheckEquals('bone', AF.Bodies[1].ModelKind, 'a bone model');
     CheckNear(3, AF.Bodies[1].Radius, 'a bone''s radius: half its width');
-    CheckNear(60, AF.Constraints[0].LimitAngle, 'a pyramid: its larger angle');
+    CheckNear(30, AF.Constraints[0].LimitAngle, 'a pyramid: its larger angle (half of its width)');
     CheckEquals(Ord(acFixed), Ord(AF.Constraints[1].Kind), 'fixed');
     CheckEquals(Ord(acSpring), Ord(AF.Constraints[2].Kind), 'spring');
     Check(AF.Constraints[2].HasAnchor and (AF.Constraints[2].Anchor.Point.Z = 3), 'a spring''s anchor1');
