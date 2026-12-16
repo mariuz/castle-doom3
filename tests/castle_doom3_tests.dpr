@@ -7200,7 +7200,7 @@ var
   World: TCastleRootTransform;
   Map: TDoom3Map;
   Game: TD3Game;
-  T, Frame, Named, NoClient: TD3Trigger;
+  T, Frame, Named, NoClient, Once: TD3Trigger;
   Blob: TD3Monster;
   I: Integer;
   Far, C: TVector3;
@@ -7266,6 +7266,22 @@ begin
     Blob.Model.Holder.Translation := D3ToCge(Vector3(600, -330, 190));
     Game.Update(0.05, Far);
     Check(NoClient.Disabled, 'blob_1 moving into the noClient trigger fires it');
+
+    { a long frame's move across trigger_once_1 (x 306..354): touched on
+      the way, as Doom 3's tics would, though neither end touches it (a
+      jump of over 256 is a teleport, not swept) }
+    Once := nil;
+    for T in Game.Triggers do
+      if T.Entity.Name = 'trigger_once_1' then
+        Once := T;
+    Check(Once <> nil, 'trigger_once_1');
+    if Once = nil then
+      Exit;
+    Game.Update(0.05, D3ToCge(Vector3(-100, -200, 0)) + Vector3(0, PlayerEyeHeight, 0));
+    Game.Update(0.05, D3ToCge(Vector3(200, 0, 0)) + Vector3(0, PlayerEyeHeight, 0));
+    Check(not Once.Disabled, 'trigger_once_1 not touched west of it');
+    Game.Update(0.3, D3ToCge(Vector3(456, 0, 0)) + Vector3(0, PlayerEyeHeight, 0));
+    Check(Once.Disabled, 'a long frame''s move across trigger_once_1 fires it');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
