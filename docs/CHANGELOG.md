@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Lost Mission's last unsupported pieces: `trigger_facing` (fires only while the player looks within its `angleLimit`, idTrigger_Multi::CheckFacing: le_enpro1's two imp ambushes never came), `func_shoot_projectile` (le_enpro2's and le_underground2's plasma shooters), `setShader` on map lights (le_underground2's strobing lamps) and activating a `func_mover` (shown, like idMover).
 - Spline movers move along the curve's length at Doom 3's pace (idPhysics_Parametric), not its parameter: le_hell_post's boat ride matches Chocolate DOOM-3-BFG's (view 1 4.6 -> 3.7).
 - Script events: speakers' `On` / `Off` (idSound's DoSound: delta1's `ms1_speaker`), the player's `startSoundShader` / `startSound` (erebus6's cough), and light events on entities that aren't lights are ignored as Doom 3 does (delta1's holograms' `setLightParm`) instead of being logged as unsupported.
 - Monsters' script events `setDamageGroupScale(All)`, `getDamageGroupScale`, `startEmitter`, `stopEmitter`, `setSkin`, `avoidObstacles`, `setWaitState` / `getWaitState` (erebus6's hunter: shielded but for its heart, its heart's fire, its enraged skin); a hit's damage zone comes from the mesh triangle the shot hits, like Doom 3's.
