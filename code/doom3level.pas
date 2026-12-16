@@ -5253,9 +5253,10 @@ procedure TDoom3Map.HideFogsWithoutSurfaces(const Frustum: TFrustum);
   end;
 
 var
-  I, Area: Integer;
-  FogBox: TBox3D;
+  I, K, Area: Integer;
+  FogBox, EB: TBox3D;
   Found: Boolean;
+  B: TD3BrushEntity;
 begin
   if not FogNeedsSurfaces then
     Exit;
@@ -5273,6 +5274,31 @@ begin
         Found := True;
         Break;
       end;
+    { entities' surfaces interact with it too (Doom 3 BFG's light
+      interactions: brush models, static models; hell1's view 27 lost its
+      fog box with only them in view, 3.0 -> 0.4; env
+      CD3_FOG_ENTITY_SURFACES=0 only the areas') }
+    if not Found and (GetEnvironmentVariable('CD3_FOG_ENTITY_SURFACES') <> '0') then
+    begin
+      for B in FBrushes do
+      begin
+        if (B.Scene = nil) or not B.Scene.Exists or not B.Scene.Visible then
+          Continue;
+        EB := B.Scene.WorldBoundingBox;
+        if not EB.IsEmpty and EB.Collides(FogBox) and Frustum.Box3DCollisionPossibleSimple(EB) then
+        begin
+          Found := True;
+          Break;
+        end;
+      end;
+      if not Found then
+        for K := 0 to High(FStaticGroupScenes) do
+          if SceneHas(FStaticGroupScenes[K], FogBox) then
+          begin
+            Found := True;
+            Break;
+          end;
+    end;
     FFogScenes[I].Visible := Found;
   end;
 end;
