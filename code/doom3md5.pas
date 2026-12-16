@@ -257,6 +257,7 @@ type
       stage's "if" condition) and the material they are of: hidden while a
       skin draws the mesh with another material }
     FMeshExtras: array of array of TShapeNode;
+    FLastHitJoint: Integer;
     FMeshExtrasMaterial: array of String;
     procedure SetMeshExtrasShown(const Shape: Integer; const Value: Boolean);
   public
@@ -366,6 +367,10 @@ type
       and a hit's material picks its effects. False when it hits none. }
     function MaterialHit(const Origin, Dir: TVector3; const MaxDist: Single;
       out MaterialName: String; out HitPoint: TVector3): Boolean;
+    { The joint of the triangle MaterialHit found last (-1 none): the one
+      weighing most on its first vertex, idMD5Mesh::NearestJoint (Doom 3's
+      trace of the combat model gives it as the hit's location) }
+    function LastHitJoint: Integer;
     function OverlayCount: Integer;
     procedure ClearOverlays;
     { idAnimator's torso channel: the joints of Spec (a model decl's
@@ -2674,10 +2679,16 @@ begin
   end;
 end;
 
+function TD3Md5Instance.LastHitJoint: Integer;
+begin
+  Result := FLastHitJoint;
+end;
+
 function TD3Md5Instance.MaterialHit(const Origin, Dir: TVector3; const MaxDist: Single;
   out MaterialName: String; out HitPoint: TVector3): Boolean;
 var
-  S, I, T: Integer;
+  S, I, T, W, Vert: Integer;
+  BestBias: Single;
   Points: TVector3List;
   D, A, B, C, E1, E2, P, Q, TV: TVector3;
   Det, U, V, Dist, Best: Single;
@@ -2685,6 +2696,7 @@ begin
   Result := False;
   MaterialName := '';
   HitPoint := Origin;
+  FLastHitJoint := -1;
   if (FScene = nil) or Dir.IsZero then
     Exit;
   D := Dir.Normalize;
@@ -2725,6 +2737,20 @@ begin
       MaterialName := MeshMaterials[S];
       HitPoint := Origin + D * Dist;
       Result := True;
+      FLastHitJoint := -1;
+      Vert := FModel.Meshes[I].Tris[T * 3];
+      if Vert <= High(FModel.Meshes[I].Verts) then
+      begin
+        BestBias := 0;
+        for W := FModel.Meshes[I].Verts[Vert].StartWeight to
+          Min(FModel.Meshes[I].Verts[Vert].StartWeight + FModel.Meshes[I].Verts[Vert].WeightCount,
+            Length(FModel.Meshes[I].Weights)) - 1 do
+          if FModel.Meshes[I].Weights[W].Bias > BestBias then
+          begin
+            BestBias := FModel.Meshes[I].Weights[W].Bias;
+            FLastHitJoint := FModel.Meshes[I].Weights[W].Joint;
+          end;
+      end;
     end;
   end;
 end;
