@@ -363,6 +363,10 @@ type
     Source: Integer;
     { the sound's peak amplitude per 1/60 s (SoundEnvelope) }
     Envelope: TD3Envelope;
+    { a looping shader with a lead-in: Envelope is the lead-in's then the
+      loop's, and only the part from LoopStart repeats (idSoundEmitterLocal::
+      CurrentAmplitude); 0 otherwise }
+    LoopStart: Integer;
     Looping: Boolean;
     StartTime: Single;
   end;
@@ -1569,6 +1573,8 @@ type
       together); the point is the light's name's hash, the same every run
       (env CD3_SOUND_RANDOM_START=0: at its start) }
     function LightSoundStart(const K: Integer; const Leadin: Boolean): Single;
+    procedure SetLightSoundEnvelope(const K: Integer; const Shader: TD3SoundShader;
+      const Snd: TCastleSound);
     procedure BreakLight(const E: TD3MapEntity; const Restoring: Boolean);
     { idMover::Event_PartBlocked: movers with "damage" crush the monsters
       they move into (delta1's reactor ring, alphalabs1's hydrocon) }
@@ -3716,11 +3722,11 @@ begin
   SetLength(FLightSounds, I + 1);
   FLightSounds[I].Light := N;
   FLightSounds[I].Source := N;
+  FLightSounds[I].Looping := E.BoolValue('s_looping') or ((Shader <> nil) and Shader.Looping);
   if Snd <> nil then
-    FLightSounds[I].Envelope := SoundEnvelope(Snd.Url)
+    SetLightSoundEnvelope(I, Shader, Snd)
   else
     FLightSounds[I].Envelope := [1.0];
-  FLightSounds[I].Looping := E.BoolValue('s_looping') or ((Shader <> nil) and Shader.Looping);
   FLightSounds[I].StartTime := LightSoundStart(I, (Shader <> nil) and Shader.Leadin);
   { waiting for a trigger: silent }
   if E.BoolValue('s_waitfortrigger') then
@@ -3876,10 +3882,13 @@ begin
     begin
       if Snd <> nil then
       begin
-        FLightSounds[K].Envelope := SoundEnvelope(Snd.Url);
         FLightSounds[K].Looping := (Alt <> nil) and Alt.Looping;
+        SetLightSoundEnvelope(K, Alt, Snd);
       end else
+      begin
         FLightSounds[K].Envelope := nil;
+        FLightSounds[K].LoopStart := 0;
+      end;
       FLightSounds[K].StartTime := LightSoundStart(K, (Alt <> nil) and Alt.Leadin);
     end;
 end;
@@ -3896,6 +3905,40 @@ begin
   for C := 1 to Length(Name) do
     H := Cardinal((QWord(H xor Ord(Name[C])) * 16777619) and $FFFFFFFF);
   Result := H mod Cardinal(Count);
+end;
+
+procedure TD3Game.SetLightSoundEnvelope(const K: Integer; const Shader: TD3SoundShader;
+  const Snd: TCastleSound);
+var
+  Lead, Loop: TD3Envelope;
+  I: Integer;
+begin
+  FLightSounds[K].LoopStart := 0;
+  { idSoundEmitterLocal::StartSound: a looping shader with a lead-in plays its
+    first file once, then loops its second, both from the channel's start
+    (light_broken_03: the break, then the buzz; a random one of the two
+    before, delta1's da_light_914 lit its wall with the break's loudness,
+    view 11; env CD3_LIGHT_LEADIN=0) }
+  if FLightSounds[K].Looping and (Shader <> nil) and Shader.Leadin and
+     (Shader.Files.Count > 1) and
+     D3Fs.FileExists(Shader.Files[0]) and D3Fs.FileExists(Shader.Files[1]) and
+     (GetEnvironmentVariable('CD3_LIGHT_LEADIN') <> '0') then
+  begin
+    Lead := SoundEnvelope(D3FsUrl(Shader.Files[0]));
+    Loop := SoundEnvelope(D3FsUrl(Shader.Files[1]));
+    if Length(Loop) > 0 then
+    begin
+      FLightSounds[K].Envelope := nil;
+      SetLength(FLightSounds[K].Envelope, Length(Lead) + Length(Loop));
+      for I := 0 to High(Lead) do
+        FLightSounds[K].Envelope[I] := Lead[I];
+      for I := 0 to High(Loop) do
+        FLightSounds[K].Envelope[Length(Lead) + I] := Loop[I];
+      FLightSounds[K].LoopStart := Length(Lead);
+      Exit;
+    end;
+  end;
+  FLightSounds[K].Envelope := SoundEnvelope(Snd.Url);
 end;
 
 function TD3Game.LightSoundStart(const K: Integer; const Leadin: Boolean): Single;
@@ -3924,8 +3967,9 @@ begin
     if (Length(FLightSounds[I].Envelope) > 0) and (FTime >= FLightSounds[I].StartTime) then
     begin
       Index := Trunc((FTime - FLightSounds[I].StartTime) * 60);
-      if FLightSounds[I].Looping then
-        Index := Index mod Length(FLightSounds[I].Envelope);
+      if FLightSounds[I].Looping and (Index >= FLightSounds[I].LoopStart) then
+        Index := FLightSounds[I].LoopStart + (Index - FLightSounds[I].LoopStart) mod
+          (Length(FLightSounds[I].Envelope) - FLightSounds[I].LoopStart);
       if Index < Length(FLightSounds[I].Envelope) then
         Amplitude := FLightSounds[I].Envelope[Index];
     end;
