@@ -473,6 +473,11 @@ begin
   end;
 end;
 
+function AFLimitKeys: Boolean;
+begin
+  Result := GetEnvironmentVariable('CD3_AF_LIMIT_KEYS') <> '0';
+end;
+
 procedure ParseConstraint(const Lexer: TDoom3Lexer; const C: TD3AFConstraint);
 var
   Key: String;
@@ -500,11 +505,14 @@ begin
         C.Axis := ValueToVector(Values[0]);
         C.HasAxis := True;
       end else
-      if Key = 'cone' then
+      { the .af files' coneLimit / pyramidLimit (idDeclAF::ParseConstraint*):
+        only "cone" / "pyramid" were read, so no figure had its limits
+        (env CD3_AF_LIMIT_KEYS=0: those only) }
+      if (Key = 'cone') or ((Key = 'conelimit') and AFLimitKeys) then
         { cone ( axis ), angle }
         C.LimitAngle := NumberAt(Values, 1)
       else
-      if Key = 'pyramid' then
+      if (Key = 'pyramid') or ((Key = 'pyramidlimit') and AFLimitKeys) then
         { pyramid ( axis ), angle1, angle2, yaw }
         C.LimitAngle := Max(NumberAt(Values, 1), NumberAt(Values, 2))
       else

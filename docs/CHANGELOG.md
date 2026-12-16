@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Monsters gib like Doom 3's idActor::Damage: past -20 health by a damage def with `gib 1` (both needed). Pistol and fist kills of zombies always gibbed them, leaving no body (env `CD3_GIB_RULE=old`).
+- Articulated figures read the `.af` files' `coneLimit` / `pyramidLimit` (only `cone` / `pyramid` were read, so no figure had joint limits; env `CD3_AF_LIMIT_KEYS=0`).
 - Moveables drop to the floor at the start like Doom 3's rigid bodies (onto the world, other moveables and shelves' clip brushes): cpuboss 4 2.4 -> 0.7.
 - An autotest of a map that doesn't exist stops with exit code 2 instead of crashing.
 - Cinematic cameras end on the tic Doom 3 BFG's integer millisecond clock gives: le_enpro1's white fade after its exit cameras, 6.0 -> 3.2.
