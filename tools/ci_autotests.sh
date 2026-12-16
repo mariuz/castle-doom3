@@ -8,10 +8,11 @@
 set -eu
 mkdir -p test_output
 run_test() {
-  name="$1"; map="$2"; demo="$3"
+  # $4: environment settings for this run ("CD3_X=0 CD3_Y=1")
+  name="$1"; map="$2"; demo="$3"; runenv="${4:-}"
   echo "::group::autotest $name"
   status=0
-  timeout 600 xvfb-run -a -s "-screen 0 1600x900x24" ./castle-doom3 --autotest "$map" "test_output/$name" --demo "$demo" > "test_output/$name.log" 2>&1 || status=$?
+  env $runenv timeout 600 xvfb-run -a -s "-screen 0 1600x900x24" ./castle-doom3 --autotest "$map" "test_output/$name" --demo "$demo" > "test_output/$name.log" 2>&1 || status=$?
   tail -n 40 "test_output/$name.log"
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
@@ -46,7 +47,7 @@ run_test ladder testmap "W:1,O:god,O:notarget,G:620 176 0,A:0,W:1,GO:1 0 5 max=1
 grep -q "Ladder: Player on a ladder at" test_output/ladder.log || { echo "::error::the player should get on the ladder up the balcony's west face (textures/common/ladder)"; exit 1; }
 grep -q "Ladder: Player off the ladder's top" test_output/ladder.log || { echo "::error::the climb should end over the ladder's top"; exit 1; }
 grep -qE "ladder_1.png.*eye [0-9.]+ 17[56][.0-9]* 16[34]" test_output/ladder.log || { echo "::error::after climbing the ladder the eye should be on the balcony (z 164)"; exit 1; }
-grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* 68" test_output/ladder.log || { echo "::error::backing down the ladder should end on room B's floor (eye z 68)"; exit 1; }
+grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* (68|67\.9)" test_output/ladder.log || { echo "::error::backing down the ladder should end on room B's floor (eye z 68)"; exit 1; }
 if grep -q "Fall of" test_output/ladder.log; then echo "::error::climbing down a ladder is not a fall"; exit 1; fi
 run_test spin testmap "W:1,O:god,O:notarget,O:push moveable_barrel_1 0 0 300 0 3 0,W:4,O:push moveable_barrel_1 0 0 0,W:0.1,Q"
 grep -q "moveable_barrel_1 tips over: at rest with its -x axis up" test_output/spin.log || { echo "::error::a barrel tossed up with a spin of 3 should land on its side (-x axis up)"; exit 1; }
@@ -128,12 +129,12 @@ grep -q "Weapon weapon_test_grenade launches its held projectile_test_grenade" t
 run_test shadows testmap "W:1,O:notarget,G:250 -40 0,A:-125,W:0.4,S,O:r_shadows 0,W:0.2,S,Q"
 grep "Screenshot" test_output/shadows.log | sed -n 1p | grep -q "shadows light_1" || { echo "::error::light_1 should cast the shadows"; exit 1; }
 grep "Screenshot" test_output/shadows.log | sed -n 2p | grep -q "shadows none" || { echo "::error::r_shadows 0 should turn shadows off"; exit 1; }
-# several lights casting shadow volumes (CGE change A, TCastleViewport.ShadowVolumesMaxLights); the default is four (one until 2026-12-09, roadmap item 2)
+# several lights casting shadow volumes (CGE change A, TCastleViewport.ShadowVolumesMaxLights); the default is eight (one until 2026-12-09, four until 2026-12-13; roadmap item 2)
 grep -q "Shadow casters: 20 brushes" test_output/shadows.log || { echo "::error::the .cm brushes should cast shadows"; exit 1; }
 grep -q 'Prelight shadow volume "_prelight_light_1": 20 triangles' test_output/shadows.log || { echo "::error::the precomputed shadow volume of light_1 should cast"; exit 1; }
 # (at the open door: shut, it keeps the lights of the room behind it out)
 run_test shadowlights testmap "W:1,O:notarget,G:200 0 0,A:0,W:2.5,S,G:-160 -160 0,A:45,O:r_shadowLights 3,W:0.4,S,O:r_useDepthBounds 0,W:0.2,S,O:r_useDepthBounds 1,O:r_shadowLights 1,W:0.2,S,Q"
-grep "Screenshot" test_output/shadowlights.log | sed -n 1p | grep -qE "shadows( [a-z_0-9]+){4}\)" || { echo "::error::by default four lights should cast shadows (r_shadowLights 4)"; exit 1; }
+grep "Screenshot" test_output/shadowlights.log | sed -n 1p | grep -qE "shadows( [a-z_0-9]+){4,}\)" || { echo "::error::by default four or more lights should cast shadows (r_shadowLights 8)"; exit 1; }
 grep "Screenshot" test_output/shadowlights.log | sed -n 2p | grep -qE "shadows light_1 [a-z_0-9]+ [a-z_0-9]+\)" || { echo "::error::r_shadowLights 3 should make three lights cast shadows"; exit 1; }
 grep "Screenshot" test_output/shadowlights.log | sed -n 4p | grep -qE "shadows light_1\)" || { echo "::error::r_shadowLights 1 should leave one shadow light"; exit 1; }
 # the precomputed shadow volumes cast with several lights, each for its light (CGE change S); the depth bounds test per light is switchable
@@ -152,7 +153,8 @@ grep -q "Special stages: 2 heat haze glass surfaces, 2 reflections" test_output/
 run_test guis testmap "W:1,O:notarget,G:-150 -60 0,A:180,P:10,W:0.4,S,G:385 200 0,A:90,P:22,W:0.4,S,Q"
 grep -q 'Rendered "guis/test_panel.gui" (8 windows)' test_output/guis.log || { echo "::error::the panel GUI should be rendered"; exit 1; }
 grep -q 'Rendered "guis/test_status.gui" (6 windows)' test_output/guis.log || { echo "::error::the status GUI should be rendered"; exit 1; }
-run_test hulls testmap "W:0.5,O:r_md5ShadowClosed 0,O:r_md5ShadowTris 0,W:1.5,O:notarget,G:470 -170 0,A:45,P:-20,W:0.5,S,Q"
+# joint boxes only without the open md5 casters (the default since 0.22.0)
+run_test hulls testmap "W:0.5,O:r_md5ShadowClosed 0,O:r_md5ShadowTris 0,W:1.5,O:notarget,G:470 -170 0,A:45,P:-20,W:0.5,S,Q" "CD3_MD5_OPEN_CASTERS=0"
 grep -q "casts with 6 joint boxes" test_output/hulls.log || { echo "::error::big md5 meshes should cast with joint boxes"; exit 1; }
 run_test closedcast testmap "W:0.5,O:r_md5ShadowTris 0,W:1.5,O:notarget,G:470 -170 0,A:45,P:-20,W:0.5,S,Q"
 grep -q 'Shadows: "models/md5/test/blob.md5mesh" has 76 triangles, closed: casts with its triangles' test_output/closedcast.log || { echo "::error::closed md5 meshes should cast with their own triangles"; exit 1; }

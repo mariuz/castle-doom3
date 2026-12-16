@@ -6,8 +6,11 @@ unit Doom3Scene;
 interface
 
 uses
-  Classes, Generics.Collections,
-  CastleUtils, CastleVectors, CastleBoxes, CastleScene, CastleTransform,
+  { Generics.Collections after CastleUtils: on macOS x86_64 CastleUtils has
+    a naive TDictionary (CASTLE_WORKAROUND_DICTIONARY_FIND) that can't take
+    the TVector3 key of D3ShadowEdges }
+  Classes,
+  CastleUtils, Generics.Collections, CastleVectors, CastleBoxes, CastleScene, CastleTransform,
   CastleShapes, CastleRenderPrimitives, X3DNodes;
 
 var
