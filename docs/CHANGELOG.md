@@ -4,6 +4,7 @@
 
 - Moveables drop to the floor at the start like Doom 3's rigid bodies (onto the world, other moveables and shelves' clip brushes): cpuboss 4 2.4 -> 0.7.
 - An autotest of a map that doesn't exist stops with exit code 2 instead of crashing.
+- Cinematic cameras end on the tic Doom 3 BFG's integer millisecond clock gives: le_enpro1's white fade after its exit cameras, 6.0 -> 3.2.
 
 ## 0.22.0
 
