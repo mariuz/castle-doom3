@@ -10781,6 +10781,13 @@ begin
         Check(Game.Monsters[1].State = msDead, 'the gibbed monster stays dead');
         Check(Game.Monsters[1].Gibbed and not Game.Monsters[1].Model.Holder.Exists and
           (Game.Monsters[1].Ragdoll = nil), 'the gibbed body stays gone (no ragdoll)');
+        { the corpse takes damage on (idActor::Damage): from -10, 5 more
+          leaves it at -15, 10 more past -20 by a gibbing def gibs it }
+        Game.Monsters[0].Health := -10;
+        Game.DamageMonster(Game.Monsters[0], 5, 'damage_test_gib', Vector3(1, 0, 0));
+        Check(not Game.Monsters[0].Gibbed, 'a corpse not yet past -20 isn''t gibbed');
+        Game.DamageMonster(Game.Monsters[0], 10, 'damage_test_gib', Vector3(1, 0, 0));
+        Check(Game.Monsters[0].Gibbed, 'a corpse taken past -20 by a gibbing def gibs');
         { the script goes on: its variables, threads and clock }
         CheckNear(1, Game.Script.GlobalValue('trigger_calls').F, 'the script''s variable');
         CheckEquals(Threads, Game.Script.ThreadCount, 'the script''s threads');
