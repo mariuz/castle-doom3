@@ -1437,13 +1437,25 @@ begin
   finally
     Instance.Free;
   end;
-  { without r_md5ShadowClosed, a mesh over the limit casts with joint boxes }
+  { without r_md5ShadowClosed, a mesh over the limit casts with its open
+    casters (Doom 3's rule, from each pose) }
   ClosedMeshesCastShadows := False;
+  D3Md5OpenCasters := 1;
+  Instance := TD3Md5Instance.Create(Model, nil);
+  try
+    CheckEquals(0, Instance.ShadowHullCount, 'open casters: no joint boxes');
+    Check(Instance.Scene.CastShadows and TD3Scene(Instance.Scene).OpenMeshesCast, 'the mesh casts itself');
+  finally
+    Instance.Free;
+  end;
+  { or with joint boxes (CD3_MD5_OPEN_CASTERS=0) }
+  D3Md5OpenCasters := 0;
   Instance := TD3Md5Instance.Create(Model, nil);
   try
     CheckEquals(6, Instance.ShadowHullCount, 'joint boxes of the blob (not the root)');
     Check(Instance.Scene.CastShadows, 'the boxes cast');
   finally
+    D3Md5OpenCasters := -1;
     Instance.Free;
     ClosedMeshesCastShadows := True;
     MaxShadowCastingTriangles := SavedMax;
