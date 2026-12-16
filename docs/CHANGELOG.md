@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The player touches the trigger volumes along a long frame's whole move, as Doom 3's 60 tics a second do (env `CD3_TRIGGER_SWEEP=0`: only where the frame ends): a 0.12 s frame carried the route past le_enpro2's 8 unit thick `trigger_once_23`.
+
 ## 0.23.0
 
 Gameplay closer to Doom 3: the Lost Mission plays through with nothing left unsupported, Resurrection of Evil's berserk hunter can be beaten, and hanging lamps, spline movers, gibs and moveables follow Doom 3's rules. Against Chocolate DOOM-3-BFG at 720 timed views of 47 maps (the same places and game times), 716 are within an image difference of 5 and all 720 within 5 of one of its two runs; the mean difference is 0.63 (0.66 in 0.22.0).

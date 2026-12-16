@@ -1130,6 +1130,11 @@ type
       applied to their origin (EntityOriginNow) }
     { func_shoot_projectile (idFuncShootProjectile): on, it launches its
       def_projectile towards its first target every spawn_delay_ms }
+    { where the player's feet touched triggers last frame: a long frame's
+      move is swept in steps (Doom 3 touches them at every 1/60 s tic, so
+      it never jumps over a thin one: le_enpro2's trigger_once_23, 8 thick) }
+    FTriggerFeet: TVector3;
+    FTriggerFeetSet: Boolean;
     FShooters: array of record
       Entity: TD3MapEntity;
       Active: Boolean;
@@ -3458,6 +3463,7 @@ begin
     D3ShaderGlobals[GlobalIndex] := 0;
   FShaderGlobalSets := 0;
   FShooters := nil;
+  FTriggerFeetSet := False;
   { idPlayer::Init: no bloom }
   FBloomEnabled := False;
   FBloomSpeed := 1;
@@ -10586,6 +10592,11 @@ begin
   Result := FEventLateOn = 1;
 end;
 
+var
+  { env CD3_TRIGGER_SWEEP=0: the player's triggers touched only where the
+    frame ends }
+  TriggerSweepOn: Integer = -1;
+
 function TD3Game.PlayerFaces(const T: TD3Trigger): Boolean;
 var
   D: TVector3;
@@ -10667,6 +10678,20 @@ var
   P: TD3PendingTargets;
   I: Integer;
   OldLate: Single;
+  SweepBoxes: array of TBox3D;
+  SweepFrom: TVector3;
+  SweepN, SweepI: Integer;
+
+  function PlayerTouches(const Trig: TD3Trigger): Boolean;
+  var
+    J: Integer;
+  begin
+    for J := 0 to High(SweepBoxes) do
+      if Trig.Touches(SweepBoxes[J]) then
+        Exit(True);
+    Result := False;
+  end;
+
 begin
   { the player carried by the mover it stands on (where the view puts it
     after this update; a bigger step is a teleport) }
@@ -10686,11 +10711,26 @@ begin
     PlayerBox := Box3D(
       Feet - Vector3(PlayerRadius, -1, PlayerRadius),
       Feet + Vector3(PlayerRadius, PlayerBodyHeight, PlayerRadius));
+    { the frame's move in steps of 8 (up to 256: more is a teleport) }
+    if TriggerSweepOn < 0 then
+      TriggerSweepOn := Ord(GetEnvironmentVariable('CD3_TRIGGER_SWEEP') <> '0');
+    SweepN := 1;
+    SweepFrom := Feet;
+    if FTriggerFeetSet and (TriggerSweepOn <> 0) then
+    begin
+      SweepFrom := FTriggerFeet;
+      if PointsDistance(SweepFrom, Feet) <= 256 then
+        SweepN := Max(1, Ceil(PointsDistance(SweepFrom, Feet) / 8));
+    end;
+    SetLength(SweepBoxes, SweepN);
+    for SweepI := 0 to SweepN - 2 do
+      SweepBoxes[SweepI] := PlayerBox.Translate(Lerp((SweepI + 1) / SweepN, SweepFrom, Feet) - Feet);
+    SweepBoxes[SweepN - 1] := PlayerBox;
     for T in FTriggers do
       if (T.Kind <> tkTouch) and (not T.Disabled) and (not T.NoTouch) and (not T.WaitingForActivation) and
          (not T.Flashlight) and ((T.EntityName = '') or (T.EntityName = 'player1')) and
          (T.TouchClient or (T.Kind = tkHurt) or (T.EntityName <> '')) and
-         (FTime >= T.NextTime) and T.Touches(PlayerBox) and
+         (FTime >= T.NextTime) and PlayerTouches(T) and
          ((not T.Facing) or PlayerFaces(T)) then
       begin
         if T.Kind = tkHurt then
@@ -10702,6 +10742,8 @@ begin
           FireTrigger(T);
       end;
   end;
+  FTriggerFeet := Feet;
+  FTriggerFeetSet := True;
   { which monsters moved since the last frame: only they touch triggers }
   for Mon in FMonsters do
   begin
@@ -11972,6 +12014,8 @@ begin
   FPrevEye := Eye - Vector3(0, FEyeHeight, 0);
   FHasPrevEye := True;
   FFalling := False;
+  { a jump, not a move through what lies between }
+  FTriggerFeetSet := False;
 end;
 
 function TD3Game.PlayerFeet: TVector3;
