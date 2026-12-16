@@ -142,7 +142,7 @@ begin
     if (Dist < Best) and CanSee(Eye, Mon.Center) then
     begin
       Best := Dist;
-      Target := Mon.Center;
+      Target := MonsterAimPoint(Mon);
       TargetName := Mon.Model.Entity.Name;
       Result := True;
     end;

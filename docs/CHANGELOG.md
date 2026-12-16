@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monsters' script events `setDamageGroupScale(All)`, `getDamageGroupScale`, `startEmitter`, `stopEmitter`, `setSkin`, `avoidObstacles`, `setWaitState` / `getWaitState` (erebus6's hunter: shielded but for its heart, its heart's fire, its enraged skin); a hit's damage zone comes from the mesh triangle the shot hits, like Doom 3's.
 - Corpses take damage like Doom 3's: shot past -20 health by a gibbing weapon, a body gibs (env `CD3_CORPSE_GIB=0`).
 - Articulated figures' cone and pyramid limits are full widths, half each way like Doom 3; a hanging figure's cone holds its whole chain, its joints' friction keeps it near rigid: mc_underground's swinging lamp swings about 30 degrees each way with its mover instead of hanging still (view 7 3.2 -> 1.2).
 - Monsters gib like Doom 3's idActor::Damage: past -20 health by a damage def with `gib 1` (both needed). Pistol and fist kills of zombies always gibbed them, leaving no body (env `CD3_GIB_RULE=old`).

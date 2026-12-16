@@ -260,6 +260,10 @@ type
     JointZones: array of String;
     JointScales: array of Single;
     ZonesBuilt: Boolean;
+    { idAI's ignore_obstacles (the spawn key, the script's avoidObstacles):
+      no steering around other monsters and moveables }
+    IgnoreObstacles: Boolean;
+    IgnoreObstaclesRead: Boolean;
     PainAnimName: String;
     LastHitZone: String;
     PainAnim: Boolean;
@@ -1067,6 +1071,8 @@ type
     Joint: String;
     { an idAI "smokeParticleSystem": at the joint, with the joint's axis }
     AtJoint: Boolean;
+    { the name a script's startEmitter gave it (stopEmitter finds it) }
+    ScriptName: String;
     JointIndex: Integer;
   end;
 
@@ -1520,6 +1526,8 @@ type
       const OneShot: Boolean; const Who: String): TD3ParticleEmitter;
     function EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
     function SpawnEmitterEntity(const E: TD3MapEntity; const ModelName: String): TD3EmitterEntity;
+    procedure StartActorEmitter(const ME: TD3ModelEntity; const AName, JointName, Particle: String);
+    procedure StopActorEmitter(const ME: TD3ModelEntity; const AName: String);
     procedure BuildSpawnedEntity(const Other: TD3MapEntity; const Restoring: Boolean);
     function NameOfTransform(const T: TCastleTransform): String;
     { sys.trace's ray: the first hit that isn't Pass's entity or bound to
@@ -1718,7 +1726,11 @@ type
     procedure GibMonster(const Mon: TD3Monster; const Direction: TVector3; const DamageDefName: String);
     procedure UpdateBurns;
     procedure BuildDamageZones(const Mon: TD3Monster);
-    function MonsterHitZone(const Mon: TD3Monster; const HitPoint: TVector3; out Scale: Single): String;
+    function MonsterHitZone(const Mon: TD3Monster; const HitPoint, Direction: TVector3; out Scale: Single): String;
+    { Where the fight bot aims at a monster: its center, or, when parts of
+      it take no damage (erebus6's hunter: only its heart), the joint that
+      takes the most, as a player aims at the weak spot }
+    function MonsterAimPoint(const Mon: TD3Monster): TVector3;
     function SpawnGibs(const E: TD3MapEntity; const Def: TStringList; const Center, Direction: TVector3): Integer;
     { the player's view axes (Doom 3 rows: forward, left, up) }
     function PlayerViewAxis: TMatrix3;
@@ -7298,11 +7310,13 @@ begin
       Mon.JointScales[I] := StrToFloatDef(Def.Values['damage_scale ' + Mon.JointZones[I]], 1, DefaultFormatSettings);
 end;
 
-function TD3Game.MonsterHitZone(const Mon: TD3Monster; const HitPoint: TVector3; out Scale: Single): String;
+function TD3Game.MonsterHitZone(const Mon: TD3Monster; const HitPoint, Direction: TVector3; out Scale: Single): String;
 var
   I, Best: Integer;
-  P, Local: TVector3;
+  P, Local, LocalOrigin, LocalDir, LocalHit: TVector3;
   D, BestD: Single;
+  MaterialName: String;
+  Scene: TCastleTransform;
 begin
   { the joint nearest the hit (idActor's location: the joint of the clip
     model hit) }
@@ -7314,7 +7328,22 @@ begin
     Exit;
   Local := Mon.Model.Instance.Scene.WorldToLocal(HitPoint);
   Best := -1;
+  { the joint of the mesh triangle the shot hits (idClip::TraceRenderModel:
+    the combat model is the rendered mesh, the hit's location its
+    NearestJoint): the shot along Direction from 48 before the hit point;
+    env CD3_HIT_JOINT=0: the joint nearest the hit point }
+  if not Direction.IsZero and (GetEnvironmentVariable('CD3_HIT_JOINT') <> '0') then
+  begin
+    Scene := Mon.Model.Instance.Scene;
+    LocalOrigin := Scene.WorldToLocal(HitPoint - Direction.Normalize * 48);
+    LocalDir := Scene.WorldToLocalDirection(Direction.Normalize);
+    if not LocalDir.IsZero and
+       Mon.Model.Instance.MaterialHit(LocalOrigin, LocalDir, 96 * LocalDir.Length, MaterialName, LocalHit) and
+       (Mon.Model.Instance.LastHitJoint >= 0) and (Mon.Model.Instance.LastHitJoint <= High(Mon.JointZones)) then
+      Best := Mon.Model.Instance.LastHitJoint;
+  end;
   BestD := MaxSingle;
+  if Best < 0 then
   for I := 0 to High(Mon.JointZones) do
     if Mon.Model.Instance.JointPosition(Mon.Model.Instance.Model.Joints[I].Name, P) then
     begin
@@ -7329,6 +7358,30 @@ begin
     Exit;
   Result := Mon.JointZones[Best];
   Scale := Mon.JointScales[Best];
+end;
+
+function TD3Game.MonsterAimPoint(const Mon: TD3Monster): TVector3;
+var
+  I, Best: Integer;
+  Immune: Boolean;
+  P: TVector3;
+begin
+  Result := Mon.Center;
+  if (Mon.Model = nil) or (Mon.Model.Instance = nil) or not Mon.ZonesBuilt then
+    Exit;
+  Immune := False;
+  Best := -1;
+  for I := 0 to High(Mon.JointScales) do
+  begin
+    if Mon.JointScales[I] <= 0 then
+      Immune := True;
+    if (Best < 0) or (Mon.JointScales[I] > Mon.JointScales[Best]) then
+      Best := I;
+  end;
+  if not Immune or (Best < 0) or (Mon.JointScales[Best] <= 0) then
+    Exit;
+  if Mon.Model.Instance.JointPosition(Mon.Model.Instance.Model.Joints[Best].Name, P) then
+    Result := Mon.Model.Instance.Scene.LocalToWorld(P);
 end;
 
 procedure TD3Game.DamageMonsterAt(const Mon: TD3Monster; const Amount: Integer; const DamageDefName: String;
@@ -7370,9 +7423,13 @@ begin
   Mon.LastHitZone := '';
   if HasHitPoint then
   begin
-    Zone := MonsterHitZone(Mon, HitPoint, Scale);
+    Zone := MonsterHitZone(Mon, HitPoint, Direction, Scale);
     Mon.LastHitZone := Zone;
-    if Zone <> '' then
+    { idActor::GetDamageForLocation: every joint has its scale, in a
+      group or not (setDamageGroupScaleAll 0 makes the whole body immune) }
+    if Zone = '' then
+      Damage := Ceil(Damage * Scale)
+    else
     begin
       Damage := Ceil(Damage * Scale);
       if (Zone <> 'legs') and Mon.Model.Instance.HasAnim('pain_' + Zone) then
@@ -9036,6 +9093,15 @@ begin
   if AvoidObstaclesOn < 0 then
     AvoidObstaclesOn := Ord(GetEnvironmentVariable('CD3_AVOID_OBSTACLES') <> '0');
   if (AvoidObstaclesOn = 0) or (Step <= 0) then
+    Exit;
+  { idAI::CheckObstacleAvoidance: ignore_obstacles goes straight }
+  if not Mover.IgnoreObstaclesRead then
+  begin
+    Mover.IgnoreObstaclesRead := True;
+    Mover.IgnoreObstacles := Mover.Model.Entity.BoolValue('ignore_obstacles',
+      (Mover.Model.EntityDef <> nil) and (StrToIntDef(Mover.Model.EntityDef.Values['ignore_obstacles'], 0) <> 0));
+  end;
+  if Mover.IgnoreObstacles then
     Exit;
   { two monsters in a narrow way each blocked by the other: after a second
     they walk through (as before obstacles counted), for a while }
@@ -12517,6 +12583,66 @@ begin
       else
         EventResult := D3EntityValue(0);
     'setTalkState': A.TalkState := Round(ArgF(0));
+    'setDamageGroupScale', 'setDamageGroupScaleAll':
+      { idActor::Event_SetDamageGroupScale(All): the joints' damage scales
+        (erebus6's hunter is shielded, then hurt only in its "body") }
+      if A.Monster <> nil then
+      begin
+        if not A.Monster.ZonesBuilt then
+          BuildDamageZones(A.Monster);
+        for I := 0 to High(A.Monster.JointScales) do
+          if N = 'setDamageGroupScaleAll' then
+            A.Monster.JointScales[I] := ArgF(0)
+          else
+          if SameText(A.Monster.JointZones[I], Args[0].S) then
+            A.Monster.JointScales[I] := ArgF(1);
+        if N = 'setDamageGroupScaleAll' then
+          WritelnLog('Doom3World', '%s: damage scale %.2f everywhere', [A.Model.Entity.Name, ArgF(0)])
+        else
+          WritelnLog('Doom3World', '%s: damage scale %.2f in %s', [A.Model.Entity.Name, ArgF(1), Args[0].S]);
+      end;
+    'getDamageGroupScale':
+      { idActor::Event_GetDamageGroupScale: the first joint of the group, 0
+        without one }
+      begin
+        EventResult := D3FloatValue(0);
+        if A.Monster <> nil then
+        begin
+          if not A.Monster.ZonesBuilt then
+            BuildDamageZones(A.Monster);
+          for I := 0 to High(A.Monster.JointScales) do
+            if SameText(A.Monster.JointZones[I], Args[0].S) then
+            begin
+              EventResult := D3FloatValue(A.Monster.JointScales[I]);
+              Break;
+            end;
+        end;
+      end;
+    'avoidObstacles':
+      { idAI::Event_AvoidObstacles: 1 steers around them again }
+      if A.Monster <> nil then
+      begin
+        A.Monster.IgnoreObstaclesRead := True;
+        A.Monster.IgnoreObstacles := Round(ArgF(0)) <> 1;
+      end;
+    'setWaitState':
+      { idActor's waitState is the action waitAction waits for }
+      A.WaitAction := D3ValueToString(Args[0]);
+    'getWaitState':
+      EventResult := D3StringValue(A.WaitAction);
+    'startEmitter':
+      begin
+        { idAI::StartEmitter(name, joint, particle): a func_emitter bound
+          to the joint, made once per name }
+        StartActorEmitter(A.Model, Args[0].S, Args[1].S, Args[2].S);
+        EventResult := D3EntityValue(0);
+      end;
+    'stopEmitter':
+      StopActorEmitter(A.Model, Args[0].S);
+    'setSkin':
+      { idEntity::Event_SetSkin }
+      if A.Model.Instance <> nil then
+        A.Model.Instance.SetSkin(Args[0].S);
     'lookAt', 'lookAtEntity':
       begin
         { idAI::Event_LookAtEntity: $null_entity or no time stops looking }
@@ -13445,6 +13571,56 @@ begin
   Result.On := not E.BoolValue('start_off') and not E.BoolValue('hide');
   Result.Emitter.Enabled := Result.On;
   FEmitterEntities.Add(Result);
+end;
+
+procedure TD3Game.StartActorEmitter(const ME: TD3ModelEntity; const AName, JointName, Particle: String);
+var
+  D: TD3Md5DeformEmitter;
+  Em: TD3ParticleEmitter;
+  J: Integer;
+  DeclName: String;
+begin
+  if (ME = nil) or (ME.Instance = nil) then
+    Exit;
+  for D in FMd5Deforms do
+    if (D.Model = ME) and SameText(D.ScriptName, AName) then
+      Exit;
+  J := ME.Instance.Model.JointIndex(JointName);
+  if J < 0 then
+    Exit;
+  DeclName := Particle;
+  if SameText(ExtractFileExt(DeclName), '.prt') then
+    DeclName := ChangeFileExt(DeclName, '');
+  Em := AddEmitter(DeclName, CgeToD3(ME.Holder.WorldTranslation), IdentityAxis, False,
+    'startEmitter ' + AName + ' of ' + ME.Entity.Name);
+  if Em = nil then
+    Exit;
+  Em.Persistent := True;
+  D := TD3Md5DeformEmitter.Create;
+  D.Model := ME;
+  D.Emitter := Em;
+  D.Joint := ME.Instance.Model.Joints[J].Name;
+  D.JointIndex := J;
+  D.AtJoint := True;
+  D.ScriptName := AName;
+  FMd5Deforms.Add(D);
+  WritelnLog('Doom3World', '%s starts the emitter %s (%s at %s)', [ME.Entity.Name, AName, DeclName, D.Joint]);
+end;
+
+procedure TD3Game.StopActorEmitter(const ME: TD3ModelEntity; const AName: String);
+var
+  I: Integer;
+begin
+  for I := FMd5Deforms.Count - 1 downto 0 do
+    if (FMd5Deforms[I].Model = ME) and (FMd5Deforms[I].ScriptName <> '') and
+       SameText(FMd5Deforms[I].ScriptName, AName) then
+    begin
+      { idAI::StopEmitter removes it: its particles finish by themselves }
+      FMd5Deforms[I].Emitter.Stopped := True;
+      FMd5Deforms[I].Emitter.Persistent := False;
+      FMd5Deforms.Delete(I);
+      WritelnLog('Doom3World', '%s stops the emitter %s', [ME.Entity.Name, AName]);
+    end;
 end;
 
 function TD3Game.EmitterEntityOf(const E: TD3MapEntity): TD3EmitterEntity;
