@@ -421,6 +421,12 @@ type
     Disabled: Boolean;
     { trigger_hurt damage per hit }
     Damage: Integer;
+    { "facing" (trigger_facing, idTrigger_Multi::CheckFacing): the player
+      fires it only looking within AngleLimit degrees of FacingDir (its
+      axis, Doom 3 coordinates) }
+    Facing: Boolean;
+    FacingDir: TVector3;
+    AngleLimit: Single;
     { "flashlight_trigger" (trigger_flashlight): the flashlight's beam
       touches it, not the player (CONTENTS_FLASHLIGHT_TRIGGER) }
     Flashlight: Boolean;
@@ -1122,6 +1128,15 @@ type
     { other entities without a scene bound to a mover (func_activator,
       targets...): where they are is the master's movement since the bind
       applied to their origin (EntityOriginNow) }
+    { func_shoot_projectile (idFuncShootProjectile): on, it launches its
+      def_projectile towards its first target every spawn_delay_ms }
+    FShooters: array of record
+      Entity: TD3MapEntity;
+      Active: Boolean;
+      NextTime, Delay, Speed: Single;
+      Dir: TVector3;
+      DefName: String;
+    end;
     FPointBindings: array of record
       Entity: TD3MapEntity;
       Master: TCastleTransform;
@@ -1546,6 +1561,8 @@ type
     procedure UpdateParticles;
     { idEntityFx entities: their posted activations and ends }
     procedure UpdateFxEntities;
+    procedure UpdateShooters;
+    procedure ActivateShooter(const E: TD3MapEntity);
     procedure PostFxEntity(const E: TD3MapEntity; const Time: Single; const Clear: Boolean);
     procedure StartFxAction(const Fx: TD3Fx; const Index: Integer);
     procedure EndFxAction(const Fx: TD3Fx; const Index: Integer);
@@ -1621,6 +1638,7 @@ type
     procedure ActivateTargetsNow(const E: TD3MapEntity);
     procedure Unsupported(const What: String);
     procedure UpdateTriggers(const AFeet: TVector3);
+    function PlayerFaces(const T: TD3Trigger): Boolean;
     { idTrigger_Touch::TouchEntities: every entity in an enabled
       trigger_touch fires its targets and runs its "call" function with
       that entity (alphalabs3's crane chute removes what falls in) }
@@ -3439,6 +3457,7 @@ begin
   for GlobalIndex := 0 to High(D3ShaderGlobals) do
     D3ShaderGlobals[GlobalIndex] := 0;
   FShaderGlobalSets := 0;
+  FShooters := nil;
   { idPlayer::Init: no bloom }
   FBloomEnabled := False;
   FBloomSpeed := 1;
@@ -9622,7 +9641,8 @@ begin
         SpawnSpeaker(E)
       else
       if (Cls = 'trigger_once') or (Cls = 'trigger_multiple') or (Cls = 'trigger_hurt') or
-         (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') or (Cls = 'trigger_touch') then
+         (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') or (Cls = 'trigger_touch') or
+         (Cls = 'trigger_facing') then
         SpawnTrigger(E)
       else
       if E.Value('spawnclass') = 'idCombatNode' then
@@ -9712,7 +9732,7 @@ var
   Rot: TMatrix3;
   V, W, BoxMin, BoxMax, BMin, BMax: TVector3;
   I, J, K: Integer;
-  DamageDef: TStringList;
+  DamageDef, Def: TStringList;
 begin
   { the volume: the entity's collision model (brush triggers), placed at
     its origin and rotated }
@@ -9783,6 +9803,14 @@ begin
     T.Disabled := not E.BoolValue('start_on', False);
   end else
     T.Kind := tkMultiple;
+  Def := Decls.EntityDef(E.ClassName_);
+  T.Facing := E.BoolValue('facing', (Def <> nil) and (StrToIntDef(Def.Values['facing'], 0) <> 0)) or
+    SameText(E.ClassName_, 'trigger_facing');
+  if T.Facing then
+  begin
+    T.FacingDir := Vector3(Cos(DegToRad(E.Angle)), Sin(DegToRad(E.Angle)), 0);
+    T.AngleLimit := E.FloatValue('angleLimit', 30);
+  end;
   if T.Kind = tkHurt then
   begin
     { idTrigger_Hurt: damage every "delay" seconds while touched }
@@ -10252,7 +10280,8 @@ begin
   end;
 
   if (Cls = 'trigger_once') or (Cls = 'trigger_multiple') or (Cls = 'trigger_hurt') or
-     (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') or (Cls = 'trigger_touch') then
+     (Cls = 'trigger_flashlight') or (Cls = 'trigger_entityname') or (Cls = 'trigger_touch') or
+     (Cls = 'trigger_facing') then
   begin
     for Trig in FTriggers do
       if Trig.Entity = E then
@@ -10445,6 +10474,19 @@ begin
       ElevatorGotoFloor(ElevatorOf(E), E.IntValue('triggerFloor', 0));
     Handled := True;
   end;
+  { idMover::Event_Activate: shown, and its own spline started (none of
+    the maps' activated movers carry one: le_exis2's teleporter console) }
+  if (Cls = 'func_mover') and not Handled then
+  begin
+    if FMap.FindBrush(E.Name) <> nil then
+      FMap.FindBrush(E.Name).SetHidden(False);
+    Handled := True;
+  end;
+  if Cls = 'func_shoot_projectile' then
+  begin
+    ActivateShooter(E);
+    Handled := True;
+  end;
   { idFuncPortal::Event_Activate: the portal blocked or open }
   if Cls = 'func_portal' then
   begin
@@ -10544,6 +10586,77 @@ begin
   Result := FEventLateOn = 1;
 end;
 
+function TD3Game.PlayerFaces(const T: TD3Trigger): Boolean;
+var
+  D: TVector3;
+begin
+  { idTrigger_Multi::CheckFacing: the view's forward against the axis }
+  if PlayerViewDir.IsZero then
+    Exit(True);
+  D := CgeToD3(PlayerViewDir).Normalize;
+  Result := RadToDeg(ArcCos(EnsureRange(TVector3.DotProduct(D, T.FacingDir), -1, 1))) <= T.AngleLimit;
+end;
+
+procedure TD3Game.ActivateShooter(const E: TD3MapEntity);
+var
+  I: Integer;
+  Target: TD3MapEntity;
+begin
+  { idFuncShootProjectile::Event_Activate }
+  I := 0;
+  while (I <= High(FShooters)) and (FShooters[I].Entity <> E) do
+    Inc(I);
+  if I > High(FShooters) then
+  begin
+    SetLength(FShooters, I + 1);
+    FShooters[I].Entity := E;
+    FShooters[I].Active := False;
+  end;
+  { a stationary one, on, shoots again when triggered }
+  if FShooters[I].Active and (FShooters[I].Speed = 0) and (FShooters[I].NextTime < 0) then
+  begin
+    FShooters[I].NextTime := FTime;
+    Exit;
+  end;
+  FShooters[I].Delay := E.IntValue('spawn_delay_ms', 0) / 1000;
+  FShooters[I].Speed := E.FloatValue('speed', 0);
+  FShooters[I].DefName := E.Value('def_projectile');
+  Target := nil;
+  if E.Value('target') <> '' then
+    Target := FindEntity(E.Value('target'));
+  if Target <> nil then
+    FShooters[I].Dir := (Target.Origin - E.Origin).Normalize
+  else
+  begin
+    FShooters[I].Speed := 0;
+    FShooters[I].NextTime := -1;
+  end;
+  FShooters[I].Active := not FShooters[I].Active;
+  if FShooters[I].Active then
+    FShooters[I].NextTime := FTime;
+  WritelnLog('Doom3World', 'Projectile shooter %s %s (%s, speed %g, every %g s)',
+    [E.Name, BoolToStr(FShooters[I].Active, 'on', 'off'), FShooters[I].DefName,
+     FShooters[I].Speed, FShooters[I].Delay]);
+end;
+
+procedure TD3Game.UpdateShooters;
+var
+  I: Integer;
+begin
+  { idFuncShootProjectile::Think }
+  for I := 0 to High(FShooters) do
+    if FShooters[I].Active and (FShooters[I].NextTime >= 0) and (FShooters[I].NextTime <= FTime) and
+       (FShooters[I].DefName <> '') then
+    begin
+      SpawnProjectile(FShooters[I].DefName, FShooters[I].Entity.Name, D3ToCge(FShooters[I].Entity.Origin),
+        D3ToCge(FShooters[I].Dir * FShooters[I].Speed));
+      if FShooters[I].Speed = 0 then
+        FShooters[I].NextTime := -1
+      else
+        FShooters[I].NextTime := FTime + FShooters[I].Delay;
+    end;
+end;
+
 procedure TD3Game.UpdateTriggers(const AFeet: TVector3);
 var
   Feet, Delta: TVector3;
@@ -10577,7 +10690,8 @@ begin
       if (T.Kind <> tkTouch) and (not T.Disabled) and (not T.NoTouch) and (not T.WaitingForActivation) and
          (not T.Flashlight) and ((T.EntityName = '') or (T.EntityName = 'player1')) and
          (T.TouchClient or (T.Kind = tkHurt) or (T.EntityName <> '')) and
-         (FTime >= T.NextTime) and T.Touches(PlayerBox) then
+         (FTime >= T.NextTime) and T.Touches(PlayerBox) and
+         ((not T.Facing) or PlayerFaces(T)) then
       begin
         if T.Kind = tkHurt then
         begin
@@ -11045,6 +11159,7 @@ begin
   UpdateBrass(SecondsPassed);
   Part(5);
   UpdateFxEntities;
+  UpdateShooters;
   UpdateParticles;
   Part(6);
   UpdatePvs(PlayerEye);
@@ -19981,6 +20096,12 @@ begin
   if N = 'fadeSound' then
     FadeScriptSound(E, Target, Round(ArgF(0)), ArgF(1), ArgF(2))
   else
+  { idLight::Event_SetShader on a map light (le_underground2's lamps) }
+  if (Light >= 0) and (N = 'setShader') then
+  begin
+    WritelnLog('Doom3World', 'Light %s shader %s', [E.Name, D3ValueToString(Args[0])]);
+    FMap.SetLightShader(Light, D3ValueToString(Args[0]));
+  end else
   if (Light >= 0) and (N = 'setColor') then
   begin
     FMap.SetLightParm(Light, 0, ArgF(0));
