@@ -30,7 +30,7 @@ foreach ($Map in $Maps) {
   $Log = Join-Path $Logs "game_$Map.log"
   python tools/dhewm3_compare.py cfg $Log (Join-Path $SavePath "base\ref_$Map.cfg") --every $Every --wait 900
   if (Test-Path $Shots) { Remove-Item (Join-Path $Shots "*") -Force }
-  $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath $SavePath +set r_fullscreen 0 +set r_mode -1 +set r_customWidth 1600 +set r_customHeight 900 +set r_screenshotFormat 2 +map game/$Map +exec ref_$Map.cfg"
+  $Arguments = "+set fs_basepath `"$BasePath`" +set fs_savepath $SavePath +set r_fullscreen 0 +set in_nograb 1 +set r_mode -1 +set r_customWidth 1600 +set r_customHeight 900 +set r_screenshotFormat 2 +map game/$Map +exec ref_$Map.cfg"
   $P = Start-Process $Dhewm3 -ArgumentList $Arguments -WorkingDirectory (Split-Path $Dhewm3) -PassThru
   if (-not $P.WaitForExit(600 * 1000)) { Stop-Process $P -Force; Write-Host "$Map : dhewm3 timeout" }
   $Dest = Join-Path $OutDir $Map

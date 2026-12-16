@@ -225,6 +225,7 @@ type
       doesn't die }
     FFightTargetHealthOf: String;
     FFightTargetHealth: Integer;
+    FFightTargetDamage: Int64;
     FHuntTries, FHuntRoutes: Integer;
     FHuntTime: Single;
     { the hunt ends when it kills nothing for a while (delta2b: fists only
@@ -7422,10 +7423,14 @@ begin
     for Mon in FGame.Monsters do
       if SameText(Mon.Model.Entity.Name, TargetName) then
       begin
-        if (FFightTargetHealthOf = TargetName) and (Mon.Health < FFightTargetHealth) then
+        { damage that got through counts too: a damage cap keeps the
+          health while the script plays its phases (erebus6's hunter) }
+        if (FFightTargetHealthOf = TargetName) and
+           ((Mon.Health < FFightTargetHealth) or (Mon.DamageTaken > FFightTargetDamage)) then
           FFightOnTarget := 0;
         FFightTargetHealthOf := TargetName;
         FFightTargetHealth := Mon.Health;
+        FFightTargetDamage := Mon.DamageTaken;
       end;
     FFightOnTarget := FFightOnTarget + SecondsPassed;
     if FFightOnTarget > 25 then
