@@ -71,6 +71,10 @@ type
       constraints are, moving with the scene (its master turns it) }
     FHanging: Boolean;
     FPinned: array of Integer;
+    { a hanging figure's cone limits to "world": solved after the other
+      links in each pass, or the chain's links undid them (view 7's lamp
+      hung still inside its cone) }
+    FConeLinks: array of TD3RagdollLink;
     function AddPinned(const ModelPos: TVector3): Integer;
     procedure PlacePinned;
     function AddParticle(const ModelPos: TVector3; const Radius: Single): Integer;
@@ -78,6 +82,7 @@ type
     procedure LinkScaled(const A, B: Integer; const MinScale, MaxScale: Single);
     procedure SetupSkeleton;
     procedure SetupFigure;
+    procedure SolveLink(const Link: TD3RagdollLink);
     procedure Step;
     procedure WritePose;
     function ModelPos(const Particle: Integer): TVector3;
@@ -188,6 +193,19 @@ begin
   FInvMass[Result] := 1;
   FDamping[Result] := 0.01;
   FContactFriction[Result] := 0.8;
+end;
+
+{ a hanging figure's joints with friction: how far they bend (degrees;
+  negative: free), and the damping a step per unit of the world joint's
+  friction }
+function HangingBend: Single;
+begin
+  Result := StrToFloatDef(GetEnvironmentVariable('CD3_HANGING_BEND'), 5);
+end;
+
+function HangingDamp: Single;
+begin
+  Result := StrToFloatDef(GetEnvironmentVariable('CD3_HANGING_DAMP'), 0.2);
 end;
 
 function TD3Ragdoll.AddPinned(const ModelPos: TVector3): Integer;
@@ -372,6 +390,13 @@ begin
         its bulbs' lights never moved, where Doom 3's tilt 20 degrees with
         it (view 1's elevator doors, lit by tim_light_3216; env
         CD3_HANGING_FIXED=0 the anchor only) }
+      { the joint's friction against the world damps the figure's turning
+        (idAFConstraint friction with no body2: body1's own angular
+        velocity); env CD3_HANGING_DAMP the damping a step per unit }
+      if (C.Friction > 0) and (HangingDamp > 0) then
+        for I := 0 to High(FBodyCenter) do
+          if FBodyCenter[I] >= 0 then
+            FDamping[FBodyCenter[I]] := Max(FDamping[FBodyCenter[I]], Min(0.9, C.Friction * HangingDamp));
       if (C.Kind = acFixed) and (GetEnvironmentVariable('CD3_HANGING_FIXED') <> '0') then
       begin
         FInvMass[FBodyCenter[B1]] := 0;
@@ -383,6 +408,26 @@ begin
         A := (FStartPos[FBodyCenter[B1]] - V).Length;
         LinkRange(Up, FBodyCenter[B1],
           Sqrt(Max(0, 256 + A * A + 32 * A * Cos(DegToRad(Min(180, C.LimitAngle))))), 16 + A);
+        if GetEnvironmentVariable('CD3_HANGING_CONE_LAST') <> '0' then
+        begin
+          FConeLinks := Concat(FConeLinks, [FLinks[High(FLinks)]]);
+          SetLength(FLinks, Length(FLinks) - 1);
+          { the chain below tilts with it: every other body's center in
+            the same cone (its 8 unit lever lost to the 60 units of chain
+            hanging under it; env CD3_HANGING_CONE_ALL=0 body1's only) }
+          if GetEnvironmentVariable('CD3_HANGING_CONE_ALL') <> '0' then
+            for I := 0 to High(FBodyCenter) do
+              if (I <> B1) and (FBodyCenter[I] >= 0) then
+              begin
+                A := (FStartPos[FBodyCenter[I]] - V).Length;
+                if A < 1 then
+                  Continue;
+                LinkRange(Up, FBodyCenter[I],
+                  Sqrt(Max(0, 256 + A * A + 32 * A * Cos(DegToRad(Min(180, C.LimitAngle))))), 16 + A);
+                FConeLinks := Concat(FConeLinks, [FLinks[High(FLinks)]]);
+                SetLength(FLinks, Length(FLinks) - 1);
+              end;
+        end;
       end;
       Continue;
     end;
@@ -424,6 +469,11 @@ begin
               MaxBend := Min(180, Bend + C.LimitAngle)
             else
               MaxBend := 180;
+            { a hanging figure's joints with friction barely bend: Doom 3's
+              swinglight chain (friction 0.5 a joint) tilts as one (env
+              CD3_HANGING_BEND=<degrees>, 5; negative: free) }
+            if FHanging and (C.Friction > 0) and (HangingBend >= 0) then
+              MaxBend := Min(MaxBend, Bend + HangingBend);
             LinkRange(FBodyCenter[B1], FBodyCenter[B2],
               Sqrt(Max(0, A * A + B * B + 2 * A * B * Cos(DegToRad(MaxBend)))), A + B);
           end;
@@ -520,6 +570,27 @@ begin
     Result := Format('%d joints, %d links', [Length(FPos), Length(FLinks)]);
 end;
 
+procedure TD3Ragdoll.SolveLink(const Link: TD3RagdollLink);
+var
+  D, Corr: TVector3;
+  L, Target, W: Single;
+begin
+  D := FPos[Link.B] - FPos[Link.A];
+  L := D.Length;
+  if L < 0.0001 then
+    Exit;
+  Target := EnsureRange(L, Link.MinLength, Link.MaxLength);
+  if Target = L then
+    Exit;
+  { the lighter end moves more }
+  W := FInvMass[Link.A] + FInvMass[Link.B];
+  if W <= 0 then
+    Exit;
+  Corr := D * ((L - Target) / L);
+  FPos[Link.A] := FPos[Link.A] + Corr * (FInvMass[Link.A] / W);
+  FPos[Link.B] := FPos[Link.B] - Corr * (FInvMass[Link.B] / W);
+end;
+
 procedure TD3Ragdoll.Step;
 var
   I, K: Integer;
@@ -537,23 +608,12 @@ begin
   end;
   PlacePinned;
   for K := 1 to Iterations do
+  begin
     for I := 0 to High(FLinks) do
-    begin
-      D := FPos[FLinks[I].B] - FPos[FLinks[I].A];
-      L := D.Length;
-      if L < 0.0001 then
-        Continue;
-      Target := EnsureRange(L, FLinks[I].MinLength, FLinks[I].MaxLength);
-      if Target = L then
-        Continue;
-      { the lighter end moves more }
-      W := FInvMass[FLinks[I].A] + FInvMass[FLinks[I].B];
-      if W <= 0 then
-        Continue;
-      Corr := D * ((L - Target) / L);
-      FPos[FLinks[I].A] := FPos[FLinks[I].A] + Corr * (FInvMass[FLinks[I].A] / W);
-      FPos[FLinks[I].B] := FPos[FLinks[I].B] - Corr * (FInvMass[FLinks[I].B] / W);
-    end;
+      SolveLink(FLinks[I]);
+    for I := 0 to High(FConeLinks) do
+      SolveLink(FConeLinks[I]);
+  end;
   { selfCollision: bodies keep apart }
   for I := 0 to High(FApart) do
   begin
