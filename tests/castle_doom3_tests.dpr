@@ -694,6 +694,64 @@ begin
   end;
 end;
 
+type
+  TFrameCommandLog = class
+    Lines: TStringList;
+    procedure Command(const Sender: TD3Md5Instance; const ACommand: String);
+  end;
+
+procedure TFrameCommandLog.Command(const Sender: TD3Md5Instance; const ACommand: String);
+begin
+  Lines.Add(ACommand);
+end;
+
+{ idAnimator's channels each fire their anim's frame commands: a
+  monster's melee on its torso while its legs walk; an anim started
+  partway skips the commands before its start }
+procedure TestTorsoFrameCommands;
+var
+  Decl: TD3ModelDecl;
+  Inst: TD3Md5Instance;
+  Log: TFrameCommandLog;
+begin
+  Decl := Decls.ModelDecl('test_blob');
+  Check(Decl <> nil, 'test_blob');
+  if Decl = nil then
+    Exit;
+  Inst := TD3Md5Instance.Create(Md5Cache.Model(Decl.Mesh), Decl.Anims);
+  Log := TFrameCommandLog.Create;
+  Log.Lines := TStringList.Create;
+  try
+    Inst.SetTorsoChannel(Decl.Channels.Values['torso']);
+    Inst.FrameCommands := Decl.FrameCommands;
+    Inst.OnFrameCommand := @Log.Command;
+    Check(Inst.PlayAnim('walk'), 'walk');
+    Check(Inst.PlayTorsoAnim('melee', False), 'melee on the torso');
+    { 0.15 s: melee's frame 4 (0.125 s) is past, walk's frame 6 (0.208) not }
+    Inst.Update(0.1);
+    Inst.Update(0.05);
+    CheckEquals(1, Log.Lines.Count, 'one command after 0.15 s');
+    CheckEquals('melee damage_test_melee', Log.Lines.Text.Trim, 'the torso''s melee fired');
+    Inst.Update(0.1);
+    CheckEquals(2, Log.Lines.Count, 'two commands after 0.25 s');
+    CheckEquals('sound_body snd_footstep', Log.Lines[1].Trim, 'the legs'' footstep fired');
+    Log.Lines.Clear;
+    Check(Inst.PlayTorsoAnim('melee', False, 0, 0.2), 'melee on the torso from 0.2 s');
+    Check(Inst.PlayAnim('melee', False, 0, 0.2), 'melee on the body from 0.2 s');
+    Inst.Update(0.1);
+    CheckEquals(0, Log.Lines.Count, 'started past its frame 4: no melee');
+    CheckNear(0.3, Inst.TorsoTime, 'the torso''s time from its start', 0.0001);
+    CheckNear(0.3, Inst.AnimTime, 'the body''s time from its start', 0.0001);
+    { stopped with a blend, the torso's joints go back to the body's }
+    Check(Inst.PlayTorsoAnim('', False, 0.25), 'the torso channel stops');
+    CheckEquals('', Inst.TorsoAnim, 'no torso anim');
+  finally
+    Log.Lines.Free;
+    Log.Free;
+    Inst.Free;
+  end;
+end;
+
 { idAnimBlend's cross-fade: an anim played with blend frames starts from
   the pose before it and reaches its own when the blend is over }
 procedure TestAnimBlend;
@@ -11101,6 +11159,7 @@ begin
   TestRoq;
   TestBink;
   TestTorsoChannel;
+  TestTorsoFrameCommands;
   TestAnimBlend;
   TestSyncedAnims;
   TestGuiTrigger;

@@ -283,6 +283,7 @@ type
     procedure FinishPose;
     procedure LockPoseOrigin;
     procedure FireFrameCommands(const FromTime, ToTime: Single);
+    procedure FireTorsoFrameCommands(const FromTime, ToTime: Single);
   private
     { the playing anim's lines of FrameCommands (their frames and
       commands), found once per anim: the list has every anim's }
@@ -355,7 +356,7 @@ type
     { BlendSeconds: cross-fade from the pose it had over that long (Doom 3's
       blend frames, 24 a second; idAnimBlend::PlayAnim). }
     function PlayAnim(const AnimName: String; const Loop: Boolean = True;
-      const BlendSeconds: Single = 0): Boolean;
+      const BlendSeconds: Single = 0; const StartTime: Single = 0): Boolean;
     { idRenderModelOverlay::CreateOverlay: a decal material over the mesh
       triangles in a Size wide box around Center facing Normal (the scene's
       coordinates, the current pose); it moves with the mesh. The number of
@@ -378,9 +379,12 @@ type
       out) play their own anim over the body's; '' clears the channel. }
     procedure SetTorsoChannel(const Spec: String);
     { An anim on the torso channel ('' stops it: the body's anim plays
-      there again). False if there's no such anim or channel. }
+      there again, cross-faded over BlendSeconds), from StartTime into it.
+      False if there's no such anim or channel. Its frame commands fire
+      like the body's (idAnimator plays each channel's). }
     function PlayTorsoAnim(const AnimName: String; const Loop: Boolean = True;
-      const BlendSeconds: Single = 0): Boolean;
+      const BlendSeconds: Single = 0; const StartTime: Single = 0): Boolean;
+    property TorsoTime: Single read FTorsoTime;
     { seconds of a cross-fade left on the body's channel (tests) }
     function BlendLeft: Single;
     function TorsoAnimFinished: Boolean;
@@ -2506,7 +2510,7 @@ begin
 end;
 
 function TD3Md5Instance.PlayTorsoAnim(const AnimName: String; const Loop: Boolean;
-  const BlendSeconds: Single): Boolean;
+  const BlendSeconds: Single; const StartTime: Single): Boolean;
 var
   Path, Resolved: String;
   A: TD3Md5Anim;
@@ -2514,6 +2518,8 @@ begin
   Result := False;
   if AnimName = '' then
   begin
+    if (FTorsoAnimData <> nil) and (BlendSeconds > 0) then
+      StartBlend(FTorsoBlendFrom, FTorsoBlendLeft, FTorsoBlendTotal, BlendSeconds);
     FTorsoAnimData := nil;
     FTorsoName := '';
     Exit(True);
@@ -2529,7 +2535,7 @@ begin
     Exit;
   StartBlend(FTorsoBlendFrom, FTorsoBlendLeft, FTorsoBlendTotal, BlendSeconds);
   FTorsoAnimData := A;
-  FTorsoTime := 0;
+  FTorsoTime := StartTime;
   FTorsoLoop := Loop;
   FTorsoName := Resolved;
   LoadSynced(Resolved, FTorsoSync);
@@ -2756,7 +2762,7 @@ begin
 end;
 
 function TD3Md5Instance.PlayAnim(const AnimName: String; const Loop: Boolean;
-  const BlendSeconds: Single): Boolean;
+  const BlendSeconds: Single; const StartTime: Single): Boolean;
 var
   Path, Resolved: String;
   A: TD3Md5Anim;
@@ -2773,16 +2779,18 @@ begin
     Exit(False);
   StartBlend(FBlendFrom, FBlendLeft, FBlendTotal, BlendSeconds);
   FAnim := A;
-  FAnimTime := 0;
+  FAnimTime := StartTime;
   FLoop := Loop;
   Paused := False;
   LoadSynced(Resolved, FAnimSync);
-  { its origin moves from the first frame }
+  { its origin moves from the first frame (from StartTime's place) }
   First := nil;
   FAnim.FramePose(0, First);
   FHasPrevOrigin := Length(First) > 0;
   if FHasPrevOrigin then
     FPrevOrigin := First[0].Position;
+  if FHasPrevOrigin and (StartTime > 0) then
+    FPrevOrigin := FAnim.RootAt(StartTime, Loop);
   LastOriginDelta := TVector3.Zero;
   PlayingAnim := Resolved;
   Result := True;
@@ -2867,6 +2875,51 @@ begin
   Bind := JointMatrix(FModel.Joints[I]);
   Bind.Columns[3] := Vector4(0, 0, 0, 1);
   M := JointMatrix(Pose[I]) * Bind.Transpose;
+end;
+
+procedure TD3Md5Instance.FireTorsoFrameCommands(const FromTime, ToTime: Single);
+var
+  I, K, KF, F0, F1, N: Integer;
+  Line, Anim: String;
+  Data: TD3Md5Anim;
+begin
+  { the torso anim's frames entered in (FromTime, ToTime]: like
+    FireFrameCommands, the lines looked up each time (a torso action is
+    short and rare) }
+  Data := FTorsoAnimData;
+  N := Data.NumFrames;
+  if N <= 0 then
+    Exit;
+  Anim := FTorsoName;
+  F0 := Trunc(FromTime * Data.FrameRate);
+  F1 := Trunc(ToTime * Data.FrameRate);
+  if FromTime <= 0 then
+    F0 := -1;
+  for K := F0 + 1 to Min(F1, F0 + N) do
+  begin
+    if FTorsoLoop then
+      KF := K mod N
+    else
+    begin
+      if K > N - 1 then
+        Break;
+      KF := K;
+    end;
+    for I := 0 to FrameCommands.Count - 1 do
+    begin
+      if FrameCommands.Names[I] <> Anim then
+        Continue;
+      Line := FrameCommands.ValueFromIndex[I];
+      if StrToIntDef(Copy(Line, 1, Pos(' ', Line) - 1), 1) - 1 <> KF then
+        Continue;
+      FrameCommandLate := Max(0, ToTime - K / Data.FrameRate);
+      OnFrameCommand(Self, Copy(Line, Pos(' ', Line) + 1, MaxInt));
+      FrameCommandLate := 0;
+      { the command changed the torso's anim: stop }
+      if (FTorsoAnimData <> Data) or (FTorsoName <> Anim) or (FrameCommands = nil) then
+        Exit;
+    end;
+  end;
 end;
 
 procedure TD3Md5Instance.FireFrameCommands(const FromTime, ToTime: Single);
@@ -2984,7 +3037,12 @@ begin
     Exit;
   end;
   if FTorsoAnimData <> nil then
+  begin
+    OldTime := FTorsoTime;
     FTorsoTime := FTorsoTime + SecondsPassed;
+    if Assigned(OnFrameCommand) and (FrameCommands <> nil) then
+      FireTorsoFrameCommands(OldTime, FTorsoTime);
+  end;
   if FShown or (LazyPoses = 0) then
   begin
     SamplePose;
@@ -3146,12 +3204,16 @@ begin
   { the old pose's weight falls from 1 to 0 }
   W := EnsureRange(Left / Total, 0, 1);
   TorsoOn := (FTorsoAnimData <> nil) and (Length(FTorsoMask) = Length(FPose));
+  { the torso's blend (also after its anim stopped: back to the body's)
+    on the torso's joints; the body's on the others, or on all of them
+    while the torso plays nothing }
+  if Torso and (Length(FTorsoMask) <> Length(FPose)) then
+    Exit;
   for I := 0 to High(FPose) do
   begin
-    { each channel's own joints: the torso's, or the body's others }
-    if TorsoOn and (FTorsoMask[I] <> Torso) then
+    if Torso and not FTorsoMask[I] then
       Continue;
-    if not TorsoOn and Torso then
+    if not Torso and TorsoOn and FTorsoMask[I] then
       Continue;
     { the root's place is the anim's move (its origin delta): not blended }
     if I > 0 then

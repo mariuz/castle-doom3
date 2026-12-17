@@ -563,6 +563,9 @@ type
       anim (idAnimState::Disable) until an animState on that channel
       enables it again (idAnimState::Enable restarts its state) }
     Disabled: Boolean;
+    { its anim came from idleAnim (idAnimState::IsIdle): it follows the
+      other channel's action (idActor::SyncAnimChannels) }
+    Idle: Boolean;
   end;
 
   { An idAI entity running its script object (TD3Game.SpawnActors). }
@@ -617,6 +620,9 @@ type
     HeadFocusRate: Single;
     { the body animation applied last (channel:name:start time) }
     BodyKey: String;
+    { the torso action played on the model's torso channel while the legs
+    walk (name:start time; '' none) }
+    TorsoKey: String;
     { movement, Doom 3 coordinates }
     Moving: Boolean;
     Goal, SavedGoal: TVector3;
@@ -1228,6 +1234,8 @@ type
     FLightFades: specialize TList<TD3LightFade>;
     FAnimated: specialize TObjectList<TD3Animated>;
     FActors: specialize TObjectList<TD3Actor>;
+    { torso actions played over walking legs, logged (the first 10) }
+    FTorsoSplitLogs: Integer;
     { FActors by script handle (FindActor: scripts ask it for every event
       on an entity; the list has hundreds) }
     FActorByHandle: specialize TDictionary<Integer, TD3Actor>;
@@ -1995,6 +2003,11 @@ type
       cinematic. Env CD3_CINEMATIC_HIDES_PLAYER=0: neither. }
     MeleeKickDir: Boolean;
     MissingAnimKeeps: Boolean;
+    { a torso action (playAnim on ANIMCHANNEL_TORSO: pain, attacks) while
+      the legs walk plays on the model's torso joints, the legs walking on
+      (idAnimator's channels; env CD3_TORSO_CHANNEL=0: the whole body
+      plays the action) }
+    TorsoChannels: Boolean;
     SpawnThinkFrames: Integer;
     { overrideAnim done like Doom 3's (env CD3_OVERRIDE_ANIM=0: ignored) }
     OverrideAnims: Boolean;
@@ -3258,6 +3271,7 @@ begin
   DormantConnected := GetEnvironmentVariable('CD3_DORMANT_CONNECTED') <> '0';
   MeleeKickDir := GetEnvironmentVariable('CD3_MELEE_KICKDIR') <> '0';
   MissingAnimKeeps := GetEnvironmentVariable('CD3_MISSING_ANIM_KEEPS') <> '0';
+  TorsoChannels := GetEnvironmentVariable('CD3_TORSO_CHANNEL') <> '0';
   SpawnThinkFrames := StrToIntDef(GetEnvironmentVariable('CD3_SPAWN_THINK_FRAMES'), 6);
   OverrideAnims := GetEnvironmentVariable('CD3_OVERRIDE_ANIM') <> '0';
   MoverTics := GetEnvironmentVariable('CD3_MOVER_TICS') <> '0';
@@ -12343,6 +12357,9 @@ begin
   ME.Instance.OnFrameCommand := @ActorFrameCommand;
   if ME.HeadInstance <> nil then
     ME.HeadInstance.OnFrameCommand := @ActorFrameCommand;
+  { idAnimator's torso channel, for torso actions while the legs walk }
+  if TorsoChannels and (ME.TorsoChannel <> '') then
+    ME.Instance.SetTorsoChannel(ME.TorsoChannel);
   if IsMonster then
   begin
     { health and shots: the game's monster, its simple AI off }
@@ -12595,11 +12612,21 @@ begin
       end;
     'playAnim':
       begin
-        EventResult := D3FloatValue(Ord(ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), False)));
+        if ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), False) then
+        begin
+          ActorChannel(A, ArgF(0)).Idle := False;
+          EventResult := D3FloatValue(1);
+        end else
+          EventResult := D3FloatValue(0);
       end;
     'playCycle', 'idleAnim':
       begin
-        EventResult := D3FloatValue(Ord(ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), True)));
+        if ActorAnim(A, ArgF(0), D3ValueToString(Args[1]), True) then
+        begin
+          ActorChannel(A, ArgF(0)).Idle := N = 'idleAnim';
+          EventResult := D3FloatValue(1);
+        end else
+          EventResult := D3FloatValue(0);
       end;
     'animDone':
       begin
@@ -12610,10 +12637,11 @@ begin
         { the body starts the channel's anim in UpdateActors, up to a frame
           after the script did: wait for the model's own time too, or the
           anim's last move (AnimMove) would be lost }
+        S := C.AnimName + ':' + FloatToStr(C.AnimStart);
         EventResult := D3FloatValue(Ord(not C.AnimLoop and (FTime - C.AnimStart >= D) and
           ((Round(ArgF(0)) = 3) or (A.Model.Instance = nil) or A.Model.Instance.Paused or
-           (A.BodyKey <> C.AnimName + ':' + FloatToStr(C.AnimStart)) or
-           (A.Model.Instance.AnimTime >= D))));
+           ((A.TorsoKey = S) and (A.Model.Instance.TorsoTime >= D)) or
+           ((A.TorsoKey <> S) and ((A.BodyKey <> S) or (A.Model.Instance.AnimTime >= D))))));
       end;
     'stopAnim': ActorChannel(A, ArgF(0)).AnimName := '';
     'hasAnim':
@@ -13439,7 +13467,8 @@ var
   C, Torso, Legs, Body: TD3ActorChannel;
   Pos, Dir, Waypoint, SteerDir: TVector3;
   Dist, Step, Speed, Delta, Turn, Arrive: Single;
-  BodyKey: String;
+  BodyKey, TorsoKey: String;
+  TorsoAction, Split: Boolean;
 begin
   for A in FActors do
   begin
@@ -13495,8 +13524,15 @@ begin
       anim, else the torso's (idle) }
     Torso := A.Channels[1];
     Legs := A.Channels[2];
-    if (Torso.AnimName <> '') and not Torso.AnimLoop and
-       (FTime - Torso.AnimStart < Torso.AnimLength) then
+    TorsoAction := (Torso.AnimName <> '') and not Torso.AnimLoop and
+      (FTime - Torso.AnimStart < Torso.AnimLength);
+    { idAnimator: the torso's action on its joints, the legs walking on the
+      others; a channel playing idleAnim follows the other's action
+      (idActor::SyncAnimChannels), so the whole body plays it }
+    Split := TorsoAction and TorsoChannels and (Legs.AnimName <> '') and
+      not Legs.Idle and not Legs.Disabled and not Torso.Disabled and
+      A.Model.Instance.HasTorsoChannel;
+    if TorsoAction and not Split then
       Body := Torso
     else
     if Legs.AnimName <> '' then
@@ -13504,6 +13540,42 @@ begin
     else
       Body := Torso;
     BodyKey := Body.AnimName + ':' + FloatToStr(Body.AnimStart);
+    TorsoKey := Torso.AnimName + ':' + FloatToStr(Torso.AnimStart);
+    if Split then
+    begin
+      if TorsoKey <> A.TorsoKey then
+      begin
+        { the body played this action until now (the legs started
+          walking): the torso goes on from where it was }
+        if A.BodyKey = TorsoKey then
+          A.Model.Instance.PlayTorsoAnim(Torso.AnimName, False, Torso.AnimBlend / 24,
+            A.Model.Instance.AnimTime)
+        else
+          A.Model.Instance.PlayTorsoAnim(Torso.AnimName, False, Torso.AnimBlend / 24);
+        A.TorsoKey := TorsoKey;
+        if FTorsoSplitLogs < 10 then
+        begin
+          Inc(FTorsoSplitLogs);
+          WritelnLog('%s plays %s on its torso, its legs %s', [A.Model.Entity.Name,
+            Torso.AnimName, Legs.AnimName]);
+        end;
+      end;
+    end else
+    if A.TorsoKey <> '' then
+    begin
+      if (Body = Torso) and (BodyKey = A.TorsoKey) then
+      begin
+        { the legs stopped mid action: the whole body plays it on, from
+          the torso's time }
+        A.Model.Instance.PlayAnim(Body.AnimName, Body.AnimLoop, Body.AnimBlend / 24,
+          A.Model.Instance.TorsoTime);
+        A.BodyKey := BodyKey;
+        A.Model.Instance.PlayTorsoAnim('');
+      end else
+        { the action is over: the torso's joints back to the legs' anim }
+        A.Model.Instance.PlayTorsoAnim('', False, Torso.AnimBlend / 24);
+      A.TorsoKey := '';
+    end;
     if (Body.AnimName <> '') and (BodyKey <> A.BodyKey) then
     begin
       A.BodyKey := BodyKey;
