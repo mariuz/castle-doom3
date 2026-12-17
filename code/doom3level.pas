@@ -99,6 +99,8 @@ type
     Holder: TCastleTransform;
     Instance: TD3Md5Instance;
     EntityDef: TStringList; { owned by Decls, may be nil }
+    { its model decl's "channel torso" joints ('' without) }
+    TorsoChannel: String;
     { "hide": built but not shown until triggered (idAI / idAnimated) }
     Hidden: Boolean;
     { TD3Game looked for its "deform particle" meshes (the lost soul's fire) }
@@ -7086,7 +7088,10 @@ begin
   ME.Instance.Parms.FromKeys(E.Pairs);
   ShowMd5GuiSurfaces(ME.Instance, E);
   if Decl <> nil then
+  begin
     ME.Instance.FrameCommands := Decl.FrameCommands;
+    ME.TorsoChannel := Decl.Channels.Values['torso'];
+  end;
   ME.Instance.Scene.Collides := False;
   ME.Instance.Scene.Pickable := False;
   ME.Instance.Scene.Translation := D3ToCge(Offset);

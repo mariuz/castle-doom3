@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monsters' torso actions play on their torso while their legs walk on, like idAnimator's channels: a zombie hit while walking flinches with its upper body and keeps walking (it slid along in its pain pose), its melee swings land from the torso's own frame commands, and a switch between the two (the legs stopping mid swing) goes on from the action's time (env `CD3_TORSO_CHANNEL=0`: the whole body plays the action).
 - Trigger volumes marked `not_easy` / `not_medium` / `not_hard` aren't there at that skill, like every other Doom 3 entity (idGameLocal::InhibitEntitySpawn; env `CD3_TRIGGER_SKILL=0`): le_enpro2's `trigger_once_23` doesn't exist on medium. The route bot looks along a facing trigger's angle on its way in, so le_enpro1's two imp ambushes and le_enpro2's closet scare start in playthroughs.
 - The player touches the trigger volumes along a long frame's whole move, as Doom 3's 60 tics a second do (env `CD3_TRIGGER_SWEEP=0`: only where the frame ends): a 0.12 s frame carried the route past le_enpro2's 8 unit thick `trigger_once_23`.
 
