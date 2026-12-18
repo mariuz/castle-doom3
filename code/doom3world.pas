@@ -2837,6 +2837,11 @@ function D3IsMonster(const E: TD3MapEntity): Boolean;
 function D3CinematicAI(const E: TD3MapEntity): Boolean;
 
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates. }
+{ One tic (up to 1/60 s) of the player's velocity on a ladder of the given
+  normal, like idPhysics_Player::LadderMove: sideways only what this tic's
+  acceleration gives, 100 a second towards the ladder, at most 100 up or
+  down, and without an up or down wish gravity slows it to a stop. }
+procedure D3LadderTic(var Velocity: TVector3; const Normal, WishVel: TVector3; const H: Single);
 function D3DirPitch(const D: TVector3): Single;
 function D3DirYaw(const D: TVector3): Single;
 
@@ -3027,6 +3032,36 @@ end;
 
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates,
   and back (idVec3::ToAngles, idAngles::ToForward). }
+procedure D3LadderTic(var Velocity: TVector3; const Normal, WishVel: TVector3; const H: Single);
+const
+  { PM_ACCELERATE, PM_LADDERSPEED, g_gravity }
+  Accelerate = 10;
+  LadderSpeed = 100;
+  Gravity = 1066;
+var
+  Dir: TVector3;
+  WishSpeed, Add: Single;
+begin
+  Velocity := Vector3(0, 0, Velocity.Z) - Normal * 100;
+  Dir := TVector3.Zero;
+  WishSpeed := WishVel.Length;
+  if WishSpeed > 0.001 then
+  begin
+    Dir := WishVel / WishSpeed;
+    Add := WishSpeed - TVector3.DotProduct(Velocity, Dir);
+    if Add > 0 then
+      Velocity := Velocity + Dir * Min(Accelerate * H * WishSpeed, Add);
+  end;
+  Velocity.Z := EnsureRange(Velocity.Z, -LadderSpeed, LadderSpeed);
+  if Abs(Dir.Z) < 0.0001 then
+  begin
+    if Velocity.Z > 0 then
+      Velocity.Z := Max(0, Velocity.Z - Gravity * H)
+    else
+      Velocity.Z := Min(0, Velocity.Z + Gravity * H);
+  end;
+end;
+
 function D3DirPitch(const D: TVector3): Single;
 begin
   Result := -RadToDeg(ArcTan2(D.Z, Sqrt(Sqr(D.X) + Sqr(D.Y))));
