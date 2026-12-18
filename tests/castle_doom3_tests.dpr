@@ -1671,6 +1671,7 @@ var
   I, ClipPolys, MonsterClipPolys, Fan: Integer;
   LadderN: TVector3;
   LadderGap: Single;
+  LadderV: TVector3;
   P: TD3CmPolygon;
   Found: Boolean;
 begin
@@ -1710,6 +1711,23 @@ begin
       'no ladder beside it');
     Check(not W.LadderAhead(Vector3(695, 176, 100), Vector3(1, 0, 0), 16, 74, 2, LadderN, LadderGap),
       'no ladder over its top');
+    { idPhysics_Player::LadderMove at a walk (140): climbing speeds up by a
+      sixth of the wish a tic, up to 100; strafing is a steady sixth of twice
+      the walk; no keys stop it }
+    LadderN := Vector3(-1, 0, 0);
+    LadderV := TVector3.Zero;
+    D3LadderTic(LadderV, LadderN, Vector3(0, 0, 126), 1 / 60);
+    CheckNear(21, LadderV.Z, 'ladder: the first tic up', 0.01);
+    CheckNear(100, LadderV.X, 'ladder: towards it', 0.01);
+    for I := 1 to 10 do
+      D3LadderTic(LadderV, LadderN, Vector3(0, 0, 126), 1 / 60);
+    CheckNear(100, LadderV.Z, 'ladder: the fastest climb', 0.01);
+    for I := 1 to 10 do
+      D3LadderTic(LadderV, LadderN, Vector3(0, 280, 0), 1 / 60);
+    CheckNear(46.67, LadderV.Y, 'ladder: strafing', 0.01);
+    CheckNear(0, LadderV.Z, 'ladder: no climb while strafing', 0.01);
+    D3LadderTic(LadderV, LadderN, TVector3.Zero, 1 / 60);
+    CheckNear(0, LadderV.Y, 'ladder: no keys, no strafing', 0.01);
     if Length(W.Brushes) > 0 then
     begin
       CheckEquals(6, Length(W.Brushes[0].Planes), 'brush sides');

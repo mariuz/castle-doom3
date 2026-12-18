@@ -112,6 +112,8 @@ type
     { on a ladder: the eye where UpdateLadder left it, and the ladder's
       normal (Doom 3) }
     FLadderEye, FLadderNormal: TVector3;
+    { the velocity on it (D3LadderTic, Doom 3 axes) }
+    FLadderVel: TVector3;
     { off the ladder's top: this much longer without gravity, so the walk
       forward gets over the edge (Doom 3's box steps up onto it; the
       navigation's eye ray finds no floor there yet) }
@@ -3676,7 +3678,12 @@ begin
      FGame.PlayerOnLadder or (not WalkNavigation.Gravity and (FJumpVel <= 0)) or
      (SecondsPassed <= 0) then
   begin
-    WalkNavigation.MoveHorizontalSpeed := 1;
+    { on a ladder UpdateLadder moves the player, not CGE's keys (they do
+      over its top, and for the route walk) }
+    if FGame.PlayerOnLadder and (FLadderMountTime <= 0) and (FLadderBotTime <= 0) then
+      WalkNavigation.MoveHorizontalSpeed := 0
+    else
+      WalkNavigation.MoveHorizontalSpeed := 1;
     FMomentumVel := TVector3.Zero;
     FMomentumHas := False;
     Exit;
@@ -3820,16 +3827,15 @@ end;
 
 procedure TViewPlay.UpdateLadder(const SecondsPassed: Single);
 const
-  { PM_LADDERSPEED }
-  LadderSpeed = 100;
   { the player's box (pm_bboxwidth 32) }
   BoxHalfWidth = 16;
 var
   WasOn, Bot, Forward, Back, Grounded: Boolean;
   Feet, Fwd, N, Hit, NewPos: TVector3;
-  Move, UpScale, Speed, VZ, Delta, Dist, HalfWidth, Away, Gap: Single;
+  Move, Side, UpScale, Speed, Delta, Dist, HalfWidth, Away, Gap, H: Single;
   Who: String;
-  Moved: TVector3;
+  Moved, Right, Wish, Step: TVector3;
+  Slices, I: Integer;
 begin
   WasOn := FGame.PlayerOnLadder;
   if FLadderMountTime > 0 then
@@ -3921,6 +3927,7 @@ begin
     Camera.Translation := NewPos;
   if not WasOn then
   begin
+    FLadderVel := TVector3.Zero;
     if Bot then
       Who := ', the route walk climbs'
     else
@@ -3943,15 +3950,66 @@ begin
     UpScale := 1
   else
     UpScale := Clamped((CgeToD3(Camera.Direction).Z + 0.5) * 2.5, -1, 1);
-  VZ := 0.9 * UpScale * Speed * Move;
-  if not Bot and WalkNavigation.Input_Jump.IsPressed(Container) then
-    VZ := VZ + 0.5 * Speed;
-  VZ := Clamped(VZ, -LadderSpeed, LadderSpeed);
-  Delta := VZ * SecondsPassed;
+  Side := 0;
+  if not Bot then
+  begin
+    if WalkNavigation.Input_RightStrafe.IsPressed(Container) then
+      Side := Side + 1;
+    if WalkNavigation.Input_LeftStrafe.IsPressed(Container) then
+      Side := Side - 1;
+  end;
+  { idPhysics_Player::CmdScale: both keys no faster }
+  if (Move <> 0) and (Side <> 0) then
+  begin
+    Move := Move * Sqrt(0.5);
+    Side := Side * Sqrt(0.5);
+  end;
+  Wish := Vector3(0, 0, 0.9 * UpScale * Speed * Move);
+  if Side <> 0 then
+  begin
+    { the view's right in the ladder's plane, whatever the view's angle to it
+      (LadderAhead finds only ladders the view looks towards) }
+    Right := Vector3(Fwd.Y, -Fwd.X, 0);
+    Right := (Right - N * TVector3.DotProduct(N, Right)).Normalize;
+    Wish := Wish + Right * (2 * Speed * Side);
+  end;
+  if not Bot then
+  begin
+    if WalkNavigation.Input_Jump.IsPressed(Container) then
+      Wish.Z := Wish.Z + 0.5 * Speed;
+    if FGame.PlayerCrouchHeld then
+      Wish.Z := Wish.Z - 0.5 * Speed;
+  end;
+  { Doom 3's tics: the same speeds at any frame rate }
+  Slices := Max(1, Ceil(SecondsPassed * 60 - 0.001));
+  H := SecondsPassed / Slices;
+  Step := TVector3.Zero;
+  for I := 1 to Slices do
+  begin
+    D3LadderTic(FLadderVel, N, Wish, H);
+    Step := Step + FLadderVel * H;
+  end;
+  Delta := Step.Z;
+  { along the ladder, and towards it up to its face (the route walk moves
+    itself) }
+  if not Bot then
+  begin
+    Step := Step - N * TVector3.DotProduct(N, Step);
+    Step := Step - N * EnsureRange(Gap - 1, 0, 100 * SecondsPassed);
+    Step.Z := 0;
+    if (Step.Length >= 0.001) and Map.World.WorldMoveAllowed(Camera.Translation,
+      Camera.Translation + D3ToCge(Step), NewPos,
+      True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False) then
+      Camera.Translation := NewPos;
+  end;
   { down to the floor, not into it }
   if (Delta < 0) and FGame.WorldHit(Camera.Translation, Vector3(0, -1, 0),
     FGame.EyeHeight - Delta + 1, Dist, Hit) then
+  begin
     Delta := Max(Delta, -Max(0, Dist - FGame.EyeHeight));
+    if Delta > -0.001 then
+      FLadderVel.Z := 0;
+  end;
   if (Abs(Delta) >= 0.001) and Map.World.WorldMoveAllowed(Camera.Translation,
     Camera.Translation + Vector3(0, Delta, 0), NewPos,
     True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False) then

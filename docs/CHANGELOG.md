@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ladders move the player like Doom 3's idPhysics_Player::LadderMove (`D3LadderTic`, in 1/60 s tics): strafing slides along the ladder at a sixth of twice the walking speed, the forward key climbs without drifting sideways when the view is at an angle, crouch goes down, the climb speeds up and stops over a few tics.
+
 ## 0.24.0
 
 Monsters move more like Doom 3's and triggers fire as they do: a monster hit while walking flinches with its upper body and walks on, triggers fire along a long frame's whole move and only at their skill, and the route bot sets off the Lost Mission's facing ambushes. Against Chocolate DOOM-3-BFG at 720 timed views of 47 maps, 718 are within an image difference of 5 (716 in 0.23.0) and all 720 within 5 of one of its two runs; the mean difference is 0.62 (0.63).

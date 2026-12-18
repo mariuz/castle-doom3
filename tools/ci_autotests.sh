@@ -49,6 +49,8 @@ grep -q "Ladder: Player off the ladder's top" test_output/ladder.log || { echo "
 grep -qE "ladder_1.png.*eye [0-9.]+ 17[56][.0-9]* 16[34]" test_output/ladder.log || { echo "::error::after climbing the ladder the eye should be on the balcony (z 164)"; exit 1; }
 grep -qE "ladder_2.png.*eye [0-9.]+ 17[56][.0-9]* (68|67\.9)" test_output/ladder.log || { echo "::error::backing down the ladder should end on room B's floor (eye z 68)"; exit 1; }
 if grep -q "Fall of" test_output/ladder.log; then echo "::error::climbing down a ladder is not a fall"; exit 1; fi
+run_test ladder_strafe testmap "W:1,O:god,O:notarget,G:690 168 0,A:0,W:1,GO:1 0 0.4,W:0.5,GO:0 1 2 max=8,W:0.5,O:pos,S,Q"
+grep -qE "Position: origin 695[.0-9]* 1(4[4-9]|5[0-9]|60)[.0-9]* [2-9][0-9]" test_output/ladder_strafe.log || { echo "::error::strafing right on the ladder should move along it at the same height"; exit 1; }
 run_test spin testmap "W:1,O:god,O:notarget,O:push moveable_barrel_1 0 0 300 0 3 0,W:4,O:push moveable_barrel_1 0 0 0,W:0.1,Q"
 grep -q "moveable_barrel_1 tips over: at rest with its -x axis up" test_output/spin.log || { echo "::error::a barrel tossed up with a spin of 3 should land on its side (-x axis up)"; exit 1; }
 run_test avoid testmap "W:1,O:god,O:notarget,O:setorigin moveable_barrel_1 510 200 0,W:1,G:420 -250 0,O:activate blob_dodger_1,W:8,Q"
