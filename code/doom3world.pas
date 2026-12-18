@@ -2049,6 +2049,9 @@ type
     { set by the view each frame: the player is jumping (going up), or
       flying (noclip: no steps, no falls) }
     PlayerJumping, PlayerFlying: Boolean;
+    { the feet are on a slope (TViewPlay.UpdatePlayerMomentum): going down
+      it is no fall }
+    PlayerOnSlope: Boolean;
     { climbing a ladder (TViewPlay.UpdateLadder): no falls, no step ups }
     PlayerOnLadder: Boolean;
     { a flying (noclip) player touches trigger volumes: off like Doom 3's
@@ -2837,6 +2840,17 @@ function D3IsMonster(const E: TD3MapEntity): Boolean;
 function D3CinematicAI(const E: TD3MapEntity): Boolean;
 
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates. }
+{ Is ground of this normal (Doom 3 axes) too steep to walk on
+  (idPhysics_Player's MIN_WALK_NORMAL)? }
+function D3TooSteep(const Normal: TVector3): Boolean;
+{ How much of a horizontal walking velocity is horizontal on ground of this
+  normal: idPhysics_Player::WalkMove turns it along the slope and keeps its
+  length, so slopes are walked slower seen from above. }
+function D3SlopeScale(const Normal, Velocity: TVector3): Single;
+{ One tic (up to 1/60 s) of sliding down ground too steep to walk on: the
+  horizontal velocity loses its part into the slope, gets gravity's along
+  it, without friction, at most 150 a second down (CheckGround). }
+procedure D3SteepTic(var Velocity: TVector3; const Normal: TVector3; const H: Single);
 { One tic (up to 1/60 s) of the player's velocity on a ladder of the given
   normal, like idPhysics_Player::LadderMove: sideways only what this tic's
   acceleration gives, 100 a second towards the ladder, at most 100 up or
@@ -3032,6 +3046,43 @@ end;
 
 { Doom 3 angles (pitch down, yaw) of a direction in Doom 3 coordinates,
   and back (idVec3::ToAngles, idAngles::ToForward). }
+function D3TooSteep(const Normal: TVector3): Boolean;
+begin
+  Result := Normal.Z < 0.7;
+end;
+
+function D3SlopeScale(const Normal, Velocity: TVector3): Single;
+var
+  V, Along: TVector3;
+begin
+  Result := 1;
+  V := Vector3(Velocity.X, Velocity.Y, 0);
+  if V.Length < 0.001 then
+    Exit;
+  Along := V - Normal * TVector3.DotProduct(Normal, V);
+  if Along.Length > 0.001 then
+    Result := Vector2(Along.X, Along.Y).Length / Along.Length;
+end;
+
+procedure D3SteepTic(var Velocity: TVector3; const Normal: TVector3; const H: Single);
+const
+  Gravity = 1066;
+  MaxDown = 150;
+var
+  Side: TVector3;
+  Flat, Down, Most: Single;
+begin
+  Side := Vector3(Normal.X, Normal.Y, 0);
+  Flat := Side.Length;
+  if (Flat < 0.001) or (Normal.Z < 0.001) then
+    Exit;
+  Side := Side / Flat;
+  Down := TVector3.DotProduct(Velocity, Side);
+  Velocity := Velocity - Side * Down;
+  Most := MaxDown * Normal.Z / Flat;
+  Velocity := Velocity + Side * Min(Max(Down, 0) + Gravity * Flat * Normal.Z * H, Max(Most, Down));
+end;
+
 procedure D3LadderTic(var Velocity: TVector3; const Normal, WishVel: TVector3; const H: Single);
 const
   { PM_ACCELERATE, PM_LADDERSPEED, g_gravity }
@@ -6621,6 +6672,16 @@ begin
     stops, with Doom 3's gravity (idPlayer::CrashLand) }
   if PlayerFlying or PlayerOnLadder then
     FFalling := False
+  else
+  { on a slope: a fall ends where it reached it, going on down is none }
+  if PlayerOnSlope then
+  begin
+    if FFalling then
+    begin
+      FFalling := False;
+      CrashLand(FFallStartZ - CgeToD3(PlayerFeet).Z);
+    end;
+  end
   else
   if not FFalling and (DZ < -0.5) and (Vel.Z < -40) then
   begin
@@ -11632,6 +11693,22 @@ begin
   inherited Destroy;
 end;
 
+{ The node of a ray's hit that has the triangle. Not TRayCollision.Info: that
+  skips transient items, which all the map's scenes are, and returns their
+  parent without a triangle. }
+function HitTriangleNode(const R: TRayCollision; out Node: TRayCollisionNode): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to R.Count - 1 do
+    if (R[I].Triangle <> nil) and (R[I].Item <> nil) then
+    begin
+      Node := R[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
 function TD3Game.WorldHit(const From, Dir: TVector3; const MaxDist: Single;
   out Distance: Single; out N: TVector3): Boolean;
 var
@@ -11648,7 +11725,7 @@ begin
   try
     Distance := R.Distance;
     Result := Distance <= MaxDist;
-    if Result and R.Info(Node) and (Node.Triangle <> nil) and (Node.Item <> nil) then
+    if Result and HitTriangleNode(R, Node) then
     begin
       N := Node.Item.LocalToWorldDirection(Node.Triangle^.SceneSpace.Normal);
       if N.IsZero then
@@ -11748,7 +11825,7 @@ begin
       end;
       Result := True;
       Fraction := EnsureRange((Done + R.Distance) / Len, 0, 1);
-      if R.Info(Node) and (Node.Triangle <> nil) and (Node.Item <> nil) then
+      if HitTriangleNode(R, Node) then
         Normal := CgeToD3(Node.Item.LocalToWorldDirection(Node.Triangle^.SceneSpace.Normal)).Normalize;
       if Name <> '' then
         Entity := ScriptFindEntity(Name)

@@ -1711,6 +1711,21 @@ begin
       'no ladder beside it');
     Check(not W.LadderAhead(Vector3(695, 176, 100), Vector3(1, 0, 0), 16, 74, 2, LadderN, LadderGap),
       'no ladder over its top');
+    { slopes (idPhysics_Player::WalkMove, CheckGround): 30 degrees up is
+      walked cos 30 slower from above, along it at full speed; 45 degrees is
+      walkable, 50 isn't: it slides, at most 150 a second down }
+    CheckNear(0.866, D3SlopeScale(Vector3(-0.5, 0, 0.866), Vector3(140, 0, 0)), 'slope: up 30 degrees', 0.001);
+    CheckNear(1, D3SlopeScale(Vector3(-0.5, 0, 0.866), Vector3(0, 140, 0)), 'slope: across it', 0.001);
+    CheckNear(1, D3SlopeScale(Vector3(0, 0, 1), Vector3(140, 0, 0)), 'slope: flat', 0.001);
+    Check(not D3TooSteep(Vector3(0.7071, 0, 0.7071)), 'slope: 45 degrees is walkable');
+    Check(D3TooSteep(Vector3(0.766, 0, 0.643)), 'slope: 50 degrees is not');
+    LadderV := Vector3(-100, 20, 0);
+    D3SteepTic(LadderV, Vector3(0.8, 0, 0.6), 1 / 60);
+    CheckNear(8.528, LadderV.X, 'steep slope: the first tic down', 0.01);
+    CheckNear(20, LadderV.Y, 'steep slope: across it stays', 0.01);
+    for I := 1 to 60 do
+      D3SteepTic(LadderV, Vector3(0.8, 0, 0.6), 1 / 60);
+    CheckNear(112.5, LadderV.X, 'steep slope: at most 150 down', 0.01);
     { idPhysics_Player::LadderMove at a walk (140): climbing speeds up by a
       sixth of the wish a tic, up to 100; strafing is a steady sixth of twice
       the walk; no keys stop it }
