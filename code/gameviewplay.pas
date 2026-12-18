@@ -114,6 +114,8 @@ type
     FLadderEye, FLadderNormal: TVector3;
     { the velocity on it (D3LadderTic, Doom 3 axes) }
     FLadderVel: TVector3;
+    { logged once: stopped by a slope too steep to walk }
+    FSteepLogged: Boolean;
     { off the ladder's top: this much longer without gravity, so the walk
       forward gets over the edge (Doom 3's box steps up onto it; the
       navigation's eye ray finds no floor there yet) }
@@ -3670,8 +3672,40 @@ var
   PushedMass: Single;
   PushStep, EdgePos: TVector3;
   Slices, I: Integer;
-  OnGround: Boolean;
+  OnGround, Sliding: Boolean;
+  Ground, Ahead, AheadSide: TVector3;
+  Rise, Run: Single;
+
+  { The ground under an eye position: its normal (Doom 3 axes) and how far
+    it is over the feet; False without any down to Below under them. }
+  function GroundAt(const Eye: TVector3; out Normal: TVector3; out Above: Single;
+    const Below: Single = 18): Boolean;
+  var
+    Dist: Single;
+    N: TVector3;
+  begin
+    Result := FGame.WorldHit(Eye, Vector3(0, -1, 0), FGame.EyeHeight + Below, Dist, N);
+    Normal := CgeToD3(N);
+    Above := FGame.EyeHeight - Dist;
+  end;
+
+  { Does the slope under the eye (Normal, AtRise) go on at Offset (CGE
+    axes, horizontal)? The same plane there, not a bevel's end. }
+  function SlopeGoesOn(const Normal: TVector3; const AtRise: Single; const Offset: TVector3): Boolean;
+  var
+    N, D: TVector3;
+    R: Single;
+  begin
+    D := CgeToD3(Offset);
+    { down to the plane there and a bit }
+    Result := GroundAt(Camera.Translation + Offset, N, R,
+      18 + D.Length * Vector2(Normal.X, Normal.Y).Length / Max(Normal.Z, 0.01)) and
+      (TVector3.DotProduct(N, Normal) > 0.99) and
+      (Abs(R - AtRise + (Normal.X * D.X + Normal.Y * D.Y) / Max(Normal.Z, 0.01)) < 2);
+  end;
+
 begin
+  FGame.PlayerOnSlope := False;
   { only the player's own walking: not flying, climbing, in a cinematic,
     dead, or with the console's keys }
   if not FMomentumOn or FNoclip or FInCinematic or FGame.PlayerDead or
@@ -3727,6 +3761,31 @@ begin
 
   OnGround := not WalkNavigation.IsJumping and
     (not WalkNavigation.Falling or FOnMoveableEdge) and (FJumpVel <= 0);
+  { the ground's slope. CGE's navigation falls a little after every step
+    down one, so this doesn't ask OnGround }
+  Ground := Vector3(0, 0, 1);
+  Sliding := False;
+  if (FJumpVel <= 0) and not WalkNavigation.IsJumping and not FOnMoveableEdge and
+     GroundAt(Camera.Translation, Ground, Rise) then
+  begin
+    if Ground.Z > 0.999 then
+      Ground := Vector3(0, 0, 1)
+    else
+    begin
+      FGame.PlayerOnSlope := True;
+      OnGround := True;
+      { too steep to stand on, when Doom 3's box (16 to each side) rests on
+        it too and has room to slide down; a bevel smaller than that isn't }
+      if D3TooSteep(Ground) and (Ground.Z > 0.05) then
+      begin
+        Ahead := D3ToCge(Vector3(Ground.X, Ground.Y, 0)).Normalize * 16;
+        Sliding := SlopeGoesOn(Ground, Rise, -Ahead) and
+          (not GroundAt(Camera.Translation + Ahead, AheadSide, Run, 64) or (Run < Rise - 4));
+        if Sliding then
+          OnGround := False;
+      end;
+    end;
+  end;
   { Doom 3's physics frames (60 a second): the same slide and start at any
     frame rate (CI's 3 FPS frames would stop it dead in one) }
   Slices := Max(1, Ceil(SecondsPassed * 60 - 0.001));
@@ -3762,7 +3821,40 @@ begin
         FMomentumVel := FMomentumVel + Wish * AccelSpeed;
       end;
     end;
-    Step := Step + FMomentumVel * H;
+    if Sliding then
+    begin
+      Ahead := CgeToD3(FMomentumVel);
+      D3SteepTic(Ahead, Ground, H);
+      FMomentumVel := D3ToCge(Ahead);
+      Step := Step + FMomentumVel * H;
+    end else
+      Step := Step + FMomentumVel * (H * D3SlopeScale(Ground, CgeToD3(FMomentumVel)));
+  end;
+
+  { no walking up what is too steep: Doom 3's box stops at its foot, and a
+    step (16) up is only onto ground to walk on. The slope must still be
+    there a step and a bit over the feet }
+  if not Step.IsZero and not Sliding and (FGame.PlayerOnSlope or OnGround) then
+  begin
+    Ahead := Step.Normalize * 16 + Step;
+    if GroundAt(Camera.Translation + Ahead, Before, Rise) and D3TooSteep(Before) and
+       (Before.Z > 0.05) and (Rise > 0) then
+    begin
+      AheadSide := D3ToCge(Vector3(Before.X, Before.Y, 0)).Normalize;
+      { towards the slope's top, from where the ray hit it }
+      Run := Max(0, 18 - Rise) * Before.Z / Max(Vector2(Before.X, Before.Y).Length, 0.01);
+      H := TVector3.DotProduct(Step, AheadSide);
+      if (H < 0) and GroundAt(Camera.Translation + Ahead - AheadSide * Run, Ground, Current) and
+         (TVector3.DotProduct(Ground, Before) > 0.99) and (Current > 16) then
+      begin
+        if not FSteepLogged then
+          WritelnLog('GameViewPlay', Format('Player stopped by a slope too steep to walk (normal %.2f %.2f %.2f) at %s',
+            [Before.X, Before.Y, Before.Z, CgeToD3(Camera.Translation).ToString]));
+        FSteepLogged := True;
+        Step := Step - AheadSide * H;
+        FMomentumVel := FMomentumVel - AheadSide * TVector3.DotProduct(FMomentumVel, AheadSide);
+      end;
+    end;
   end;
 
   if not Step.IsZero then
