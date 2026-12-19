@@ -13,7 +13,7 @@ uses
   CastleVectors, CastleLog, CastleImages, CastleQuaternions,
   Doom3Files, Doom3Bfg, Doom3Lexer, Doom3Decls, Doom3Images, Doom3Proc, Doom3MapFile, Doom3Md5,
   Doom3StaticModels, Doom3Level, Doom3Collision, Doom3Portals, Doom3Aas, Doom3Expressions, Doom3LightEffects, Doom3Gui,
-  Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3EnvProbes, Doom3DebugDraw, Doom3Scene,
+  Doom3Materials, X3DNodes, X3DFields, Doom3World, CastleScene, Doom3Script, Doom3Camera, Doom3Efx, Doom3AF, Doom3Ragdoll, Doom3PlayerPhysics, Doom3EnvProbes, Doom3DebugDraw, Doom3Scene,
   Doom3Particles, Doom3Decals, Doom3Pda, Doom3Roq, Doom3Bink, Doom3HudGui, Doom3Swf, Doom3SwfMenu, Doom3Installs, Doom3DemoDownload, Doom3Settings, CastleKeysMouse, ZStream, Doom3Inflate, Doom3Vorbis, Doom3VorbisSound, CastleInternalSoundFile, CastleFilesUtils,
   CastleTransform, CastleUtils, CastleBoxes, CastleRenderOptions, CastleShapes, CastleDownload,
   CastleProjection;
@@ -4604,6 +4604,7 @@ end;
 
 procedure TestFlyingRouteAndThrows;
 var
+  Lean: Single;
   World: TCastleRootTransform;
   Map: TDoom3Map;
   Game: TD3Game;
@@ -4821,6 +4822,40 @@ begin
     for I := 1 to 3 do
       Step(1);
     Check(Game.Health < Health, Format('the barrel hits with 1 s frames too (%d -> %d)', [Health, Game.Health]));
+
+    { mars_city2's broken door (moveable_base_3: 128 wide, 4 thick, 128
+      high; init_velocity, and init_avelocity 0.75 s later), here only
+      turned: it stands until then, then falls flat }
+    Mov.Brush.Scene.Translation := D3ToCge(Start);
+    Mov.Brush.Scene.Rotation := StartRotation;
+    Mov.AngVel := TVector3.Zero;
+    Mov.Velocity := TVector3.Zero;
+    Mov.Settling := False;
+    Mov.HalfSize := Vector3(2, 30, 40);
+    Mov.CenterOffset := Vector3(0, 0, 40);
+    Mov.UpAxis := 2;
+    Mov.Brush.Entity.SetValue('init_velocity', '-100 0 0');
+    Mov.Brush.Entity.SetValue('init_avelocity', '0 -5 0');
+    Mov.Brush.Entity.SetValue('init_avelocityDelay', '.75');
+    Game.Activate(Mov.Brush.Entity);
+    CheckVec3(Vector3(-100, 0, 0), Mov.Velocity, 'init_velocity at once');
+    Mov.Brush.Entity.SetValue('init_velocity', '0 0 0');
+    Game.Activate(Mov.Brush.Entity);
+    for I := 1 to 12 do
+      Step(0.05);
+    Check(Mov.AtRest and (Mov.UpAxis = 2), 'the door stands before its delay');
+    CheckNear(40, Mov.WorldHalfSize.Z, 'upright', 0.1);
+    for I := 1 to 40 do
+      Step(0.05);
+    Check(Mov.AtRest, 'the door at rest again');
+    CheckNear(2, Mov.WorldHalfSize.Z, 'flat on the floor after init_avelocity', 0.1);
+    { standing, a lean of 1 degree comes back up, 5 degrees fall (its center
+      is past its edge at 2.9) }
+    Mov.Brush.Scene.Rotation := Vector4(0, 0, 1, DegToRad(1));
+    Check(Mov.NearestUpAxis(Lean) = 2, 'a small lean: up again');
+    Mov.Brush.Scene.Rotation := Vector4(0, 0, 1, DegToRad(5));
+    Check(Mov.NearestUpAxis(Lean) mod 3 = 0, 'past its edge: onto its side');
+    CheckNear(DegToRad(85), Lean, 'with 85 degrees to go', 0.01);
   finally
     FreeAndNil(Game);
     FreeAndNil(World);
@@ -6037,6 +6072,11 @@ begin
     Game.PlayerCrouchHeld := False;
     Step(0.5);
     Check(not Game.CanStandUp(Eye), 'no room under the bar');
+    { with Doom 3's box through the map's triangles }
+    Game.PlayerByPhysics := True;
+    Check(not Game.CanStandUp(Eye), 'the box: no room under the bar');
+    Check(Game.CanStandUp(D3ToCge(Vector3(170, 80, 32))), 'the box: room beside it');
+    Game.PlayerByPhysics := False;
     Check(Game.Crouched, 'stays crouched under the bar');
     CheckNear(32, Game.EyeHeight, 'eye stays low under the bar');
     Eye := D3ToCge(Vector3(170, 80, 32));
@@ -11164,6 +11204,7 @@ end;
 {$I test_installs.inc}
 {$I test_settings.inc}
 {$I test_lookparity.inc}
+{$I test_playerphysics.inc}
 
 begin
   if GetEnvironmentVariable('CD3_ROQ_DUMP') <> '' then
@@ -11295,6 +11336,7 @@ begin
   TestPowerups;
   TestMountedFlashlight;
   TestStaminaSkinsKnockback;
+  TestPlayerPhysics;
   TestCrouchAndDeath;
   TestBrassAndRagdoll;
   TestArticulatedFigures;

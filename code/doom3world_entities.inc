@@ -1233,7 +1233,10 @@ begin
             if E.BoolValue('applyForce') or E.BoolValue('applyImpulse') then
               FKnockVel := FKnockVel + V * (SecondsPassed / 70)
             else
+            begin
               FKnockVel := V;
+              FKnockReplace := True;
+            end;
             if not FKnockAir and (FKnockVel.Z > 10) then
             begin
               FKnockAir := True;

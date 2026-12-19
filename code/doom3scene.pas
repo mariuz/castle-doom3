@@ -129,6 +129,9 @@ type
       volume could be lost: its sides lie in planes through the light, so
       which of them face it is a matter of rounding. }
     IsShadowVolume: Boolean;
+    { The player physics' copy of the collidable triangles (Doom3World);
+      freed with the scene. }
+    ClipData: TObject;
     destructor Destroy; override;
     constructor Create(AOwner: TComponent); override;
     procedure PrepareResources(const Options: TPrepareResourcesOptions;
@@ -449,6 +452,7 @@ end;
 destructor TD3Scene.Destroy;
 begin
   ClearOpenCasters;
+  FreeAndNil(ClipData);
   inherited;
 end;
 

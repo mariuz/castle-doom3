@@ -105,7 +105,7 @@ grep -q "Emitter emitter_ring_1 on" test_output/particles.log || { echo "::error
 run_test exactstages testmap "W:1,O:notarget,G:40 -100 0,A:-30,P:15,W:0.5,S,G:340 100 0,A:90,P:-70,W:0.5,S,G:400 250 0,A:180,W:0.5,S,G:420 -250 0,A:0,X,W:0.4,S,G:420 -250 0,A:90,O:activate fx_test_1,W:0.3,G:400 -150 0,A:90,P:-35,W:0.2,S,Q"
 grep -q 'Conditional stages: 1 shapes with an "if" condition' test_output/exactstages.log || { echo "::error::the crate_2 glow stage should be conditional (if parm7)"; exit 1; }
 grep -q "Special stages: 2 heat haze" test_output/exactstages.log || { echo "::error::the lit heat haze wall should add a haze overlay"; exit 1; }
-grep -q "Decal textures/test/decal_hole at 480 -250 68 (size 8" test_output/exactstages.log || { echo "::error::the bullet should leave a decal on the pillar"; exit 1; }
+grep -q "Decal textures/test/decal_hole at 480 -250 68\.25 (size 8" test_output/exactstages.log || { echo "::error::the bullet should leave a decal on the pillar"; exit 1; }
 grep -q "Decal textures/test/decal_hole at 400 -60 0 (size 32" test_output/exactstages.log || { echo "::error::the FX decal action should leave a decal on the floor"; exit 1; }
 # mirrors, deforms (tube, expand, move, eyeball), bumpy reflections, vertex colors, decals projected onto entities
 run_test deforms testmap "W:1,O:notarget,G:400 100 0,A:0,W:0.5,S,G:-150 90 0,A:180,W:0.5,S,G:40 120 0,A:30,W:0.5,S,W:1,S,G:60 150 0,A:90,W:0.3,S,G:-150 185 0,A:180,W:0.3,S,G:-60 60 0,A:135,W:0.3,S,G:60 -160 0,A:0,W:0.3,O:decal textures/test/decal_hole 16,W:0.3,S,Q"
