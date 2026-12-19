@@ -82,6 +82,8 @@ type
     Poly: Integer;
     Lo, Hi: TVector3;
     Stamp: Cardinal;
+    { who it blocks }
+    Player, Monsters: Boolean;
   end;
 
   TD3MessageEvent = procedure (const Msg: String) of object;
@@ -279,6 +281,8 @@ type
     { its sound key last played (snd_pain_small, snd_death...), for tests }
     LastSound: String;
     Radius, Height: Single;
+    { the part of it every shot hits (its mesh besides: RayMonster) }
+    HitRadius, HitHeight: Single;
     { where it was at the last trigger touches, and whether it moved since:
       an AI touches triggers only when it moved (idAI::AnimMove) }
     TouchPos: TVector3;
@@ -1257,6 +1261,10 @@ type
     { the map's AAS for monsters of the player's size (maps/<map>.aas48),
       nil when the map has none: then monsters walk straight }
     FAas: TD3AasFile;
+    { those for other sizes, by extension (nil: the map has none) }
+    FAasFiles: TStringList;
+    { what is around the monster that moves }
+    FMonsterSoup: TD3ClipSoup;
     { the areas seen from the player's eye in every direction (closed doors
       block), every PvsInterval s, and when it was computed }
     FPvs: Doom3Portals.TD3BoolArray;
@@ -1880,6 +1888,8 @@ type
       idAI::ReactionTo) }
     function ActorCanSeePlayer(const A: TD3Actor; const UseFov: Boolean;
       const KnownEnemy: Boolean = False): Boolean;
+    function WalkStep(const ME: TD3ModelEntity; const Mon: TD3Monster; const From, Step: TVector3;
+      const Radius, Height: Single): TVector3;
     function StepTowards(const From, Step: TVector3; const Radius, Height: Single): TVector3;
     { idAI::FindPathAroundObstacles (Doom 3 world): the direction a monster
       at Feet walking along Dir (flat, unit) takes past the living monsters,
@@ -2196,11 +2206,18 @@ type
     property PlayerPhysics: TD3PlayerPhysics read FPlayerPhysics;
     { The triangles around the player for it (Doom 3 coordinates). }
     procedure GatherPlayerClip(const Soup: TD3ClipSoup; const Region: TBox3D);
+    { The same for a monster: its clip polygons, no moveables and bodies. }
+    procedure GatherClip(const Soup: TD3ClipSoup; const Region: TBox3D; const ForMonster: Boolean);
     { A monster (Mon) or character (Mon nil) stands in the player's way
       (CONTENTS_BODY: alive, shown, solid), and he in its. }
     function BodyBlocks(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
     { Its box around its origin (Doom 3 axes); False without one. }
-    function BodyBox(const ME: TD3ModelEntity; const Mon: TD3Monster; out Lo, Hi: TVector3): Boolean;
+    function BodyBox(const ME: TD3ModelEntity; const Mon: TD3Monster; out Lo, Hi: TVector3;
+      const ForMoves: Boolean = False): Boolean;
+    { A monster's step as a box of its own size (Doom 3 world; False: it has
+      none): WalkStep and FlyStep's. }
+    function MonsterStep(const ME: TD3ModelEntity; const Mon: TD3Monster; const From, Delta: TVector3;
+      const Fly: Boolean; out NewPos: TVector3; out Blocked: Boolean): Boolean;
     { A walk from Feet to Goal (Doom 3 world) that a monster or character
       stands in: the shortest way around its box (from Feet to Goal), its
       name; False when none is in the way or both sides are shut. }
@@ -2764,13 +2781,18 @@ type
     { Where a monster at Pos (feet, Doom 3 coordinates) heads for to get to
       Goal: the next reachability of its AAS route (idAI::PathToGoal), or
       Goal itself (same area, no AAS, no route). }
-    function RouteWaypoint(var Route: TD3Route; const Pos, Goal: TVector3): TVector3;
+    function RouteWaypoint(var Route: TD3Route; const Pos, Goal: TVector3;
+      const ME: TD3ModelEntity = nil; const Radius: Single = 0): TVector3;
+    { The AAS for this monster's size ("use_aas"; nil: the player's), or the
+      aas48 when the map has none. }
+    function AasFor(const ME: TD3ModelEntity): TD3AasFile;
+    function ReachableArea(const Nav: TD3AasFile; const P: TVector3; const Size: Single): Integer;
     { The point a flyer at Pos (Doom 3 coordinates) heads for to get to
       Goal (idAASLocal::FlyPathToGoal): along its AAS route (walk, air
       and fly reachabilities) the furthest point it can fly straight to,
       Goal itself in the same area or without an AAS. }
     function FlyRouteWaypoint(var Route: TD3Route; const Pos, Goal: TVector3;
-      const Radius, Height: Single): TVector3;
+      const Radius, Height: Single; const ME: TD3ModelEntity = nil): TVector3;
     { Room for a box of that radius and height to fly straight from From to
       Dest (Doom 3 coordinates, origins at the box's bottom) }
     function FlyPathClear(const From, Dest: TVector3; const Radius, Height: Single): Boolean;
@@ -3407,6 +3429,7 @@ begin
   FMap := AMap;
   FPlayerPhysics := TD3PlayerPhysics.Create;
   FPlayerPhysics.OnGather := @GatherPlayerClip;
+  FMonsterSoup := TD3ClipSoup.Create;
   FCameraChainTime := -1;
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
@@ -3519,6 +3542,7 @@ begin
   Clear;
   FHangingFigures.Free;
   FPlayerPhysics.Free;
+  FMonsterSoup.Free;
   FMovers.Free;
   FElevators.Free;
   FBrass.Free;
@@ -3640,6 +3664,7 @@ begin
   FSoundAnchorLogged := 0;
   FAreaPortals := nil;
   FreeAndNil(FAas);
+  FreeAndNil(FAasFiles);
   FLocations := nil;
   FCombatNodes.Clear;
   FMoveables.Clear;
@@ -5316,19 +5341,22 @@ begin
   FSpeakers.Add(S);
 end;
 
-function TD3Game.RouteWaypoint(var Route: TD3Route; const Pos, Goal: TVector3): TVector3;
+function TD3Game.RouteWaypoint(var Route: TD3Route; const Pos, Goal: TVector3;
+  const ME: TD3ModelEntity; const Radius: Single): TVector3;
 const
   { a reachability point this close (horizontally) is passed }
   Reached = 12;
 var
   FromArea, ToArea, I: Integer;
   P: TVector3;
+  Nav: TD3AasFile;
 begin
   Result := Goal;
-  if FAas = nil then
+  Nav := AasFor(ME);
+  if Nav = nil then
     Exit;
-  FromArea := FAas.OriginAreaNum(Pos);
-  ToArea := FAas.OriginAreaNum(Goal);
+  FromArea := ReachableArea(Nav, Pos, Radius * 2);
+  ToArea := ReachableArea(Nav, Goal, Radius * 2);
   if (FromArea = 0) or (ToArea = 0) or (FromArea = ToArea) then
     Exit;
   if (Route.FromArea <> FromArea) or (Route.ToArea <> ToArea) or Route.Fly then
@@ -5336,7 +5364,7 @@ begin
     Route.FromArea := FromArea;
     Route.ToArea := ToArea;
     Route.Fly := False;
-    Route.Found := FAas.FindPath(FromArea, ToArea, WalkingTravelFlags, Route.Path);
+    Route.Found := Nav.FindPath(FromArea, ToArea, WalkingTravelFlags, Route.Path);
   end;
   if not Route.Found then
     Exit;
@@ -5344,7 +5372,7 @@ begin
     edge can still be in the area it's leaving) }
   for I := 0 to High(Route.Path) do
   begin
-    P := FAas.Areas[Route.Path[I].Area].Reach[Route.Path[I].Reach].Stop;
+    P := Nav.Areas[Route.Path[I].Area].Reach[Route.Path[I].Reach].Stop;
     if Sqr(P.X - Pos.X) + Sqr(P.Y - Pos.Y) > Sqr(Reached) then
       Exit(P);
   end;
@@ -5367,14 +5395,16 @@ begin
 end;
 
 function TD3Game.FlyRouteWaypoint(var Route: TD3Route; const Pos, Goal: TVector3;
-  const Radius, Height: Single): TVector3;
+  const Radius, Height: Single; const ME: TD3ModelEntity): TVector3;
+var
+  Nav: TD3AasFile;
 
   function AreaOf(const P: TVector3): Integer;
   begin
     { a flyer's origin is in the air: the area it's in, else the one below }
-    Result := FAas.PointAreaNum(P + Vector3(0, 0, 1));
+    Result := Nav.PointAreaNum(P + Vector3(0, 0, 1));
     if Result = 0 then
-      Result := FAas.OriginAreaNum(P);
+      Result := Nav.OriginAreaNum(P);
   end;
 
 var
@@ -5382,7 +5412,8 @@ var
   R: TD3AasReach;
 begin
   Result := Goal;
-  if FAas = nil then
+  Nav := AasFor(ME);
+  if Nav = nil then
     Exit;
   FromArea := AreaOf(Pos);
   ToArea := AreaOf(Goal);
@@ -5393,7 +5424,7 @@ begin
     Route.FromArea := FromArea;
     Route.ToArea := ToArea;
     Route.Fly := True;
-    Route.Found := FAas.FindPath(FromArea, ToArea, WalkingTravelFlags or TFL_FLY, Route.Path);
+    Route.Found := Nav.FindPath(FromArea, ToArea, WalkingTravelFlags or TFL_FLY, Route.Path);
   end;
   if not Route.Found or (Length(Route.Path) = 0) then
     Exit;
@@ -5402,7 +5433,7 @@ begin
   Result := Pos;
   for I := 0 to High(Route.Path) do
   begin
-    R := FAas.Areas[Route.Path[I].Area].Reach[Route.Path[I].Reach];
+    R := Nav.Areas[Route.Path[I].Area].Reach[Route.Path[I].Reach];
     if not FlyPathClear(Pos, R.Start, Radius, Height) then
     begin
       if I = 0 then
@@ -7366,8 +7397,8 @@ begin
     if (T > 0) and (T < Dist) then
     begin
       Closest := Origin + D * T;
-      if (Sqr(Closest.X - Mon.Center.X) + Sqr(Closest.Z - Mon.Center.Z) < Sqr(Mon.Radius)) and
-         (Abs(Closest.Y - Mon.Center.Y) < Mon.Height / 2) then
+      if (Sqr(Closest.X - Mon.Center.X) + Sqr(Closest.Z - Mon.Center.Z) < Sqr(Mon.HitRadius)) and
+         (Abs(Closest.Y - Mon.Center.Y) < Mon.HitHeight / 2) then
       begin
         Result := Mon;
         Dist := T;
@@ -9309,6 +9340,18 @@ begin
     [Count, All, Monster, Others]);
 end;
 
+function TD3Game.WalkStep(const ME: TD3ModelEntity; const Mon: TD3Monster; const From, Step: TVector3;
+  const Radius, Height: Single): TVector3;
+var
+  Blocked: Boolean;
+  P: TVector3;
+begin
+  if MonsterStep(ME, Mon, CgeToD3(From), CgeToD3(Step), False, P, Blocked) then
+    Result := D3ToCge(P)
+  else
+    Result := StepTowards(From, Step, Radius, Height);
+end;
+
 function TD3Game.StepTowards(const From, Step: TVector3; const Radius, Height: Single): TVector3;
 var
   NewPos, Center, FloorStart: TVector3;
@@ -9709,7 +9752,7 @@ begin
       Goal := Pos;
     { around walls: along its AAS route }
     if A.Moving then
-      Goal := FlyRouteWaypoint(A.Route, Pos, Goal, Radius, Height);
+      Goal := FlyRouteWaypoint(A.Route, Pos, Goal, Radius, Height, A.Model);
     if Speed > 0 then
       Vel := Vel + Seek(Goal) * A.FlySeekScale;
     { idAI::AddFlyBob }
@@ -9750,8 +9793,10 @@ begin
   { idAI::FlyTurn: moving, it faces where it flies }
   if A.Moving and not A.MoveDirect and (Sqr(Vel.X) + Sqr(Vel.Y) > 0.1) then
     A.IdealYaw := RadToDeg(ArcTan2(Vel.Y, Vel.X));
+  if not MonsterStep(A.Model, A.Monster, Pos, Vel * SecondsPassed, True, Goal, Blocked) then
+    Goal := CgeToD3(FlyStep(A.Model.Holder.Translation, D3ToCge(Vel * SecondsPassed), Radius, Height, Blocked));
   A.Model.Holder.Translation := D3ToCge(KeepOffPlayer(A.Model, A.Monster, Pos,
-    CgeToD3(FlyStep(A.Model.Holder.Translation, D3ToCge(Vel * SecondsPassed), Radius, Height, Blocked)),
+    Goal,
     False, Pos));
   if Blocked and A.MoveDirect then
   begin
@@ -9847,6 +9892,7 @@ begin
     FAas := TD3AasFile.Create;
     if not FAas.LoadFromVfs(TDoom3Map.MapBasePath(FMap.MapName) + '.aas48') then
       FreeAndNil(FAas);
+    FreeAndNil(FAasFiles);
   end;
   SpawnBindAnchors;
   for B in FMap.Brushes do
@@ -9945,7 +9991,11 @@ begin
   CallScript(AName, 'the console');
 end;
 
+function MonsterBoxOn: Boolean; forward;
+
 function TD3Game.SpawnMonster(const ME: TD3ModelEntity): TD3Monster;
+var
+  Lo, Hi: TVector3;
 begin
   Result := TD3Monster.Create;
   Result.Model := ME;
@@ -9958,6 +10008,17 @@ begin
   { "use_combat_bbox" with "maxs": that wide (the guardian's spawner) }
   if ME.Entity.BoolValue('use_combat_bbox') and (ME.Entity.Value('maxs') <> '') then
     Result.Radius := Max(8, ME.Entity.VectorValue('maxs', Vector3(20, 20, 36)).X);
+  Result.HitRadius := Result.Radius;
+  Result.HitHeight := Result.Height;
+  { else its "size" (boxes around the origin, turrets', stay so) }
+  if MonsterBoxOn and not ME.Entity.BoolValue('use_combat_bbox') and BodyBox(ME, Result, Lo, Hi, True) and
+     (Lo.Z = 0) then
+  begin
+    Result.Radius := Hi.X;
+    Result.Height := Hi.Z;
+    Result.HitRadius := Min(Result.HitRadius, Result.Radius);
+    Result.HitHeight := Min(Result.HitHeight, Result.Height);
+  end;
   Result.Yaw := ME.Entity.Angle;
   Result.Dormant := ME.Entity.BoolValue('trigger');
   { hidden until triggered: posed at its anim's "frame", not played (its
@@ -11275,7 +11336,7 @@ begin
           Exit;
         end;
         { around walls: towards the next point of the AAS route }
-        Waypoint := D3ToCge(RouteWaypoint(M.Route, CgeToD3(M.Position), CgeToD3(PlayerPos)));
+        Waypoint := D3ToCge(RouteWaypoint(M.Route, CgeToD3(M.Position), CgeToD3(PlayerPos), M.Model, M.Radius));
         Step := Waypoint - M.Position;
         Step.Y := 0;
         if Step.Length < 0.5 then
@@ -11287,7 +11348,7 @@ begin
         if not Step.IsZero then
           SetMonsterYaw(M, RadToDeg(ArcTan2(-Step.Z, Step.X)));
         M.Model.Holder.Translation := D3ToCge(KeepOffPlayer(M.Model, M, CgeToD3(M.Position),
-          CgeToD3(StepTowards(M.Position, Step, M.Radius, M.Height)), False, TVector3.Zero));
+          CgeToD3(WalkStep(M.Model, M, M.Position, Step, M.Radius, M.Height)), False, TVector3.Zero));
       end;
     msAttack:
       begin
@@ -13871,7 +13932,7 @@ begin
       Dir := Vector3(Dir.X * Cos(DegToRad(A.Yaw)) - Dir.Y * Sin(DegToRad(A.Yaw)),
         Dir.X * Sin(DegToRad(A.Yaw)) + Dir.Y * Cos(DegToRad(A.Yaw)), 0);
       A.Model.Holder.Translation := D3ToCge(KeepOffPlayer(A.Model, A.Monster, Pos,
-        CgeToD3(StepTowards(A.Model.Holder.Translation, D3ToCge(Dir), ActorRadius(A), ActorHeight(A))),
+        CgeToD3(WalkStep(A.Model, A.Monster, A.Model.Holder.Translation, D3ToCge(Dir), ActorRadius(A), ActorHeight(A))),
         False, Pos));
     end else
     if A.Moving then
@@ -13879,7 +13940,7 @@ begin
       Dir := Vector3(A.Goal.X - Pos.X, A.Goal.Y - Pos.Y, 0);
       Dist := Dir.Length;
       { around walls: towards the next point of the AAS route }
-      Waypoint := RouteWaypoint(A.Route, Pos, A.Goal);
+      Waypoint := RouteWaypoint(A.Route, Pos, A.Goal, A.Model, ActorRadius(A));
       SteerDir := Vector3(Waypoint.X - Pos.X, Waypoint.Y - Pos.Y, 0);
       if SteerDir.Length < 0.5 then
         SteerDir := Dir;
@@ -13904,7 +13965,7 @@ begin
         if A.Monster <> nil then
           { monsters collide with the world, and walk around each other
             and moveables }
-          Pos := CgeToD3(StepTowards(A.Model.Holder.Translation,
+          Pos := CgeToD3(WalkStep(A.Model, A.Monster, A.Model.Holder.Translation,
             D3ToCge(AvoidObstacles(A.Monster, Pos, SteerDir, Dist, Step, SecondsPassed)),
             A.Monster.Radius, A.Monster.Height))
         else

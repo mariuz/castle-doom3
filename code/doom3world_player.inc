@@ -41,7 +41,7 @@ const
   Cell = 128;
 var
   Model: TD3CollisionModel;
-  I, J, X, Y, Index: Integer;
+  I, J, X, Y, Index, Players: Integer;
   V: array [0..2] of TVector3;
   Lo, Hi: TVector3;
 
@@ -66,8 +66,9 @@ var
 var
   X0, X1, Y0, Y1: Integer;
 begin
-  { the collision model's polygons that block the player, by 128 wide
-    cells of the map }
+  { the collision model's polygons that block the player or monsters, by
+    128 wide cells of the map }
+  Players := 0;
   Model := FMap.Collision.World;
   FClipModel := Model;
   FClipPolys := nil;
@@ -78,9 +79,14 @@ begin
   Index := 0;
   for I := 0 to High(Model.Polygons) do
   begin
-    if (Length(Model.Polygons[I].Verts) < 3) or
-       not Decls.Material(Model.Polygons[I].Material).BlocksPlayer then
+    if Length(Model.Polygons[I].Verts) < 3 then
       Continue;
+    FClipPolys[Index].Player := Decls.Material(Model.Polygons[I].Material).BlocksPlayer;
+    FClipPolys[Index].Monsters := Decls.Material(Model.Polygons[I].Material).BlocksMonsters;
+    if not (FClipPolys[Index].Player or FClipPolys[Index].Monsters) then
+      Continue;
+    if FClipPolys[Index].Player then
+      Inc(Players);
     FClipPolys[Index].Poly := I;
     V[0] := VertexOf(Model.Polygons[I], 0);
     FClipPolys[Index].Lo := V[0];
@@ -120,10 +126,15 @@ begin
       end;
   end;
   WritelnLog('Doom3World', 'Player physics: %d polygons of the collision model, %d x %d cells',
-    [Length(FClipPolys), FClipGridW, FClipGridH]);
+    [Players, FClipGridW, FClipGridH]);
 end;
 
 procedure TD3Game.GatherPlayerClip(const Soup: TD3ClipSoup; const Region: TBox3D);
+begin
+  GatherClip(Soup, Region, False);
+end;
+
+procedure TD3Game.GatherClip(const Soup: TD3ClipSoup; const Region: TBox3D; const ForMonster: Boolean);
 const
   Cell = 128;
 
@@ -161,6 +172,8 @@ const
           if P^.Stamp = FClipStamp then
             Continue;
           P^.Stamp := FClipStamp;
+          if (ForMonster and not P^.Monsters) or (not ForMonster and not P^.Player) then
+            Continue;
           if (P^.Lo.X > Region.Max.X) or (P^.Hi.X < Region.Min.X) or
              (P^.Lo.Y > Region.Max.Y) or (P^.Hi.Y < Region.Min.Y) or
              (P^.Lo.Z > Region.Max.Z) or (P^.Hi.Z < Region.Min.Z) then
@@ -274,6 +287,9 @@ begin
     if not Skip then
       AddTransform(C, CgeRegion);
   end;
+  { monsters and moveables in a monster's way: AvoidObstacles }
+  if ForMonster then
+    Exit;
   for M in FMoveables do
   begin
     if M.Brush.Hidden or (M.Brush.Scene = nil) or (M = FGrabbed) then
@@ -313,7 +329,8 @@ begin
     ((Mon = nil) or ((Mon.State <> msDead) and (Mon <> FGrabbedMonster)));
 end;
 
-function TD3Game.BodyBox(const ME: TD3ModelEntity; const Mon: TD3Monster; out Lo, Hi: TVector3): Boolean;
+function TD3Game.BodyBox(const ME: TD3ModelEntity; const Mon: TD3Monster; out Lo, Hi: TVector3;
+  const ForMoves: Boolean): Boolean;
 
   function Key(const N: String): String;
   begin
@@ -330,7 +347,7 @@ begin
     cyberdemon) blocks nobody (idAI::Spawn) }
   Lo := TVector3.Zero;
   Hi := TVector3.Zero;
-  if (StrToIntDef(Key('big_monster'), 0) <> 0) or (StrToIntDef(Key('noclipmodel'), 0) <> 0) then
+  if (not ForMoves and (StrToIntDef(Key('big_monster'), 0) <> 0)) or (StrToIntDef(Key('noclipmodel'), 0) <> 0) then
     Exit(False);
   if (Key('mins') <> '') and (Key('maxs') <> '') then
   begin
@@ -347,6 +364,154 @@ begin
     Hi := Vector3(S.X / 2, S.Y / 2, S.Z);
   end;
   Result := (Hi.X > Lo.X) and (Hi.Y > Lo.Y) and (Hi.Z > Lo.Z);
+end;
+
+var
+  MonsterBox: Integer = -1;
+
+{ Monsters move as boxes of their own size, by the AAS for it (env
+  CD3_MONSTER_BOX=0: rays, 40 wide, by aas48). }
+function MonsterBoxOn: Boolean;
+begin
+  if MonsterBox < 0 then
+    MonsterBox := Ord(GetEnvironmentVariable('CD3_MONSTER_BOX') <> '0');
+  Result := MonsterBox <> 0;
+end;
+
+function TD3Game.MonsterStep(const ME: TD3ModelEntity; const Mon: TD3Monster; const From, Delta: TVector3;
+  const Fly: Boolean; out NewPos: TVector3; out Blocked: Boolean): Boolean;
+const
+  { idPhysics_Monster's maxStepHeight }
+  MaxStep = 18;
+  { a long frame's steps one by one, so each stair is climbed }
+  MaxPiece = 8;
+  MaxDrop = 400;
+var
+  Lo, Hi: TVector3;
+
+  procedure Gather(const P, Reach: TVector3; const Down: Single);
+  var
+    R: TBox3D;
+    Margin: TVector3;
+  begin
+    Margin := Vector3(Abs(Reach.X) + 2, Abs(Reach.Y) + 2, Abs(Reach.Z) + MaxStep * 2 + 2);
+    R := Box3D(P + Lo - Margin, P + Hi + Margin);
+    R.Data[0].Z := R.Data[0].Z - Down;
+    FMonsterSoup.Clear;
+    GatherClip(FMonsterSoup, R, True);
+  end;
+
+var
+  Pieces, I: Integer;
+  OnFloor: Boolean;
+  T: TD3BoxTrace;
+begin
+  Blocked := False;
+  NewPos := From;
+  Result := MonsterBoxOn and BodyBox(ME, Mon, Lo, Hi, True);
+  if not Result or Delta.IsPerfectlyZero then
+    Exit;
+  Pieces := Max(1, Ceil(Delta.Length / MaxPiece));
+  { (stairs take it up or down with every piece) }
+  if Fly then
+    Gather(From, Delta, 0)
+  else
+    Gather(From, Delta + Vector3(0, 0, (Pieces - 1) * MaxStep), 0);
+  if Fly then
+  begin
+    for I := 1 to Pieces do
+      if D3SlideBox(FMonsterSoup, NewPos, Delta / Pieces, Lo, Hi) <> srFree then
+        Blocked := True;
+    Exit;
+  end;
+  { a floor that rose into it (a lift), or it was put a little into one }
+  T := FMonsterSoup.Trace(From + Vector3(0, 0, MaxStep), Vector3(0, 0, -MaxStep), Lo, Hi);
+  if (T.Fraction < 1) and (T.Fraction > 0) then
+    NewPos := T.EndPos;
+  { in the air it only falls, straight down: its anim moves it on the
+    ground (idPhysics_Monster::Evaluate). mars_city2's admin_imp2_2, which
+    drops out of a shaft, was moved over a pipe and hung there }
+  T := FMonsterSoup.Trace(NewPos, Vector3(0, 0, -MaxStep), Lo, Hi);
+  OnFloor := T.Fraction < 1;
+  if OnFloor then
+    NewPos := T.EndPos;
+  for I := 1 to Pieces do
+  begin
+    if not OnFloor then
+      Break;
+    Blocked := D3StepBox(FMonsterSoup, NewPos, Delta / Pieces, Lo, Hi, MaxStep, OnFloor) = srBlocked;
+  end;
+  if not OnFloor then
+  begin
+    { off a ledge: down to what is below }
+    Gather(NewPos, TVector3.Zero, MaxDrop);
+    T := FMonsterSoup.Trace(NewPos, Vector3(0, 0, -MaxDrop), Lo, Hi);
+    if T.Fraction < 1 then
+      NewPos := T.EndPos;
+  end;
+  { never out of the map's areas (StepTowards) }
+  if (NewPos.Z < From.Z - 32) and (FMap.AreaAt(D3ToCge(NewPos + Vector3(0, 0, 32))) < 0) and
+     (FMap.AreaAt(D3ToCge(From + Vector3(0, 0, 32))) >= 0) then
+    NewPos := From;
+end;
+
+function TD3Game.AasFor(const ME: TD3ModelEntity): TD3AasFile;
+var
+  Ext: String;
+  I: Integer;
+  F: TD3AasFile;
+begin
+  Result := FAas;
+  if (ME = nil) or (FMap.MapName = '') or not MonsterBoxOn then
+    Exit;
+  Ext := ME.Entity.Value('use_aas');
+  if (Ext = '') and (ME.EntityDef <> nil) then
+    Ext := ME.EntityDef.Values['use_aas'];
+  Ext := LowerCase(Ext);
+  if (Ext = '') or (Ext = 'aas48') then
+    Exit;
+  if FAasFiles = nil then
+  begin
+    FAasFiles := TStringList.Create;
+    FAasFiles.OwnsObjects := True;
+  end;
+  I := FAasFiles.IndexOf(Ext);
+  if I < 0 then
+  begin
+    F := TD3AasFile.Create;
+    if not F.LoadFromVfs(TDoom3Map.MapBasePath(FMap.MapName) + '.' + Ext) then
+      FreeAndNil(F);
+    I := FAasFiles.AddObject(Ext, F);
+    if F <> nil then
+      WritelnLog('Doom3World', 'AAS "%s" for %s: %d areas', [Ext, ME.Entity.Name, Length(F.Areas)])
+    else
+      WritelnLog('Doom3World', 'No AAS "%s" for %s: the one for small monsters', [Ext, ME.Entity.Name]);
+  end;
+  if FAasFiles.Objects[I] <> nil then
+    Result := TD3AasFile(FAasFiles.Objects[I]);
+end;
+
+function TD3Game.ReachableArea(const Nav: TD3AasFile; const P: TVector3; const Size: Single): Integer;
+var
+  Ring, K: Integer;
+  R: Single;
+begin
+  { idAI::PointReachableAreaNum: the area it is in, else a near one, up to
+    twice the monster's size (the player by a wall, where a big one can't
+    stand) }
+  Result := Nav.OriginAreaNum(P);
+  if (Result <> 0) or (Size <= 0) then
+    Exit;
+  for Ring := 1 to 4 do
+  begin
+    R := Size * Ring / 4;
+    for K := 0 to 7 do
+    begin
+      Result := Nav.OriginAreaNum(P + Vector3(Cos(K * Pi / 4) * R, Sin(K * Pi / 4) * R, 0));
+      if Result <> 0 then
+        Exit;
+    end;
+  end;
 end;
 
 function TD3Game.BodyDetour(const Feet, Goal: TVector3; out Way: TD3PointArray; out Who: String): Boolean;
