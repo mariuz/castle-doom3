@@ -2196,6 +2196,23 @@ type
     property PlayerPhysics: TD3PlayerPhysics read FPlayerPhysics;
     { The triangles around the player for it (Doom 3 coordinates). }
     procedure GatherPlayerClip(const Soup: TD3ClipSoup; const Region: TBox3D);
+    { A monster (Mon) or character (Mon nil) stands in the player's way
+      (CONTENTS_BODY: alive, shown, solid), and he in its. }
+    function BodyBlocks(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
+    { Its box around its origin (Doom 3 axes); False without one. }
+    function BodyBox(const ME: TD3ModelEntity; const Mon: TD3Monster; out Lo, Hi: TVector3): Boolean;
+    { A walk from Feet to Goal (Doom 3 world) that a monster or character
+      stands in: the shortest way around its box (from Feet to Goal), its
+      name; False when none is in the way or both sides are shut. }
+    function BodyDetour(const Feet, Goal: TVector3; out Way: TD3PointArray; out Who: String): Boolean;
+    { A player standing at P (Doom 3 world) would be in a monster or character. }
+    function BodyAt(const P: TVector3; const Margin: Single): Boolean;
+    { Its box touches the player's. }
+    function BodyInPlayer(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
+    { Its move From .. NewPos (Doom 3 world) as far as the player lets it,
+      then along his side; Around: past him, on its way to Goal. }
+    function KeepOffPlayer(const ME: TD3ModelEntity; const Mon: TD3Monster;
+      const From, NewPos: TVector3; const Around: Boolean; const Goal: TVector3): TVector3;
     { the knockback threw the player up (the view turns its gravity off
       until it lands, at the height it took off from) }
     property KnockbackAirborne: Boolean read FKnockAir;
@@ -9425,6 +9442,12 @@ begin
       P := CgeToD3(A.Model.Holder.Translation);
       Add(A.Model.Entity.Name, P, ActorRadius(A), P.Z, P.Z + ActorHeight(A));
     end;
+  { the player, unless it is after him (GetObstacles ignores the enemy) }
+  if PlayerByPhysics and not PlayerDead and (Mover.Actor <> nil) and not Mover.Actor.HasEnemy then
+  begin
+    P := CgeToD3(PlayerFeet);
+    Add('the player', P, PlayerRadius, P.Z, P.Z + PlayerBodyHeight);
+  end;
   for M in FMoveables do
     if not M.Brush.Hidden and (M.Brush.Scene <> nil) and M.Brush.Scene.Exists then
     begin
@@ -9727,8 +9750,9 @@ begin
   { idAI::FlyTurn: moving, it faces where it flies }
   if A.Moving and not A.MoveDirect and (Sqr(Vel.X) + Sqr(Vel.Y) > 0.1) then
     A.IdealYaw := RadToDeg(ArcTan2(Vel.Y, Vel.X));
-  A.Model.Holder.Translation := FlyStep(A.Model.Holder.Translation, D3ToCge(Vel * SecondsPassed),
-    Radius, Height, Blocked);
+  A.Model.Holder.Translation := D3ToCge(KeepOffPlayer(A.Model, A.Monster, Pos,
+    CgeToD3(FlyStep(A.Model.Holder.Translation, D3ToCge(Vel * SecondsPassed), Radius, Height, Blocked)),
+    False, Pos));
   if Blocked and A.MoveDirect then
   begin
     { a charge stops at the wall }
@@ -11262,7 +11286,8 @@ begin
             Dist, MonsterWalkSpeed * SecondsPassed, SecondsPassed));
         if not Step.IsZero then
           SetMonsterYaw(M, RadToDeg(ArcTan2(-Step.Z, Step.X)));
-        M.Model.Holder.Translation := StepTowards(M.Position, Step, M.Radius, M.Height);
+        M.Model.Holder.Translation := D3ToCge(KeepOffPlayer(M.Model, M, CgeToD3(M.Position),
+          CgeToD3(StepTowards(M.Position, Step, M.Radius, M.Height)), False, TVector3.Zero));
       end;
     msAttack:
       begin
@@ -13160,7 +13185,9 @@ begin
         EventResult := D3EntityValue(0);
     'closestEnemyToPoint':
       EventResult := D3EntityValue(0);
-    'canBecomeSolid': EventResult := D3FloatValue(1);
+    { (of what can be in its way, only the player) }
+    'canBecomeSolid': EventResult := D3FloatValue(Ord(not BodyInPlayer(A.Model, A.Monster)));
+    'becomeSolid', 'becomeNonSolid': A.Model.NonSolid := N = 'becomeNonSolid';
     'getTurnDelta': EventResult := D3FloatValue(NormalizeYaw(A.IdealYaw - A.Yaw));
     'facingIdeal': EventResult := D3FloatValue(Ord(Abs(NormalizeYaw(A.IdealYaw - A.Yaw)) < 1));
     'getCurrentYaw': EventResult := D3FloatValue(A.Yaw);
@@ -13285,7 +13312,7 @@ begin
       end;
     'setBoneMod', 'allowMovement',
     'disablePain', 'enablePain',
-    'animTurn', 'becomeSolid', 'becomeNonSolid',
+    'animTurn',
     'preventPain',
     'checkAnim', 'setAnimPrefix', 'wakeOnFlashlight',
     'setSmokeVisibility', 'markUsed', 'muzzleFlash':
@@ -13843,8 +13870,9 @@ begin
       Dir := A.Model.Instance.LastOriginDelta;
       Dir := Vector3(Dir.X * Cos(DegToRad(A.Yaw)) - Dir.Y * Sin(DegToRad(A.Yaw)),
         Dir.X * Sin(DegToRad(A.Yaw)) + Dir.Y * Cos(DegToRad(A.Yaw)), 0);
-      A.Model.Holder.Translation := StepTowards(A.Model.Holder.Translation, D3ToCge(Dir),
-        ActorRadius(A), ActorHeight(A));
+      A.Model.Holder.Translation := D3ToCge(KeepOffPlayer(A.Model, A.Monster, Pos,
+        CgeToD3(StepTowards(A.Model.Holder.Translation, D3ToCge(Dir), ActorRadius(A), ActorHeight(A))),
+        False, Pos));
     end else
     if A.Moving then
     begin
@@ -13881,6 +13909,8 @@ begin
             A.Monster.Radius, A.Monster.Height))
         else
           Pos := Pos + SteerDir * Min(Step, Dist);
+        Pos := KeepOffPlayer(A.Model, A.Monster, CgeToD3(A.Model.Holder.Translation), Pos,
+          A.Monster = nil, A.Goal);
       end;
       A.Model.Holder.Translation := D3ToCge(Pos);
     end;

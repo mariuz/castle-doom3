@@ -310,6 +310,8 @@ type
     FLastDeathAt: TVector3;
     FWalkLastFloor: TVector3;
     FWalkRerouted, FWalkCrouch: Boolean;
+    { asked once a place for a way around who stands there }
+    FWalkBodyAsked: Boolean;
     FWalkRerouteSpot: TVector3;
     FWalkRerouteTries: Integer;
     { the walk's detours (where and when, FViewClock): three at one spot in
@@ -8267,6 +8269,7 @@ begin
       FWalkPutStreak := 0;
       FWalkFightHold := 0;
       FWalkRerouted := False;
+      FWalkBodyAsked := False;
       FWalkCrouch := False;
       FWalkJumpAt := 0;
     end;
@@ -8649,7 +8652,7 @@ var
   Mover: TD3Mover;
   El: TD3Elevator;
   I, BestFloor, FeetFloor: Integer;
-  Reason, GoalName: String;
+  Reason, GoalName, Who: String;
   D, BestD, Along, SegLen, Extra: Single;
   Seg: Integer;
   Near: TBox3D;
@@ -8731,6 +8734,27 @@ var
       not FGame.HazardAt(D3ToCge(At), 16, What);
   end;
 
+  { Hop, then the route from Seg (RouteAhead's) on }
+  procedure TakeDetour;
+  var
+    I: Integer;
+  begin
+    FRoute := Concat(Hop, Copy(FRoute, Seg + 1, MaxInt));
+    for I := 0 to High(FRouteMarks) do
+      FRouteMarks[I] := FRouteMarks[I] - Seg - 1 + Length(Hop);
+    FRouteSeg := 0;
+    FRouteAlong := 0;
+    FRouteLastEye := Camera.Translation;
+    Inc(FWalkReroutes);
+    FWalkDetours := Concat(FWalkDetours, [Feet]);
+    FWalkDetourTimes := Concat(FWalkDetourTimes, [FViewClock]);
+    if Length(FWalkDetours) > 32 then
+    begin
+      Delete(FWalkDetours, 0, 1);
+      Delete(FWalkDetourTimes, 0, 1);
+    end;
+  end;
+
 begin
   FWalkStuck := FWalkStuck + SecondsPassed;
   if Fell then
@@ -8781,6 +8805,29 @@ begin
       FWalkCrouch := True;
       WritelnLog('GameViewPlay', 'Walk: crouching at %s', [Feet.ToString]);
     end;
+    { someone stands in the way: around them, to the route's first point
+      past them }
+    if (FWalkStuck >= 0.3) and not FWalkBodyAsked and FBoxHas and not Looping then
+    begin
+      FWalkBodyAsked := True;
+      { at most twice a place: one that comes back here doesn't help }
+      LoopCount := 0;
+      for I := 0 to High(FWalkDetours) do
+        if (FViewClock - FWalkDetourTimes[I] < 240) and (PointsDistance(FWalkDetours[I], Feet) < 128) then
+          Inc(LoopCount);
+      for I := 2 to 16 do
+      begin
+        if LoopCount >= 2 then
+          Break;
+        Ahead := RouteAhead(16 * I);
+        if not FGame.BodyAt(Ahead, 6) and FGame.BodyDetour(Feet, Ahead, Hop, Who) then
+        begin
+          WritelnLog('GameViewPlay', 'Walk: around %s at %s', [Who, Feet.ToString]);
+          TakeDetour;
+          Exit;
+        end;
+      end;
+    end;
     { off the line the route takes (pushed off by a corner, a monster, a
       ledge): a new route from the feet along the AAS to the route's point
       128 further, once a place }
@@ -8801,20 +8848,7 @@ begin
       begin
         WritelnLog('GameViewPlay', 'Walk: around the corner at %s: %d points to %s',
           [Feet.ToString, Length(Hop), Ahead.ToString]);
-        FRoute := Concat(Hop, Copy(FRoute, Seg + 1, MaxInt));
-        for I := 0 to High(FRouteMarks) do
-          FRouteMarks[I] := FRouteMarks[I] - Seg - 1 + Length(Hop);
-        FRouteSeg := 0;
-        FRouteAlong := 0;
-        FRouteLastEye := Camera.Translation;
-        Inc(FWalkReroutes);
-        FWalkDetours := Concat(FWalkDetours, [Feet]);
-        FWalkDetourTimes := Concat(FWalkDetourTimes, [FViewClock]);
-        if Length(FWalkDetours) > 32 then
-        begin
-          Delete(FWalkDetours, 0, 1);
-          Delete(FWalkDetourTimes, 0, 1);
-        end;
+        TakeDetour;
         Exit;
       end;
     end;
@@ -9143,6 +9177,7 @@ begin
   FWalkUsed := False;
   FWalkElevatorTries := 0;
   FWalkRerouted := False;
+  FWalkBodyAsked := False;
   FWalkCrouch := False;
   FWalkJumpAt := 0;
   FWalkProgressAt := FRouteWalked;

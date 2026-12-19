@@ -103,6 +103,8 @@ type
     TorsoChannel: String;
     { "hide": built but not shown until triggered (idAI / idAnimated) }
     Hidden: Boolean;
+    { its script's becomeNonSolid: it blocks nobody }
+    NonSolid: Boolean;
     { TD3Game looked for its "deform particle" meshes (the lost soul's fire) }
     ParticleDeformsChecked: Boolean;
     { "def_head": the head, a separate md5 model following the body's

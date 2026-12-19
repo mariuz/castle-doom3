@@ -217,8 +217,34 @@ const
       AddTransform(T[I], CgeRegion);
   end;
 
+  { CONTENTS_BODY: living monsters and characters }
+  procedure AddBody(const ME: TD3ModelEntity; const Mon: TD3Monster);
+  var
+    Lo, Hi, P, H: TVector3;
+    K: Integer;
+  begin
+    if not BodyBlocks(ME, Mon) then
+      Exit;
+    P := CgeToD3(ME.Holder.Translation);
+    { far ones without reading their keys (the widest is 200, 300 high) }
+    if (P.X > Region.Max.X + 400) or (P.X < Region.Min.X - 400) or
+       (P.Y > Region.Max.Y + 400) or (P.Y < Region.Min.Y - 400) or
+       not BodyBox(ME, Mon, Lo, Hi) then
+      Exit;
+    Lo := Lo + P;
+    Hi := Hi + P;
+    for K := 0 to 2 do
+      if (Lo.Data[K] > Region.Max.Data[K]) or (Hi.Data[K] < Region.Min.Data[K]) then
+        Exit;
+    H := (Hi - Lo) * 0.5;
+    { no item: it carries nobody }
+    Soup.AddBox((Lo + Hi) * 0.5, Vector3(H.X, 0, 0), Vector3(0, H.Y, 0), Vector3(0, 0, H.Z), nil);
+  end;
+
 var
   K: Integer;
+  Mon: TD3Monster;
+  A: TD3Actor;
   C: TCastleTransform;
   CgeRegion, Grown: TBox3D;
   M: TD3Moveable;
@@ -266,6 +292,312 @@ begin
       Soup.AddBox(P, M.Turned(Vector3(M.HalfSize.X, 0, 0)), M.Turned(Vector3(0, M.HalfSize.Y, 0)),
         M.Turned(Vector3(0, 0, M.HalfSize.Z)), Pointer(M.Brush.Scene));
   end;
+  Soup.Bodies := True;
+  for Mon in FMonsters do
+    AddBody(Mon.Model, Mon);
+  for A in FActors do
+    if A.Monster = nil then
+      AddBody(A.Model, nil);
+  Soup.Bodies := False;
+end;
+
+var
+  BodiesBlock: Integer = -1;
+
+function TD3Game.BodyBlocks(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
+begin
+  if BodiesBlock < 0 then
+    BodiesBlock := Ord(GetEnvironmentVariable('CD3_BODIES_BLOCK') <> '0');
+  { hidden and dead ones have no contents }
+  Result := (BodiesBlock <> 0) and ME.Holder.Exists and not ME.Hidden and not ME.NonSolid and
+    ((Mon = nil) or ((Mon.State <> msDead) and (Mon <> FGrabbedMonster)));
+end;
+
+function TD3Game.BodyBox(const ME: TD3ModelEntity; const Mon: TD3Monster; out Lo, Hi: TVector3): Boolean;
+
+  function Key(const N: String): String;
+  begin
+    Result := ME.Entity.Value(N);
+    if (Result = '') and not ME.Entity.HasKey(N) and (ME.EntityDef <> nil) then
+      Result := ME.EntityDef.Values[N];
+  end;
+
+var
+  S: TVector3;
+begin
+  { idEntity::InitDefaultPhysics: "mins" and "maxs", else "size" around the
+    origin; it doesn't turn with the monster. A "big_monster" (the
+    cyberdemon) blocks nobody (idAI::Spawn) }
+  Lo := TVector3.Zero;
+  Hi := TVector3.Zero;
+  if (StrToIntDef(Key('big_monster'), 0) <> 0) or (StrToIntDef(Key('noclipmodel'), 0) <> 0) then
+    Exit(False);
+  if (Key('mins') <> '') and (Key('maxs') <> '') then
+  begin
+    Lo := ParseVector3(Key('mins'), TVector3.Zero);
+    Hi := ParseVector3(Key('maxs'), TVector3.Zero);
+  end else
+  begin
+    if Mon <> nil then
+      S := Vector3(Mon.Radius * 2, Mon.Radius * 2, Mon.Height)
+    else
+      S := Vector3(32, 32, 72);
+    S := ParseVector3(Key('size'), S);
+    Lo := Vector3(-S.X / 2, -S.Y / 2, 0);
+    Hi := Vector3(S.X / 2, S.Y / 2, S.Z);
+  end;
+  Result := (Hi.X > Lo.X) and (Hi.Y > Lo.Y) and (Hi.Z > Lo.Z);
+end;
+
+function TD3Game.BodyDetour(const Feet, Goal: TVector3; out Way: TD3PointArray; out Who: String): Boolean;
+var
+  Lo, Hi: TVector3;
+  Corners: array [0..3] of TVector3;
+
+  { between two points through the body's box, grown by the player's }
+  function Through(const A, B: TVector3): Boolean;
+  var
+    K: Integer;
+    D, T0, T1, Enter, Leave: Single;
+  begin
+    Enter := 0;
+    Leave := 1;
+    for K := 0 to 1 do
+    begin
+      D := B.Data[K] - A.Data[K];
+      if Abs(D) < 1e-4 then
+      begin
+        if (A.Data[K] <= Lo.Data[K]) or (A.Data[K] >= Hi.Data[K]) then
+          Exit(False);
+        Continue;
+      end;
+      T0 := (Lo.Data[K] - A.Data[K]) / D;
+      T1 := (Hi.Data[K] - A.Data[K]) / D;
+      Enter := Max(Enter, Min(T0, T1));
+      Leave := Min(Leave, Max(T0, T1));
+    end;
+    Result := Enter < Leave;
+  end;
+
+  { past the body, and nothing solid across the player's width }
+  function WayClear(const A, B: TVector3): Boolean;
+  var
+    Side: TVector3;
+    K: Integer;
+  begin
+    Result := not Through(A, B);
+    if not Result then
+      Exit;
+    Side := Vector3(A.Y - B.Y, B.X - A.X, 0);
+    if Side.Length < 0.01 then
+      Exit;
+    Side := Side.Normalize * (PlayerRadius - 1);
+    for K := -1 to 1 do
+      if FMap.World.WorldSegmentCollision(D3ToCge(Vector3(A.X, A.Y, Feet.Z + 30) + Side * K),
+           D3ToCge(Vector3(B.X, B.Y, Feet.Z + 30) + Side * K)) then
+        Exit(False);
+  end;
+
+  function InWay(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
+  const
+    Beside = 4;
+  var
+    P: TVector3;
+    Best, Len: Single;
+    I, J: Integer;
+  begin
+    Result := False;
+    if not BodyBlocks(ME, Mon) or not BodyBox(ME, Mon, Lo, Hi) then
+      Exit;
+    P := CgeToD3(ME.Holder.Translation);
+    Lo := Lo + P - Vector3(PlayerRadius, PlayerRadius, PlayerBodyHeight);
+    Hi := Hi + P + Vector3(PlayerRadius, PlayerRadius, 0);
+    if (Feet.Z <= Lo.Z) or (Feet.Z >= Hi.Z) or not Through(Feet, Goal) then
+      Exit;
+    Corners[0] := Vector3(Lo.X - Beside, Lo.Y - Beside, Feet.Z);
+    Corners[1] := Vector3(Hi.X + Beside, Lo.Y - Beside, Feet.Z);
+    Corners[2] := Vector3(Hi.X + Beside, Hi.Y + Beside, Feet.Z);
+    Corners[3] := Vector3(Lo.X - Beside, Hi.Y + Beside, Feet.Z);
+    { past one corner or two next to each other, the shortest clear way }
+    Best := MaxSingle;
+    for I := 0 to 3 do
+      if WayClear(Feet, Corners[I]) then
+        for J := 0 to 3 do
+        begin
+          if ((I + J) mod 2 = 0) and (I <> J) then
+            Continue;
+          Len := (Corners[I] - Feet).Length + (Corners[J] - Corners[I]).Length + (Goal - Corners[J]).Length;
+          if (Len < Best) and WayClear(Corners[J], Goal) and ((I = J) or WayClear(Corners[I], Corners[J])) then
+          begin
+            Best := Len;
+            if I = J then
+              Way := [Feet, Corners[I], Goal]
+            else
+              Way := [Feet, Corners[I], Corners[J], Goal];
+            Who := ME.Entity.Name;
+            Result := True;
+          end;
+        end;
+  end;
+
+var
+  Mon: TD3Monster;
+  A: TD3Actor;
+begin
+  Way := nil;
+  Who := '';
+  for Mon in FMonsters do
+    if InWay(Mon.Model, Mon) then
+      Exit(True);
+  for A in FActors do
+    if (A.Monster = nil) and InWay(A.Model, nil) then
+      Exit(True);
+  Result := False;
+end;
+
+function TD3Game.BodyAt(const P: TVector3; const Margin: Single): Boolean;
+
+  function Contains(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
+  var
+    Lo, Hi, D: TVector3;
+    R: Single;
+  begin
+    Result := False;
+    if not BodyBlocks(ME, Mon) or not BodyBox(ME, Mon, Lo, Hi) then
+      Exit;
+    D := P - CgeToD3(ME.Holder.Translation);
+    R := PlayerRadius + Margin;
+    Result := (D.X + R > Lo.X) and (D.X - R < Hi.X) and (D.Y + R > Lo.Y) and (D.Y - R < Hi.Y) and
+      (D.Z + PlayerBodyHeight > Lo.Z) and (D.Z < Hi.Z);
+  end;
+
+var
+  Mon: TD3Monster;
+  A: TD3Actor;
+begin
+  for Mon in FMonsters do
+    if Contains(Mon.Model, Mon) then
+      Exit(True);
+  for A in FActors do
+    if (A.Monster = nil) and Contains(A.Model, nil) then
+      Exit(True);
+  Result := False;
+end;
+
+function TD3Game.BodyInPlayer(const ME: TD3ModelEntity; const Mon: TD3Monster): Boolean;
+var
+  Lo, Hi, P: TVector3;
+begin
+  Result := False;
+  if not PlayerByPhysics or PlayerDead or not BodyBox(ME, Mon, Lo, Hi) then
+    Exit;
+  P := CgeToD3(PlayerFeet) - CgeToD3(ME.Holder.Translation);
+  Result := (P.X + PlayerRadius > Lo.X) and (P.X - PlayerRadius < Hi.X) and
+    (P.Y + PlayerRadius > Lo.Y) and (P.Y - PlayerRadius < Hi.Y) and
+    (P.Z + PlayerBodyHeight > Lo.Z) and (P.Z < Hi.Z);
+end;
+
+function TD3Game.KeepOffPlayer(const ME: TD3ModelEntity; const Mon: TD3Monster;
+  const From, NewPos: TVector3; const Around: Boolean; const Goal: TVector3): TVector3;
+const
+  Gap = 0.25;
+var
+  Lo, Hi, BodyLo, P, Delta, Kept: TVector3;
+  Enter, Leave, T0, T1, Lost, Way, Side: Single;
+  K, Axis, Other: Integer;
+
+  function Inside(const V: TVector3): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := True;
+    for I := 0 to 2 do
+      if (V.Data[I] <= Lo.Data[I] + 0.01) or (V.Data[I] >= Hi.Data[I] - 0.01) then
+        Exit(False);
+  end;
+
+  { along the player's side, when no wall is there }
+  function SideStep(const ASide: Single): Boolean;
+  var
+    Center, Reach: TVector3;
+  begin
+    Center := D3ToCge(Vector3(From.X, From.Y, From.Z + 36));
+    Reach := TVector3.Zero;
+    Reach.Data[Other] := ASide * (Way + PlayerRadius);
+    Result := not MonsterSegmentCollision(Center, Center + D3ToCge(Reach));
+    if Result then
+      Kept.Data[Other] := From.Data[Other] + ASide * Way;
+  end;
+
+begin
+  Result := NewPos;
+  if not PlayerByPhysics or PlayerDead or not BodyBlocks(ME, Mon) then
+    Exit;
+  P := CgeToD3(PlayerFeet);
+  Delta := NewPos - From;
+  if (Abs(P.X - From.X) > Abs(Delta.X) + 200) or (Abs(P.Y - From.Y) > Abs(Delta.Y) + 200) or
+     not BodyBox(ME, Mon, Lo, Hi) then
+    Exit;
+  { where its origin can't be: the player's box grown by its own }
+  BodyLo := Lo;
+  Lo := P - Vector3(PlayerRadius, PlayerRadius, 0) - Hi;
+  Hi := P + Vector3(PlayerRadius, PlayerRadius, PlayerBodyHeight) - BodyLo;
+  if Inside(From) then
+  begin
+    { out of the player, not further in }
+    if Sqr(NewPos.X - P.X) + Sqr(NewPos.Y - P.Y) < Sqr(From.X - P.X) + Sqr(From.Y - P.Y) then
+      Result := Vector3(From.X, From.Y, NewPos.Z);
+    Exit;
+  end;
+  Enter := -1;
+  Leave := 2;
+  Axis := -1;
+  for K := 0 to 2 do
+    if Abs(Delta.Data[K]) < 1e-6 then
+    begin
+      if (From.Data[K] <= Lo.Data[K]) or (From.Data[K] >= Hi.Data[K]) then
+        Exit;
+    end else
+    begin
+      T0 := (Lo.Data[K] - From.Data[K]) / Delta.Data[K];
+      T1 := (Hi.Data[K] - From.Data[K]) / Delta.Data[K];
+      if T0 > T1 then
+      begin
+        Lost := T0;
+        T0 := T1;
+        T1 := Lost;
+      end;
+      if T0 > Enter then
+      begin
+        Enter := T0;
+        Axis := K;
+      end;
+      Leave := Min(Leave, T1);
+    end;
+  { (a hair into it already counts as at its side) }
+  if (Axis < 0) or (Enter >= Leave) or (Enter > 1) or (Leave <= 0) then
+    Exit;
+  { up to the player, the rest of the move along his side }
+  if Delta.Data[Axis] > 0 then
+    Result.Data[Axis] := Max(From.Data[Axis], Lo.Data[Axis] - Gap)
+  else
+    Result.Data[Axis] := Min(From.Data[Axis], Hi.Data[Axis] + Gap);
+  if not Around or (Axis = 2) or Inside(Vector3(Goal.X, Goal.Y, From.Z)) then
+    Exit;
+  { a character walking somewhere goes around him }
+  Other := 1 - Axis;
+  Lost := Abs(NewPos.Data[Axis] - Result.Data[Axis]);
+  if Abs(Delta.Data[Other]) > Lost then
+    Exit;
+  Way := Sqrt(Sqr(Delta.X) + Sqr(Delta.Y));
+  if From.Data[Other] < P.Data[Other] then
+    Side := -1
+  else
+    Side := 1;
+  Kept := Result;
+  if not SideStep(Side) then
+    SideStep(-Side);
+  Result := Kept;
 end;
 
 function TD3Game.TakeKnockback(out Velocity: TVector3; out Time: Single; out Replace: Boolean): Boolean;
