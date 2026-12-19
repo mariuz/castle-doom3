@@ -55,7 +55,7 @@ uses
   CastleVectors, CastleTransform, CastleScene, CastleSoundEngine, CastleBoxes, CastleBehaviors, CastleTimeUtils,
   CastleRenderOptions, X3DNodes, X3DFields,
   Doom3Level, Doom3MapFile, Doom3Decls, Doom3Script, Doom3Camera, Doom3Md5, Doom3Aas, Doom3Ragdoll,
-  Doom3Particles, Doom3Decals, Doom3Gui, Doom3Pda, Doom3Portals, Doom3Materials;
+  Doom3Particles, Doom3Decals, Doom3Gui, Doom3Pda, Doom3Portals, Doom3Materials, Doom3PlayerPhysics;
 
 const
   { the timed parts of TD3Game.Update }
@@ -76,6 +76,13 @@ type
   end;
 
   TD3PointArray = array of TVector3;
+
+  { a polygon of the map's collision model that blocks the player }
+  TD3ClipPoly = record
+    Poly: Integer;
+    Lo, Hi: TVector3;
+    Stamp: Cardinal;
+  end;
 
   TD3MessageEvent = procedure (const Msg: String) of object;
   TD3BoolEvent = procedure (const Value: Boolean) of object;
@@ -937,7 +944,11 @@ type
     { its spin (Doom 3 world, radians a second; idPhysics_RigidBody's
       angular velocity): from off-center bounces and the floor's friction }
     AngVel: TVector3;
-    { at rest on a floor, turning onto its nearest face (Doom 3 world: the
+    { idMoveable::Event_Activate's delays: what it is set to when FTime
+      gets there (0: nothing waits) }
+    VelocityAt, AngVelAt: Single;
+    VelocityThen, AngVelThen: TVector3;
+    { at rest on a floor, turning onto the face it falls on (Doom 3 world: the
       floor's height under it) }
     Settling: Boolean;
     SettleFloor: Single;
@@ -950,8 +961,10 @@ type
     { half its bounds' size along the world's axes, turned as it is }
     function WorldHalfSize: TVector3;
     function Center: TVector3;
-    { its local axis (0..5) nearest to the world's up, and how far it is
-      from it (radians) }
+    { its local axis (0..5) that is up when it has fallen over, and how far
+      it is from it (radians): the one with the largest part of the world's
+      up over its half size, so a thin door standing up falls flat once it
+      leans further than its center over its edge }
     function NearestUpAxis(out Angle: Single): Integer;
   end;
 
@@ -1335,6 +1348,18 @@ type
     { idPhysics_Player's PMF_TIME_KNOCKBACK: seconds left without friction }
     FKnockTime: Single;
     FKnockAir: Boolean;
+    { the knockback is the player's new velocity (a force field, a
+      teleport's exit), not added to it }
+    FKnockReplace: Boolean;
+    FPlayerPhysics: TD3PlayerPhysics;
+    { the collision model's polygons for it, and which are in each 128
+      wide cell }
+    FClipModel: TObject;
+    FClipPolys: array of TD3ClipPoly;
+    FClipGrid: array of array of Integer;
+    FClipGridMin: TVector3;
+    FClipGridW, FClipGridH: Integer;
+    FClipStamp: Cardinal;
     FKnockRise, FKnockPeak: Single;
     { stamina (idPlayer::AdjustSpeed): seconds of running left, and how far
       running is from walking (0) to running (1) }
@@ -1775,6 +1800,7 @@ type
     procedure DropMoveablesToFloor;
     { moveables' spin: turn it by Rot (Doom 3 world, an axis times radians)
       about its center; settle it onto its nearest face }
+    procedure ActivateMoveable(const M: TD3Moveable);
     procedure TurnMoveable(const M: TD3Moveable; const Rot: TVector3);
     procedure SettleMoveable(const M: TD3Moveable; const SecondsPassed: Single);
     function MoveableContact(const M: TD3Moveable; const Dir: TVector3): TVector3;
@@ -1954,6 +1980,7 @@ type
     FBroadTime: Single;
     FUpdateParts: array [0..UpdatePartCount - 1] of Single;
     procedure BroadphaseUpdate;
+    procedure BuildPlayerWorld;
     { The map's child of candidate K, nil when the map's children changed
       since the boxes were taken. }
     function BroadChild(const K: Integer): TCastleTransform;
@@ -2052,6 +2079,9 @@ type
     { the feet are on a slope (TViewPlay.UpdatePlayerMomentum): going down
       it is no fall }
     PlayerOnSlope: Boolean;
+    { PlayerPhysics moves the player: its steps and landings instead of
+      guesses from the eye's moves }
+    PlayerByPhysics: Boolean;
     { climbing a ladder (TViewPlay.UpdateLadder): no falls, no step ups }
     PlayerOnLadder: Boolean;
     { a flying (noclip) player touches trigger volumes: off like Doom 3's
@@ -2159,6 +2189,13 @@ type
       Doom 3's ground friction; the view moves the camera by it. }
     function KnockbackMove(const SecondsPassed: Single): TVector3;
     property KnockbackVelocity: TVector3 read FKnockVel;
+    { The knockback since the last call, for PlayerPhysics: it takes over
+      from KnockbackMove. }
+    function TakeKnockback(out Velocity: TVector3; out Time: Single; out Replace: Boolean): Boolean;
+    { Doom 3's player physics (idPhysics_Player), moved by the view. }
+    property PlayerPhysics: TD3PlayerPhysics read FPlayerPhysics;
+    { The triangles around the player for it (Doom 3 coordinates). }
+    procedure GatherPlayerClip(const Soup: TD3ClipSoup; const Region: TBox3D);
     { the knockback threw the player up (the view turns its gravity off
       until it lands, at the height it took off from) }
     property KnockbackAirborne: Boolean read FKnockAir;
@@ -3351,6 +3388,8 @@ constructor TD3Game.Create(const AMap: TDoom3Map);
 begin
   inherited Create;
   FMap := AMap;
+  FPlayerPhysics := TD3PlayerPhysics.Create;
+  FPlayerPhysics.OnGather := @GatherPlayerClip;
   FCameraChainTime := -1;
   FFlashlightBattery := FlashlightDrainTime;
   DormancyEnabled := True;
@@ -3462,6 +3501,7 @@ destructor TD3Game.Destroy;
 begin
   Clear;
   FHangingFigures.Free;
+  FPlayerPhysics.Free;
   FMovers.Free;
   FElevators.Free;
   FBrass.Free;
@@ -3562,6 +3602,8 @@ begin
   for GlobalIndex := 0 to High(D3ShaderGlobals) do
     D3ShaderGlobals[GlobalIndex] := 0;
   FShaderGlobalSets := 0;
+  FClipModel := nil;
+  FPlayerPhysics.Reset(TVector3.Zero);
   FShooters := nil;
   FTriggerFeetSet := False;
   { idPlayer::Init: no bloom }
@@ -5391,22 +5433,24 @@ function TD3Moveable.NearestUpAxis(out Angle: Single): Integer;
 var
   I: Integer;
   A: TVector3;
-  D, Best: Single;
+  D, Part, Best: Single;
 begin
   Result := 2;
-  Best := -2;
+  Best := -MaxSingle;
+  Angle := 0;
   for I := 0 to 5 do
   begin
     A := TVector3.Zero;
     A.Data[I mod 3] := 1 - 2 * (I div 3);
     D := Turned(A).Z;
-    if D > Best then
+    Part := D / Max(0.1, HalfSize.Data[I mod 3]);
+    if Part > Best then
     begin
-      Best := D;
+      Best := Part;
       Result := I;
+      Angle := ArcCos(EnsureRange(D, -1, 1));
     end;
   end;
-  Angle := ArcCos(EnsureRange(Best, -1, 1));
 end;
 
 function TD3Game.SpawnMoveable(const B: TD3BrushEntity): TD3Moveable;
@@ -5531,6 +5575,10 @@ begin
   begin
     if M.Brush.Hidden or (M.Brush.Scene = nil) or (M = FGrabbed) or
        (FindBinding(M.Brush.Scene) <> nil) then
+      Continue;
+    { idPhysics_RigidBody::IsPushable: not until something sets it off
+      (idMoveable::Spawn's DisableImpact) }
+    if M.Brush.Entity.BoolValue('notPushable') then
       Continue;
     { PUSHFL_ONLYMOVEABLE: not the moveable items }
     IsItem := False;
@@ -6653,6 +6701,13 @@ begin
   { a step up (idPhysics_Player's step, then idPlayer::BobCycle): the body
     is up at once, the view follows within 200 ms; steps in a row add up,
     to 2 steps at most }
+  if PlayerByPhysics then
+  begin
+    Airborne := FPlayerPhysics.Airborne;
+    DZ := FPlayerPhysics.StepUp;
+    { up or down (PMF_STEPPED_UP, PMF_STEPPED_DOWN) }
+    Stepped := Abs(DZ) > 0.01;
+  end else
   Stepped := not PlayerFlying and not PlayerOnLadder and not Airborne and (DZ > 1) and (DZ <= 2 * StepSize + 1) and
     (Vector2(Vel.X, Vel.Y).Length > MinBobSpeed);
   if Stepped then
@@ -6665,11 +6720,21 @@ begin
     FStepUpDelta := Min(FStepUpDelta, 2 * StepSize);
     FStepUpTime := FTime;
     { not a vertical move for the view's angles and the bob }
-    Vel.Z := 0;
+    if PlayerByPhysics then
+      Vel.Z := Vel.Z - DZ / SecondsPassed
+    else
+      Vel.Z := 0;
   end;
 
   { falls: from where the descent started (the top of a jump) to where it
     stops, with Doom 3's gravity (idPlayer::CrashLand) }
+  if PlayerByPhysics then
+  begin
+    FFalling := FPlayerPhysics.Airborne;
+    CrashLand(FPlayerPhysics.LandDrop);
+    FPlayerPhysics.StepUp := 0;
+    FPlayerPhysics.LandDrop := 0;
+  end else
   if PlayerFlying or PlayerOnLadder then
     FFalling := False
   else
@@ -8348,6 +8413,33 @@ begin
   end;
 end;
 
+procedure TD3Game.ActivateMoveable(const M: TD3Moveable);
+var
+  E: TD3MapEntity;
+  Delay: Single;
+begin
+  E := M.Brush.Entity;
+  M.AtRest := False;
+  M.VelocityAt := 0;
+  M.AngVelAt := 0;
+  Delay := E.FloatValue('init_velocityDelay', 0);
+  if Delay <= 0 then
+    M.Velocity := E.VectorValue('init_velocity', TVector3.Zero)
+  else
+  begin
+    M.VelocityAt := FTime + Delay;
+    M.VelocityThen := E.VectorValue('init_velocity', TVector3.Zero);
+  end;
+  Delay := E.FloatValue('init_avelocityDelay', 0);
+  if Delay <= 0 then
+    M.AngVel := E.VectorValue('init_avelocity', TVector3.Zero)
+  else
+  begin
+    M.AngVelAt := FTime + Delay;
+    M.AngVelThen := E.VectorValue('init_avelocity', TVector3.Zero);
+  end;
+end;
+
 procedure TD3Game.TurnMoveable(const M: TD3Moveable; const Rot: TVector3);
 var
   Angle: Single;
@@ -8474,6 +8566,20 @@ begin
     begin
       M.CanDamage := False;
       M.DamageUntil := 0;
+    end;
+    if (M.VelocityAt > 0) and (FTime >= M.VelocityAt) then
+    begin
+      M.VelocityAt := 0;
+      M.Velocity := M.VelocityThen;
+      M.AtRest := False;
+      M.Settling := False;
+    end;
+    if (M.AngVelAt > 0) and (FTime >= M.AngVelAt) then
+    begin
+      M.AngVelAt := 0;
+      M.AngVel := M.AngVelThen;
+      M.AtRest := False;
+      M.Settling := False;
     end;
     if M.AtRest then
       Continue;
@@ -8691,10 +8797,10 @@ begin
         M.Velocity.Z := 0;
       M.Velocity.X := M.Velocity.X * 0.8;
       M.Velocity.Y := M.Velocity.Y * 0.8;
-      if M.Velocity.Length < 30 then
+      if (M.Velocity.Length < 30) and (Sqrt(Sqr(M.AngVel.X) + Sqr(M.AngVel.Y)) < 1) then
       begin
-        { slow on the floor: it settles onto a face (tipping over or
-          back), then rests }
+        { slow on the floor, not tipping any more: it settles onto a face
+          (over or back), then rests }
         M.Velocity := TVector3.Zero;
         M.AngVel := TVector3.Zero;
         M.Settling := True;
@@ -10323,8 +10429,8 @@ begin
   if (SpawnClass = 'idMoveable') and (MoveableOf(E) <> nil) then
   begin
     { idMoveable::Event_Activate: starts moving at init_velocity }
-    MoveableOf(E).Velocity := E.VectorValue('init_velocity', TVector3.Zero);
-    MoveableOf(E).AtRest := False;
+    { and turning at init_avelocity, each after its delay }
+    ActivateMoveable(MoveableOf(E));
     Exit;
   end;
   if ItemOf(E) <> nil then
@@ -12188,6 +12294,8 @@ begin
   if (FMap = nil) or (FMap.World = nil) then
     Exit;
   Feet := Eye - Vector3(0, FEyeHeight, 0);
+  if PlayerByPhysics then
+    Exit(FPlayerPhysics.RoomFor(CgeToD3(Feet), 38, 74));
   for I := Low(Corners) to High(Corners) do
   begin
     A := Feet + Vector3(Corners[I].X, 37, Corners[I].Y);
@@ -18215,6 +18323,7 @@ begin
   FTeleportYaw := E.Angle;
   Yaw := DegToRad(E.Angle);
   FKnockVel := Vector3(Cos(Yaw), Sin(Yaw), 0) * E.FloatValue('push', 300);
+  FKnockReplace := True;
   FKnockAir := False;
   WritelnLog('Doom3World', 'Teleport to %s (pushed %.0f units a second)', [E.Name, E.FloatValue('push', 300)]);
 end;
@@ -21190,6 +21299,8 @@ var
   Step: TVector3;
 begin
   Result := TVector3.Zero;
+  { only for PlayerPhysics }
+  FKnockReplace := False;
   if not FKnockAir then
     FKnockVel.Z := 0;
   Speed := FKnockVel.Length;
@@ -21403,6 +21514,7 @@ begin
     Result := Max(0, V.F);
 end;
 
+{$I doom3world_player.inc}
 {$I doom3world_entities.inc}
 {$I doom3world_d3xp.inc}
 {$I doom3world_save.inc}

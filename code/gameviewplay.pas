@@ -10,7 +10,7 @@ uses
   Classes, SysUtils,
   CastleVectors, CastleUIControls, CastleControls, CastleKeysMouse, CastleViewport,
   CastleCameras, CastleTransform, CastleScene, CastleSceneCore, X3DNodes, X3DFields, CastleTimeUtils, CastleGLImages, CastleImages,
-  Doom3Level, Doom3World, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
+  Doom3Level, Doom3World, Doom3PlayerPhysics, Doom3Hud, Doom3Console, Doom3Efx, Doom3Particles, Doom3Pda, Doom3Gui, Doom3HudGui, Doom3RenderDoc,
   Doom3GuiGL, Doom3Swf, Doom3SwfHud, Doom3SwfGL, Doom3SwfPda, Doom3DebugDraw;
 
 type
@@ -129,6 +129,12 @@ type
       last move (a jump from elsewhere, a teleport, forgets the velocity) }
     FMomentumVel, FMomentumEye: TVector3;
     FMomentumOn, FMomentumHas: Boolean;
+    { UpdatePlayerBox: on, whether it moved the player in the last frame
+      and where it left the eye, MoveVerticalSpeed of the design }
+    FBoxOn, FBoxHas: Boolean;
+    FBoxEye: TVector3;
+    FBoxVerticalSpeed, FBoxKnockFrom, FBoxKnockPeak: Single;
+    FBoxKnocked: Boolean;
     { Doom 3's jump (UpdatePlayerJump): the speed up while rising (Doom 3
       units a second, 0 otherwise), the jump key held since the last jump
       (PMF_JUMP_HELD), a jump asked for by a bot or a demo script, and the
@@ -632,6 +638,12 @@ type
       own jump (the whole height in 1/8 s at one speed) is off. Off with
       the momentum (pm_momentum 0) }
     procedure UpdatePlayerJump(const SecondsPassed: Single);
+    { Doom 3's whole player physics (TD3PlayerPhysics): its 32 wide box
+      walks, steps up 16, slides, falls and jumps, instead of CGE's
+      navigation (a sphere at the eye and a ray down from it). False while
+      it doesn't move the player (noclip, cinematics, on a ladder): then
+      the procedures above do. Console pm_box 0, env CD3_PLAYER_BOX=0 off }
+    function UpdatePlayerBox(const SecondsPassed: Single): Boolean;
     { the bots' and demo scripts' jump: Doom 3's, or the navigation's key }
     function RequestJump: Boolean;
     { knockback moves the camera (with collisions) }
@@ -1020,6 +1032,8 @@ begin
   WalkNavigation.GrowSpeed := 1000;
   FBaseMoveSpeed := WalkNavigation.MoveSpeed;
   FMomentumOn := GetEnvironmentVariable('CD3_PLAYER_MOMENTUM') <> '0';
+  FBoxOn := GetEnvironmentVariable('CD3_PLAYER_BOX') <> '0';
+  FBoxVerticalSpeed := WalkNavigation.MoveVerticalSpeed;
   FBaseSensH := WalkNavigation.MouseLookHorizontalSensitivity;
   FBaseSensV := WalkNavigation.MouseLookVerticalSensitivity;
   FBaseJump := WalkNavigation.JumpMaxHeight * WalkNavigation.PreferredHeight;
@@ -3889,6 +3903,142 @@ begin
   end;
   FMomentumEye := Camera.Translation;
   FMomentumHas := True;
+end;
+
+function TViewPlay.UpdatePlayerBox(const SecondsPassed: Single): Boolean;
+var
+  Phys: TD3PlayerPhysics;
+  Feet, Shove, Allowed: TVector3;
+  Time, Mass, H: Single;
+  Replace, Mounting: Boolean;
+  Slices, I, WasJumps: Integer;
+begin
+  Mounting := FGame.PlayerOnLadder and (FLadderMountTime > 0);
+  Result := FBoxOn and FMomentumOn and not (FNoclip or FInCinematic or FGame.PlayerDead) and
+    (not FGame.PlayerOnLadder or Mounting);
+  FGame.PlayerByPhysics := Result;
+  if not Result then
+  begin
+    if FBoxHas then
+    begin
+      WalkNavigation.MoveVerticalSpeed := FBoxVerticalSpeed;
+      WalkNavigation.CancelFalling;
+    end;
+    FBoxHas := False;
+    Exit;
+  end;
+  { nothing left for CGE's navigation but turning the view }
+  WalkNavigation.Gravity := False;
+  WalkNavigation.MoveHorizontalSpeed := 0;
+  WalkNavigation.MoveVerticalSpeed := 0;
+  WalkNavigation.JumpMaxHeight := 0;
+  FFallTime := 0;
+  FJumpVel := 0;
+  FJumpAfterApex := False;
+  FMomentumVel := TVector3.Zero;
+  FMomentumHas := False;
+  Phys := FGame.PlayerPhysics;
+  if SecondsPassed <= 0 then
+  begin
+    Phys.GroundItem := nil;
+    Exit;
+  end;
+  Feet := CgeToD3(Camera.Translation) - Vector3(0, 0, FGame.EyeHeight);
+  { put somewhere else (a teleport, a load): no velocity }
+  if not FBoxHas or (PointsDistance(FBoxEye, Camera.Translation) > 48) then
+    Phys.Reset(Feet);
+  FBoxHas := True;
+  Phys.Origin := Feet;
+  Phys.Height := FGame.PlayerBodyHeight;
+  Phys.Ducked := FGame.Crouched or (FGame.InfluenceLevel = 2);
+  Phys.NoGravity := Mounting;
+  { things moved }
+  Phys.Invalidate;
+  Phys.RiseOutOfFloor;
+  if FGame.TakeKnockback(Shove, Time, Replace) then
+  begin
+    if Replace then
+      Phys.Velocity := Shove
+    else
+      Phys.Velocity := Phys.Velocity + Shove;
+    Phys.KnockTime := Max(Phys.KnockTime, Time);
+    if Shove.Z > 10 then
+    begin
+      FBoxKnocked := True;
+      FBoxKnockFrom := Feet.Z;
+      FBoxKnockPeak := Feet.Z;
+    end;
+  end;
+
+  Phys.Command.Forward := 0;
+  Phys.Command.Right := 0;
+  Phys.Command.Jump := FJumpRequest;
+  if FJumpRequest then
+    Phys.JumpHeld := False;
+  FJumpRequest := False;
+  if not Console.IsOpen and not FPdaOpen then
+  begin
+    if WalkNavigation.Input_Forward.IsPressed(Container) then
+      Phys.Command.Forward := Phys.Command.Forward + 1;
+    if WalkNavigation.Input_Backward.IsPressed(Container) then
+      Phys.Command.Forward := Phys.Command.Forward - 1;
+    if WalkNavigation.Input_RightStrafe.IsPressed(Container) then
+      Phys.Command.Right := Phys.Command.Right + 1;
+    if WalkNavigation.Input_LeftStrafe.IsPressed(Container) then
+      Phys.Command.Right := Phys.Command.Right - 1;
+    if WalkNavigation.Input_Jump.IsPressed(Container) then
+      Phys.Command.Jump := True;
+  end;
+  Phys.Command.Speed := WalkNavigation.MoveSpeed;
+  if WalkNavigation.Input_Run.IsPressed(Container) then
+    Phys.Command.Speed := Phys.Command.Speed * WalkNavigation.RunMultiplier;
+  Shove := CgeToD3(Camera.Direction);
+  Shove.Z := 0;
+  if Shove.Length > 0.001 then
+    Phys.Command.ViewForward := Shove.Normalize;
+
+  { moveables in the way go along (idPhysics_Player::SlideMove's push): by
+    this frame's walk; the ones that can't go on stop the box }
+  Shove := Phys.Velocity;
+  Shove.Z := 0;
+  if (Shove.Length > 1) and not Phys.Airborne then
+  begin
+    Mass := FGame.PlayerPushMoveables(D3ToCge(Shove * SecondsPassed), SecondsPassed, Allowed);
+    if Mass > 0 then
+    begin
+      Phys.Velocity := Phys.Velocity * (1 - EnsureRange(Mass - 20, 0, 1000) / 950);
+      Phys.Invalidate;
+    end;
+  end;
+
+  { Doom 3's physics frames, 60 a second }
+  Slices := Max(1, Ceil(SecondsPassed * 60 - 0.001));
+  H := SecondsPassed / Slices;
+  for I := 1 to Slices do
+  begin
+    WasJumps := Phys.Jumps;
+    Phys.Tic(H);
+    if Phys.Jumps <> WasJumps then
+      WritelnLog('GameViewPlay', 'Jump: %.0f units a second up at %s', [Sqrt(2 * D3PlayerJumpHeight * D3PlayerGravity),
+        (Phys.Origin + Vector3(0, 0, FGame.EyeHeight)).ToString]);
+    if FBoxKnocked then
+    begin
+      FBoxKnockPeak := Max(FBoxKnockPeak, Phys.Origin.Z);
+      if Phys.GroundPlane then
+      begin
+        FBoxKnocked := False;
+        WritelnLog('Doom3World', 'Knockback: thrown up %.1f units', [FBoxKnockPeak - FBoxKnockFrom]);
+      end;
+    end;
+  end;
+  Camera.Translation := D3ToCge(Phys.Origin + Vector3(0, 0, FGame.EyeHeight));
+  FBoxEye := Camera.Translation;
+  if Mounting then
+  begin
+    Phys.StepUp := 0;
+    Phys.LandDrop := 0;
+    Phys.PeakZ := Phys.Origin.Z;
+  end;
 end;
 
 procedure TViewPlay.UpdateCrouch(const SecondsPassed: Single);
@@ -6829,6 +6979,14 @@ begin
     Console.Print('pm_momentum ' + IntToStr(Ord(FMomentumOn)));
     WritelnLog('GameViewPlay', 'pm_momentum %d', [Ord(FMomentumOn)]);
   end else
+  if Cmd = 'pm_box' then
+  begin
+    { the player's box and physics of Doom 3 (1), or CGE's walk navigation }
+    if Args <> '' then
+      FBoxOn := Args <> '0';
+    Console.Print('pm_box ' + IntToStr(Ord(FBoxOn)));
+    WritelnLog('GameViewPlay', 'pm_box %d', [Ord(FBoxOn)]);
+  end else
   if Cmd = 'setorigin' then
   begin
     { "setorigin <entity> <x y z>": a moveable, monster or character put
@@ -8385,7 +8543,7 @@ end;
 procedure TViewPlay.WalkOnFoot(const Goal: TVector3; const Yaw, MaxStep, SecondsPassed: Single);
 var
   Feet, D, Move, From, Side: TVector3;
-  Moved, Angle: Single;
+  Moved, Angle, StepBefore: Single;
   I: Integer;
 
   { a drop from NewPos that would kill (idPlayer::CrashLand's fatal fall is
@@ -8405,9 +8563,17 @@ var
 
   function TryMove(const M: TVector3): Boolean;
   var
-    NewPos: TVector3;
+    NewPos, Moved: TVector3;
     What: String;
   begin
+    if FBoxHas then
+    begin
+      { Doom 3's box: along walls, up and down steps; hardly on is blocked }
+      NewPos := CgeToD3(Camera.Translation) - Vector3(0, 0, FGame.EyeHeight);
+      Moved := FGame.PlayerPhysics.StepTo(NewPos, CgeToD3(M));
+      Result := Sqr(Moved.X - NewPos.X) + Sqr(Moved.Y - NewPos.Y) >= Sqr(0.3 * M.Length);
+      NewPos := D3ToCge(Moved + Vector3(0, 0, FGame.EyeHeight));
+    end else
     Result := Map.World.WorldMoveAllowed(Camera.Translation, Camera.Translation + M, NewPos,
       True, WalkNavigation.Radius, TBox3D.Empty, TBox3D.Empty, False);
     { not over the edge into lava (from outside it), nor off a ledge high
@@ -8418,10 +8584,16 @@ var
        ((DeadlyBelow(NewPos, What) and not DeadlyBelow(Camera.Translation, What)) or FatalDrop(NewPos)) then
       Result := False;
     if Result then
+    begin
       Camera.Translation := NewPos;
+      { for the view's smoothing }
+      if FBoxHas then
+        FGame.PlayerPhysics.StepUp := StepBefore + FGame.PlayerPhysics.StepToHeight;
+    end;
   end;
 
 begin
+  StepBefore := FGame.PlayerPhysics.StepUp;
   Feet := CgeToD3(Camera.Translation) - Vector3(0, 0, FGame.EyeHeight);
   D := Goal - Feet;
   D.Z := 0;
@@ -8446,6 +8618,7 @@ begin
         if TryMove(Side) then
           Break;
         Camera.Translation := From;
+        FGame.PlayerPhysics.StepUp := StepBefore;
       end;
     { a ladder in the way to a point higher up: climb it (UpdateLadder,
       the next frames) }
@@ -9633,12 +9806,18 @@ begin
   if FInCinematic or FNoclip or FGame.PlayerDead or FGame.KnockbackAirborne or
      (GetEnvironmentVariable('CD3_RIDE') = '0') then
     Exit;
-  Hit := Map.World.WorldRay(Camera.Translation, Vector3(0, -1, 0));
-  try
-    if (Hit = nil) or (Hit.Count = 0) or (Hit.Distance > WalkNavigation.PreferredHeight + RideReach) then
-      Exit;
-    FRide := FGame.RideTransform(Hit[0].Item);
-  finally FreeAndNil(Hit) end;
+  if FBoxHas and FGame.PlayerPhysics.Walking and (FGame.PlayerPhysics.GroundItem <> nil) then
+    { what its box stands on, also past the edge }
+    FRide := FGame.RideTransform(TCastleTransform(FGame.PlayerPhysics.GroundItem));
+  if FRide = nil then
+  begin
+    Hit := Map.World.WorldRay(Camera.Translation, Vector3(0, -1, 0));
+    try
+      if (Hit = nil) or (Hit.Count = 0) or (Hit.Distance > WalkNavigation.PreferredHeight + RideReach) then
+        Exit;
+      FRide := FGame.RideTransform(Hit[0].Item);
+    finally FreeAndNil(Hit) end;
+  end;
   if FRide <> nil then
   begin
     FRideEye := Camera.Translation;
@@ -9913,7 +10092,8 @@ begin
     end;
   end;
   FGame.PlayerViewDir := Camera.Direction;
-  FGame.PlayerJumping := WalkNavigation.IsJumping or (FJumpVel > 0);
+  FGame.PlayerJumping := WalkNavigation.IsJumping or (FJumpVel > 0) or
+    (FBoxHas and FGame.PlayerPhysics.JumpHeld and FGame.PlayerPhysics.Airborne and (FGame.PlayerPhysics.Velocity.Z > 0));
   FGame.PlayerFlying := FNoclip;
   { berserk runs faster (idPlayer::PowerUpModifier( SPEED )); running
     is as fast as the stamina lets it (idPlayer::AdjustSpeed) }
@@ -9941,6 +10121,10 @@ begin
   { thrown up by a knockback: its own arc, no navigation gravity }
   WalkNavigation.Gravity := not FNoclip and not FGame.KnockbackAirborne and (FJumpVel <= 0);
   UpdateLadder(SecondsPassed);
+  if UpdatePlayerBox(SecondsPassed) then
+    FOnMoveableEdge := False
+  else
+  begin
   UpdatePlayerJump(SecondsPassed);
   UpdatePlayerMomentum(SecondsPassed);
   { on a moveable's edge: the navigation's gravity asks only under the
@@ -9960,6 +10144,7 @@ begin
   end;
   UpdateFallSpeed(SecondsPassed);
   ApplyKnockback(SecondsPassed);
+  end;
 
   { during cinematics the player stays where the camera was }
   PartTimer := Timer;
