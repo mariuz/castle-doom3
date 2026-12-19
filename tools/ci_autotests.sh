@@ -113,6 +113,9 @@ grep -q "Special stages: 2 heat haze glass surfaces, 2 reflections, 1 mirrors" t
 grep -q "Deforms: 1 tube shapes, 1 eyeball surfaces" test_output/deforms.log || { echo "::error::the beam (deform tube) and the wall eye (deform eyeball) should be built"; exit 1; }
 cmp -s test_output/deforms_3.png test_output/deforms_4.png && { echo "::error::the expanding box (deform expand) should pulse"; exit 1; } || true
 grep -Eq "Decal textures/test/decal_hole at .* \(size 16, [12] decals, [0-9]+ triangles, [12] entity scenes\)" test_output/deforms.log || { echo "::error::the console decal should be projected onto crate_1 (and crate_2 beside it)"; exit 1; }
+# characters block the player's box (CONTENTS_BODY): test_walker_1, 32 wide, stands at x -200
+run_test bodies testmap "W:1,O:notarget,G:-100 60 0,A:180,W:0.3,GO:1 0 2,O:pos,Q"
+grep -qE "Position: origin -167\.[78] 60\.0 " test_output/bodies.log || { echo "::error::test_walker_1 should stop the player"; exit 1; }
 run_test guiscripts testmap "W:1,O:notarget,G:-190 -60 0,A:180,P:12,W:1,S,O:guis,X,W:0.3,S,W:1,S,A:0,W:0.5,O:guis,Q"
 grep -q "GUI focus: guis/test_panel.gui (panel_1)" test_output/guiscripts.log || { echo "::error::looking at the panel should focus its GUI"; exit 1; }
 grep -q "GUI guis/test_panel.gui (panel_1): click at 320 43" test_output/guiscripts.log || { echo "::error::the attack button should click the GUI at the cursor"; exit 1; }

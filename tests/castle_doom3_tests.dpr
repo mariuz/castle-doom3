@@ -4111,6 +4111,104 @@ begin
   end;
 end;
 
+{ Monsters and characters against the player's box (CONTENTS_BODY):
+  blob_scripted_1 (32 wide, 72 high) on the balcony, the player 80 west. }
+procedure TestBodies(const Game: TD3Game; const A: TD3Actor);
+var
+  Was, Feet, P, Lo, Hi, Goal: TVector3;
+  Phys: TD3PlayerPhysics;
+  Way: Doom3World.TD3PointArray;
+  Who: String;
+  I: Integer;
+
+  function Keep(const From, NewPos: TVector3; const Around: Boolean = False): TVector3;
+  begin
+    Result := Game.KeepOffPlayer(A.Model, A.Monster, Feet + From, Feet + NewPos, Around, Goal) - Feet;
+  end;
+
+begin
+  Was := A.Model.Holder.Translation;
+  Feet := CgeToD3(Game.PlayerFeet);
+  Goal := Feet + Vector3(-200, 0, 0);
+  Phys := Game.PlayerPhysics;
+  Check(Game.BodyBox(A.Model, A.Monster, Lo, Hi), 'it has a box');
+  CheckVec3(Vector3(-16, -16, 0), Lo, 'its box''s low corner');
+  CheckVec3(Vector3(16, 16, 72), Hi, 'its box''s high corner');
+  P := Keep(Vector3(60, 0, 0), Vector3(10, 0, 0));
+  CheckVec3(Vector3(10, 0, 0), P, 'without the player''s physics nothing is kept off');
+
+  Game.PlayerByPhysics := True;
+  try
+    { the player walks into it: 16 + 16 and the quarter unit between them }
+    A.Model.Holder.Translation := D3ToCge(Feet + Vector3(80, 0, 0));
+    Phys.Reset(Feet + Vector3(0, 0, 0.25));
+    P := Phys.StepTo(Feet + Vector3(0, 0, 0.25), Vector3(60, 0, 0)) - Feet;
+    CheckNear(47.75, P.X, 'the monster stops the player', 0.02);
+    A.Model.NonSolid := True;
+    Phys.Invalidate;
+    P := Phys.StepTo(Feet + Vector3(0, 0, 0.25), Vector3(60, 0, 0)) - Feet;
+    CheckNear(60, P.X, 'not one that became non solid', 0.02);
+    A.Model.NonSolid := False;
+    A.Model.Holder.Exists := False;
+    Phys.Invalidate;
+    P := Phys.StepTo(Feet + Vector3(0, 0, 0.25), Vector3(60, 0, 0)) - Feet;
+    CheckNear(60, P.X, 'nor a hidden one', 0.02);
+    A.Model.Holder.Exists := True;
+    { in one another: out, not further in, and not up onto it }
+    A.Model.Holder.Translation := D3ToCge(Feet + Vector3(30, 0, -60));
+    Check(Game.BodyInPlayer(A.Model, A.Monster), 'it is in the player');
+    Phys.Reset(Feet + Vector3(0, 0, 0.25));
+    Phys.RiseOutOfFloor;
+    CheckNear(Feet.Z + 0.25, Phys.Origin.Z, 'a body is no floor to rise onto', 0.02);
+    A.Model.Holder.Translation := D3ToCge(Feet + Vector3(30, 0, 0));
+    Phys.Invalidate;
+    P := Phys.StepTo(Feet + Vector3(0, 0, 0.25), Vector3(10, 0, 0)) - Feet;
+    CheckNear(0, P.X, 'not further into it', 0.02);
+    P := Phys.StepTo(Feet + Vector3(0, 0, 0.25), Vector3(-10, 0, 0)) - Feet;
+    CheckNear(-10, P.X, 'out of it', 0.02);
+
+    { the bot's way around it }
+    A.Model.Holder.Translation := D3ToCge(Feet + Vector3(60, 10, 0));
+    Check(Game.BodyAt(Feet + Vector3(40, 0, 0), 0), 'no room where it stands');
+    Check(not Game.BodyAt(Feet + Vector3(20, 0, 0), 0), 'room before it');
+    Check(Game.BodyDetour(Feet, Feet + Vector3(130, 0, 0), Way, Who), 'a way around it');
+    CheckEquals('blob_scripted_1', Who, 'who stands there');
+    CheckEquals(4, Length(Way), 'past two of its corners');
+    if Length(Way) = 4 then
+    begin
+      CheckVec3(Vector3(24, -26, 0), Way[1] - Feet, 'the nearer side first');
+      CheckVec3(Vector3(96, -26, 0), Way[2] - Feet, 'then past it');
+    end;
+    Check(not Game.BodyDetour(Feet, Feet + Vector3(-100, 0, 0), Way, Who), 'nothing in the way back');
+    A.Model.Holder.Translation := D3ToCge(Feet + Vector3(30, 0, 0));
+
+    { it walks into the player }
+    P := Keep(Vector3(60, 0, 0), Vector3(20, 0, 0));
+    CheckVec3(Vector3(32.25, 0, 0), P, 'the player stops the monster');
+    P := Keep(Vector3(60, 0, 0), Vector3(-100, 0, 0));
+    CheckVec3(Vector3(32.25, 0, 0), P, 'a slow frame''s step too');
+    P := Keep(Vector3(60, 0, 0), Vector3(20, 10, 0));
+    CheckVec3(Vector3(32.25, 10, 0), P, 'it slides along him');
+    P := Keep(Vector3(60, 50, 0), Vector3(-60, 50, 0));
+    CheckVec3(Vector3(-60, 50, 0), P, 'it passes beside him');
+    P := Keep(Vector3(60, 0, 80), Vector3(-60, 0, 80));
+    CheckVec3(Vector3(-60, 0, 80), P, 'it flies over him');
+    P := Keep(Vector3(20, 0, 0), Vector3(10, 0, 0));
+    CheckVec3(Vector3(20, 0, 0), P, 'in him, not further in');
+    P := Keep(Vector3(20, 0, 0), Vector3(30, 0, 0));
+    CheckVec3(Vector3(30, 0, 0), P, 'in him, out');
+    { a character walking past goes around him }
+    P := Vector3(60, 0, 0);
+    for I := 1 to 80 do
+      P := Keep(P, P + (Goal - Feet - P).Normalize * 5, True);
+    Check(P.X < -150, 'a character goes around him');
+  finally
+    Game.PlayerByPhysics := False;
+    A.Model.Holder.Translation := Was;
+    Phys.Invalidate;
+  end;
+end;
+
 procedure TestAasChase;
 var
   World: TCastleRootTransform;
@@ -4170,6 +4268,7 @@ begin
       Map.Update(0.1, RemoveMe);
     end;
     Check(A.HasEnemy, 'it saw the player');
+    TestBodies(Game, A);
     Eye := D3ToCge(Vector3(-100, -200, 0)) + Vector3(0, PlayerEyeHeight, 0);
     for I := 1 to 300 do
     begin

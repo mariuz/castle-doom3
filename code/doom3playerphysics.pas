@@ -27,6 +27,8 @@ type
     Mins, Maxs: TVector3;
     { blocks from behind too (an entity's surfaces) }
     TwoSided: Boolean;
+    { of a monster's or character's box }
+    Body: Boolean;
     { what it belongs to (only compared) }
     Item: Pointer;
   end;
@@ -46,6 +48,10 @@ type
     FTriangles: array of TD3ClipTriangle;
     FCount: Integer;
   public
+    { what is added now is a monster's or character's box }
+    Bodies: Boolean;
+    { Trace passes through those }
+    SkipBodies: Boolean;
     procedure Clear;
     procedure Add(const T: TD3ClipTriangle);
     { A triangle; its normal from the winding (counter-clockwise seen from
@@ -303,6 +309,7 @@ begin
     T.Maxs.Data[I] := Max(A.Data[I], Max(B.Data[I], C.Data[I]));
   end;
   T.TwoSided := TwoSided;
+  T.Body := Bodies;
   T.Item := Item;
   Add(T);
 end;
@@ -378,7 +385,7 @@ begin
     Apart := (Tri^.Mins.X > Hi.X) or (Tri^.Maxs.X < Lo.X) or
       (Tri^.Mins.Y > Hi.Y) or (Tri^.Maxs.Y < Lo.Y) or
       (Tri^.Mins.Z > Hi.Z) or (Tri^.Maxs.Z < Lo.Z);
-    if Apart or not SweepTriangle(Center, Half, Delta, Tri^, T, N, Face) then
+    if Apart or (SkipBodies and Tri^.Body) or not SweepTriangle(Center, Half, Delta, Tri^, T, N, Face) then
       Continue;
     Down := -TVector3.DotProduct(Delta, N);
     if Down <= 0 then
@@ -514,7 +521,10 @@ var
   T: TD3BoxTrace;
 begin
   EnsureRegion(40);
+  { not onto the back of a low monster that ran into it }
+  FSoup.SkipBodies := True;
   T := Trace(Origin + Vector3(0, 0, D3PlayerStepSize + 2), Vector3(0, 0, -(D3PlayerStepSize + 2)));
+  FSoup.SkipBodies := False;
   if (T.Fraction > 0) and (T.Fraction < 1) and (T.Normal.Z >= MinWalkNormal) and
      (T.EndPos.Z > Origin.Z + 0.001) then
     Origin.Z := T.EndPos.Z;
