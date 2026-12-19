@@ -4119,6 +4119,7 @@ var
   Phys: TD3PlayerPhysics;
   Way: Doom3World.TD3PointArray;
   Who: String;
+  Straight: Boolean;
   I: Integer;
 
   function Keep(const From, NewPos: TVector3; const Around: Boolean = False): TVector3;
@@ -4134,6 +4135,27 @@ begin
   Check(Game.BodyBox(A.Model, A.Monster, Lo, Hi), 'it has a box');
   CheckVec3(Vector3(-16, -16, 0), Lo, 'its box''s low corner');
   CheckVec3(Vector3(16, 16, 72), Hi, 'its box''s high corner');
+  CheckNear(16, A.Monster.Radius, 'as wide as its size key');
+  CheckNear(72, A.Monster.Height, 'and as high');
+  Check(Game.AasFor(A.Model) = Game.Aas, 'its AAS');
+  A.Model.Entity.SetValue('use_aas', 'aas96');
+  Check(Game.AasFor(A.Model) = Game.Aas, 'the small one when the map has none for it');
+  A.Model.Entity.SetValue('use_aas', 'aas48');
+  if Game.Aas <> nil then
+  begin
+    Check(Game.Aas.OriginAreaNum(Vector3(-250, 0, 0)) = 0, 'too near the wall for the AAS');
+    Check(Game.ReachableArea(Game.Aas, Vector3(-250, 0, 0), 48) = 1, 'the area near it');
+  end;
+  { room A's west wall (x -256): its box stops 16.25 before it }
+  Check(Game.MonsterStep(A.Model, A.Monster, Vector3(-200, 20, 0), Vector3(-80, 0, 0), False, P, Straight),
+    'it moves as a box');
+  CheckNear(-239.75, P.X, 'to the wall', 0.05);
+  Check(Straight, 'blocked there');
+  Check(Game.MonsterStep(A.Model, A.Monster, Vector3(-200, 20, 100), Vector3(8, 0, 0), False, P, Straight),
+    'in the air');
+  CheckVec3(Vector3(-200, 20, 0.25), P, 'it falls straight down');
+  Check(Game.MonsterStep(A.Model, A.Monster, P, Vector3(8, 0, 0), False, P, Straight), 'then');
+  CheckVec3(Vector3(-192, 20, 0.25), P, 'it walks');
   P := Keep(Vector3(60, 0, 0), Vector3(10, 0, 0));
   CheckVec3(Vector3(10, 0, 0), P, 'without the player''s physics nothing is kept off');
 
@@ -5021,11 +5043,11 @@ begin
     end;
     Pos := CgeToD3(Stepper.Model.Holder.Translation);
     Check(not Walked, 'it didn''t walk: its anim moved it');
-    CheckVec3(Start + Vector3(0, 64, 0), Pos, 'its anim moved it 64 to its left');
+    CheckVec3(Start + Vector3(0, 64, 0.25), Pos, 'its anim moved it 64 to its left');
     CheckEquals('idle', Stepper.Channels[2].AnimName, 'then it idles');
     for I := 1 to 5 do
       Step(0.1);
-    CheckVec3(Start + Vector3(0, 64, 0), CgeToD3(Stepper.Model.Holder.Translation), 'and stays there');
+    CheckVec3(Start + Vector3(0, 64, 0.25), CgeToD3(Stepper.Model.Holder.Translation), 'and stays there');
   finally
     FreeAndNil(Game);
     FreeAndNil(World);

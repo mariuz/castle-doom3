@@ -226,6 +226,62 @@ begin
       Block(Vector3(30 + 20 * I, -50, 0), Vector3(400, 50, 15 * I));
     V := P.StepTo(Vector3(0, 0, 0.25), Vector3(200, 0, 0));
     CheckVec3(Vector3(200, 0, 90.25), V, 'a long step goes up all the stairs');
+    { a monster's step (idPhysics_Monster's StepMove): its own width }
+    NewWorld;
+    Block(Vector3(100, -50, 0), Vector3(120, 50, 100));
+    V := Vector3(0, 0, 0.25);
+    Check(D3StepBox(P.Soup, V, Vector3(80, 0, 0), Vector3(-61, -61, 0), Vector3(61, 61, 96), 18, Straight) = srBlocked,
+      'a wide monster is blocked by the wall');
+    CheckVec3(Vector3(38.75, 0, 0.25), V, 'half its width before it');
+    Check(Straight, 'on the floor');
+    V := Vector3(0, 0, 0.25);
+    D3StepBox(P.Soup, V, Vector3(80, 0, 0), Vector3(-12, -12, 0), Vector3(12, 12, 24), 18, Straight);
+    CheckVec3(Vector3(80, 0, 0.25), V, 'a small one isn''t yet');
+    V := Vector3(70, 0, 0.25);
+    Check(D3StepBox(P.Soup, V, Vector3(30, 10, 0), Vector3(-16, -16, 0), Vector3(16, 16, 72), 18, Straight) = srSliding,
+      'at an angle it slides');
+    CheckNear(10, V.Y, 'along the wall', 0.05);
+    CheckNear(83.75, V.X, 'not into it', 0.05);
+    { between two pillars 80 apart }
+    NewWorld;
+    Block(Vector3(50, 40, 0), Vector3(90, 80, 100));
+    Block(Vector3(50, -80, 0), Vector3(90, -40, 100));
+    V := Vector3(0, 0, 0.25);
+    D3StepBox(P.Soup, V, Vector3(140, 0, 0), Vector3(-24, -24, 0), Vector3(24, 24, 68), 18, Straight);
+    CheckNear(140, V.X, 'a 48 wide one fits through 80', 0.01);
+    V := Vector3(0, 0, 0.25);
+    D3StepBox(P.Soup, V, Vector3(140, 0, 0), Vector3(-47, -47, 0), Vector3(47, 47, 96), 18, Straight);
+    CheckNear(3, V.X, 'a 94 wide one doesn''t', 1.1);
+    { placed a little in both of them it comes out between }
+    for I := 0 to 1 do
+    begin
+      V := Vector3(60, 0, 0.25);
+      Check(D3StepBox(P.Soup, V, Vector3(-6, 0.5 - I, 0), Vector3(-47, -47, 0), Vector3(47, 47, 96), 18, Straight) <> srBlocked,
+        'in two pillars it isn''t stuck');
+      CheckNear(54, V.X, 'out along them', 0.01);
+    end;
+    { steps of 18, no higher }
+    NewWorld;
+    Block(Vector3(60, -50, 0), Vector3(200, 50, 17.5));
+    V := Vector3(20, 0, 0.25);
+    D3StepBox(P.Soup, V, Vector3(60, 0, 0), Vector3(-24, -24, 0), Vector3(24, 24, 68), 18, Straight);
+    CheckVec3(Vector3(80, 0, 17.75), V, 'it climbs a step of 17.5');
+    D3StepBox(P.Soup, V, Vector3(-60, 0, 0), Vector3(-24, -24, 0), Vector3(24, 24, 68), 18, Straight);
+    CheckVec3(Vector3(20, 0, 0.25), V, 'and down again');
+    Block(Vector3(60, -50, 0), Vector3(200, 50, 20));
+    D3StepBox(P.Soup, V, Vector3(60, 0, 0), Vector3(-24, -24, 0), Vector3(24, 24, 68), 18, Straight);
+    CheckVec3(Vector3(35.75, 0, 0.25), V, 'not one of 20');
+    V := Vector3(120, 0, 60);
+    D3StepBox(P.Soup, V, Vector3(5, 0, 0), Vector3(-24, -24, 0), Vector3(24, 24, 68), 18, Straight);
+    Check(not Straight, 'no floor near under it');
+    { a flier }
+    NewWorld;
+    Block(Vector3(100, -50, 0), Vector3(120, 50, 100));
+    V := Vector3(0, 0, 50);
+    D3SlideBox(P.Soup, V, Vector3(120, 0, 0), Vector3(-12, -12, 0), Vector3(12, 12, 24));
+    CheckVec3(Vector3(87.75, 0, 50), V, 'a flier stops at the wall, at its height');
+
+    NewWorld;
     { falling, it stays a fall }
     P.Reset(Vector3(0, 0, 300));
     Run(0.2);

@@ -69,6 +69,10 @@ type
       out Normal: TVector3; out Item: Pointer): Boolean;
   end;
 
+  { How a monster's step went (idPhysics_Monster's MM_OK, MM_SLIDING,
+    MM_BLOCKED) }
+  TD3StepResult = (srFree, srSliding, srBlocked);
+
   TD3GatherEvent = procedure (const Soup: TD3ClipSoup; const Region: TBox3D) of object;
 
   TD3PlayerCommand = record
@@ -144,6 +148,15 @@ type
     property Soup: TD3ClipSoup read FSoup;
   end;
 
+{ A box moved by Delta, sliding along what it meets (idPhysics_Monster's
+  SlideMove); Pos is where it starts and ends. }
+function D3SlideBox(const Soup: TD3ClipSoup; var Pos: TVector3; const Delta, Mins, Maxs: TVector3): TD3StepResult;
+{ A walking monster's step (idPhysics_Monster's StepMove): along the floor,
+  up and down steps of at most MaxStep. OnFloor: a floor within MaxStep
+  under where it ends. }
+function D3StepBox(const Soup: TD3ClipSoup; var Pos: TVector3; const Delta, Mins, Maxs: TVector3;
+  const MaxStep: Single; out OnFloor: Boolean): TD3StepResult;
+
 implementation
 
 uses
@@ -167,6 +180,78 @@ begin
   else
     Backoff := Backoff / OverBounce;
   Result := V - Normal * Backoff;
+end;
+
+function D3SlideBox(const Soup: TD3ClipSoup; var Pos: TVector3; const Delta, Mins, Maxs: TVector3): TD3StepResult;
+var
+  Move: TVector3;
+  T: TD3BoxTrace;
+  I: Integer;
+begin
+  Move := Delta;
+  for I := 0 to 2 do
+  begin
+    T := Soup.Trace(Pos, Move, Mins, Maxs);
+    Pos := T.EndPos;
+    if T.Fraction >= 1 then
+    begin
+      if I = 0 then
+        Exit(srFree);
+      Exit(srSliding);
+    end;
+    { exactly along it: pushed off one plane, a monster placed between two
+      it is a little in (recycling2's mancubus_2, between clip pillars) went
+      into the other and never left }
+    Move := Move * (1 - T.Fraction);
+    Move := Move - T.Normal * TVector3.DotProduct(Move, T.Normal);
+    { straight into it: nothing left }
+    if Move.Length < Delta.Length * 0.005 then
+      Break;
+  end;
+  Result := srBlocked;
+end;
+
+function D3StepBox(const Soup: TD3ClipSoup; var Pos: TVector3; const Delta, Mins, Maxs: TVector3;
+  const MaxStep: Single; out OnFloor: Boolean): TD3StepResult;
+const
+  { steeper is no floor to step onto }
+  MinFloorCosine = 0.7;
+
+  { down onto the floor, or not at all }
+  procedure Settle(var P: TVector3);
+  var
+    T: TD3BoxTrace;
+  begin
+    T := Soup.Trace(P, Vector3(0, 0, -MaxStep), Mins, Maxs);
+    OnFloor := T.Fraction < 1;
+    if OnFloor then
+      P := T.EndPos;
+  end;
+
+var
+  Level, Stepped: TVector3;
+  StepResult: TD3StepResult;
+  T: TD3BoxTrace;
+begin
+  Level := Pos;
+  Result := D3SlideBox(Soup, Level, Delta, Mins, Maxs);
+  if Result <> srFree then
+  begin
+    { up, along, down again: when that gets it further onto a floor }
+    Stepped := Soup.Trace(Pos, Vector3(0, 0, MaxStep), Mins, Maxs).EndPos;
+    StepResult := D3SlideBox(Soup, Stepped, Delta, Mins, Maxs);
+    T := Soup.Trace(Stepped, Vector3(0, 0, -MaxStep), Mins, Maxs);
+    if (StepResult <> srBlocked) and (T.Fraction < 1) and (T.Normal.Z >= MinFloorCosine) and
+       (Sqr(T.EndPos.X - Pos.X) + Sqr(T.EndPos.Y - Pos.Y) >
+        Sqr(Level.X - Pos.X) + Sqr(Level.Y - Pos.Y) + 1e-4) then
+    begin
+      Pos := T.EndPos;
+      OnFloor := True;
+      Exit(StepResult);
+    end;
+  end;
+  Settle(Level);
+  Pos := Level;
 end;
 
 { When the box (half size Half around Center) moving by Delta meets the
@@ -258,7 +343,7 @@ begin
   begin
     { in it already: no further in, but on out when most of the box is
       behind it }
-    if (Into > 0) or (TVector3.DotProduct(P0, Tri.N) > 0) then
+    if (Into > -1e-4 * Delta.Length) or (TVector3.DotProduct(P0, Tri.N) > 0) then
       Exit;
     Normal := Tri.N;
     Face := True;
