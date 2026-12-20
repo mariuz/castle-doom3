@@ -11,7 +11,7 @@ uses
     the TVector3 key of D3ShadowEdges }
   Classes,
   CastleUtils, Generics.Collections, CastleVectors, CastleBoxes, CastleScene, CastleTransform,
-  CastleShapes, CastleRenderPrimitives, X3DNodes;
+  CastleShapes, CastleTriangles, CastleRenderPrimitives, X3DNodes;
 
 var
   { The most lights a shape of the map's scenes is drawn with (env
@@ -132,6 +132,12 @@ type
     { The player physics' copy of the collidable triangles (Doom3World);
       freed with the scene. }
     ClipData: TObject;
+    { A brush entity whose clip model blocks monsters otherwise than the
+      player (player_clip, monster_clip): the triangles monsters collide
+      with (none: they walk through it), in the scene's coordinates }
+    OwnMonsterClip: Boolean;
+    MonsterClip: array of TTriangle3;
+    procedure SetMonsterClip(const Coords: TVector3List; const Indexes: TInt32List);
     destructor Destroy; override;
     constructor Create(AOwner: TComponent); override;
     procedure PrepareResources(const Options: TPrepareResourcesOptions;
@@ -169,7 +175,8 @@ implementation
 
 uses
   SysUtils, Math,
-  CastleInternalGLShadowVolumes, CastleRenderContext, CastleRenderOptions, CastleGLUtils;
+  CastleInternalGLShadowVolumes, CastleRenderContext, CastleRenderOptions, CastleGLUtils,
+  Doom3MapFile;
 
 const
   { lights a mesh keeps its volumes for }
@@ -454,6 +461,17 @@ begin
   ClearOpenCasters;
   FreeAndNil(ClipData);
   inherited;
+end;
+
+procedure TD3Scene.SetMonsterClip(const Coords: TVector3List; const Indexes: TInt32List);
+var
+  I, K: Integer;
+begin
+  OwnMonsterClip := True;
+  SetLength(MonsterClip, Indexes.Count div 3);
+  for I := 0 to High(MonsterClip) do
+    for K := 0 to 2 do
+      MonsterClip[I].Data[K] := D3ToCge(Coords[Indexes[I * 3 + K]]);
 end;
 
 procedure TD3Scene.ClearOpenCasters;

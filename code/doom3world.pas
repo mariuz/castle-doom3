@@ -72,6 +72,11 @@ type
     Found: Boolean;
     { found with the flying travel flags }
     Fly: Boolean;
+    { not found, but there is one through closed areas (a locked door): it
+      can't get there now (AI_DEST_UNREACHABLE) }
+    ClosedOff: Boolean;
+    { the AAS file's Stamp it was made at }
+    Stamp: Integer;
     Path: TD3AasPath;
   end;
 
@@ -195,6 +200,10 @@ type
     JustOpened: Boolean;
     { the same for shut ("triggerClosed", "continuous") }
     JustClosed: Boolean;
+    { shut and locked (or "no_touch"): the monsters' routes don't lead
+      through it (idDoor::SetAASAreaState), and where it was then }
+    AreasClosed: Boolean;
+    AreasLo, AreasHi: TVector3;
     procedure Update(const SecondsPassed: Single);
     procedure Open;
     procedure Close;
@@ -287,6 +296,9 @@ type
       an AI touches triggers only when it moved (idAI::AnimMove) }
     TouchPos: TVector3;
     TouchPosSet, Moved: Boolean;
+    { it walked against something and got nowhere: a door that shut in its
+      face opens for that too }
+    Pushed: Boolean;
     { "trigger" "1": doesn't wake up on sight, only when triggered (no
       triggers yet) or hurt }
     Dormant: Boolean;
@@ -294,12 +306,13 @@ type
     { the obstacles it steered around, logged once each: |name|name| }
     AvoidLogged: String;
     { jammed (its steps over a second got it less than a quarter of their
-      length nearer its goal): it walks through obstacles until
+      length away): it walks through obstacles until
       AvoidOffUntil (game time). The second's start (AvoidWindowStart; 0:
-      none), its goal's distance then, the steps since. Over a second, not
+      none), its place then, the steps since. Over a second, not
       a frame: swinging behind one, or across an area's edge where the
       route's next point flips, it goes a unit nearer, then a unit back. }
-    AvoidOffUntil, AvoidWindowStart, AvoidWindowDistance, AvoidWindowSteps: Single;
+    AvoidOffUntil, AvoidWindowStart, AvoidWindowSteps: Single;
+    AvoidWindowPos: TVector3;
     { the moveable its last step pressed into (MOVE_STATUS_BLOCKED_BY_OBJECT,
       getObstacle; it kicks it), nil without one }
     BlockedBy: TObject;
@@ -2786,6 +2799,9 @@ type
     { The AAS for this monster's size ("use_aas"; nil: the player's), or the
       aas48 when the map has none. }
     function AasFor(const ME: TD3ModelEntity): TD3AasFile;
+    { Close or open the AAS areas at Door (in all the files loaded) when it
+      got locked or unlocked, shut or opened. }
+    procedure UpdateDoorAreas(const Door: TD3Mover);
     function ReachableArea(const Nav: TD3AasFile; const P: TVector3; const Size: Single): Integer;
     { The point a flyer at Pos (Doom 3 coordinates) heads for to get to
       Goal (idAASLocal::FlyPathToGoal): along its AAS route (walk, air
@@ -5359,12 +5375,15 @@ begin
   ToArea := ReachableArea(Nav, Goal, Radius * 2);
   if (FromArea = 0) or (ToArea = 0) or (FromArea = ToArea) then
     Exit;
-  if (Route.FromArea <> FromArea) or (Route.ToArea <> ToArea) or Route.Fly then
+  if (Route.FromArea <> FromArea) or (Route.ToArea <> ToArea) or Route.Fly or (Route.Stamp <> Nav.Stamp) then
   begin
+    Route.Stamp := Nav.Stamp;
     Route.FromArea := FromArea;
     Route.ToArea := ToArea;
     Route.Fly := False;
     Route.Found := Nav.FindPath(FromArea, ToArea, WalkingTravelFlags, Route.Path);
+    Route.ClosedOff := not Route.Found and
+      Nav.FindPath(FromArea, ToArea, WalkingTravelFlags, Route.Path, True);
   end;
   if not Route.Found then
     Exit;
@@ -5419,12 +5438,15 @@ begin
   ToArea := AreaOf(Goal);
   if (FromArea = 0) or (ToArea = 0) or (FromArea = ToArea) then
     Exit;
-  if (Route.FromArea <> FromArea) or (Route.ToArea <> ToArea) or not Route.Fly then
+  if (Route.FromArea <> FromArea) or (Route.ToArea <> ToArea) or not Route.Fly or (Route.Stamp <> Nav.Stamp) then
   begin
+    Route.Stamp := Nav.Stamp;
     Route.FromArea := FromArea;
     Route.ToArea := ToArea;
     Route.Fly := True;
     Route.Found := Nav.FindPath(FromArea, ToArea, WalkingTravelFlags or TFL_FLY, Route.Path);
+    Route.ClosedOff := not Route.Found and
+      Nav.FindPath(FromArea, ToArea, WalkingTravelFlags or TFL_FLY, Route.Path, True);
   end;
   if not Route.Found or (Length(Route.Path) = 0) then
     Exit;
@@ -9350,6 +9372,8 @@ begin
     Result := D3ToCge(P)
   else
     Result := StepTowards(From, Step, Radius, Height);
+  if (Mon <> nil) and not Step.IsPerfectlyZero and (PointsDistanceSqr(From, Result) < Sqr(0.01)) then
+    Mon.Pushed := True;
 end;
 
 function TD3Game.StepTowards(const From, Step: TVector3; const Radius, Height: Single): TVector3;
@@ -9500,18 +9524,19 @@ begin
       Add(M.Brush.Entity.Name, P, Max(HS.X, HS.Y), P.Z - HS.Z, P.Z + HS.Z, M);
     end;
   { jammed: a second of steps got it less than a quarter of their length
-    nearer its goal (the obstacles' or the walls' doing) }
+    away (the obstacles' or the walls' doing). Not how much nearer its goal:
+    a route leads away from it too }
   if (Mover.AvoidWindowStart <= 0) or (FTime < Mover.AvoidWindowStart) or
      (FTime - Mover.AvoidWindowStart > 3) then
   begin
     { a new second (also after a pause in its walking) }
     Mover.AvoidWindowStart := FTime;
-    Mover.AvoidWindowDistance := Distance;
+    Mover.AvoidWindowPos := Vector3(Feet.X, Feet.Y, 0);
     Mover.AvoidWindowSteps := 0;
   end else
   if FTime - Mover.AvoidWindowStart >= 1 then
   begin
-    Moved := Mover.AvoidWindowDistance - Distance;
+    Moved := PointsDistance(Vector3(Feet.X, Feet.Y, 0), Mover.AvoidWindowPos);
     if Moved < Mover.AvoidWindowSteps * 0.25 then
     begin
       Mover.AvoidOffUntil := FTime + 1.5;
@@ -9521,7 +9546,7 @@ begin
       Exit;
     end;
     Mover.AvoidWindowStart := FTime;
-    Mover.AvoidWindowDistance := Distance;
+    Mover.AvoidWindowPos := Vector3(Feet.X, Feet.Y, 0);
     Mover.AvoidWindowSteps := 0;
   end;
   Mover.AvoidWindowSteps := Mover.AvoidWindowSteps + Step;
@@ -9752,7 +9777,11 @@ begin
       Goal := Pos;
     { around walls: along its AAS route }
     if A.Moving then
+    begin
       Goal := FlyRouteWaypoint(A.Route, Pos, Goal, Radius, Height, A.Model);
+      if A.ChaseEnemy and A.Route.ClosedOff then
+        Goal := Pos;
+    end;
     if Speed > 0 then
       Vel := Vel + Seek(Goal) * A.FlySeekScale;
     { idAI::AddFlyBob }
@@ -10259,6 +10288,7 @@ var
   B: TD3BrushEntity;
   ME: TD3ModelEntity;
   Mon: TD3Monster;
+  Act: TD3Actor;
   S: TD3Speaker;
   SL: TD3ScriptLight;
   Trig: TD3Trigger;
@@ -10315,6 +10345,15 @@ begin
         Mon.Removed := True;
         Mon.State := msDead;
         Mon.StateTime := 1000;
+      end;
+    { its scripts end with it: mars_city2's marscity2_hallway_zombie_2,
+      taken away by func_remove_14, chased the player on unseen }
+    for Act in FActors do
+      if Act.Model = ME then
+      begin
+        Act.Thinking := False;
+        Act.Moving := False;
+        Act.ChaseEnemy := False;
       end;
   end;
   for S in FSpeakers do
@@ -11054,6 +11093,7 @@ begin
   for Mon in FMonsters do
   begin
     Mon.Moved := (not Mon.TouchPosSet) or (PointsDistance(Mon.Position, Mon.TouchPos) > 0.01);
+    Mon.Pushed := False;
     Mon.TouchPos := Mon.Position;
     Mon.TouchPosSet := True;
   end;
@@ -11337,6 +11377,8 @@ begin
         end;
         { around walls: towards the next point of the AAS route }
         Waypoint := D3ToCge(RouteWaypoint(M.Route, CgeToD3(M.Position), CgeToD3(PlayerPos), M.Model, M.Radius));
+        if M.Route.ClosedOff then
+          Exit;
         Step := Waypoint - M.Position;
         Step.Y := 0;
         if Step.Length < 0.5 then
@@ -11417,11 +11459,13 @@ begin
       AAS routes them through doorways; like the other triggers only in a
       frame the monster moved (idAI::AnimMove's TouchTriggers): an idle
       one beside a door doesn't keep it open (commoutside's
-      monster_demon_imp_19 by da_func_door_26) }
-    if (Mover.Kind = mkDoor) and not Mover.NoTouch and not Mover.Disabled and (Mover.State <> dsOpen) then
+      monster_demon_imp_19 by da_func_door_26). An open one stays open for
+      them (its wait starts again, Use_BinaryMover at position 2), or it
+      shut in front of the next one through }
+    if (Mover.Kind = mkDoor) and not Mover.NoTouch and not Mover.Disabled and not Mover.Locked then
       for Mon in FMonsters do
         if (Mon.State <> msDead) and Mon.Model.Holder.Exists and Mon.Model.Awakened and not Mon.Model.Dormant and
-           (Mon.Moved or not DoorNeedsMove) and
+           (Mon.Moved or Mon.Pushed or not DoorNeedsMove) and
            Mover.TriggerBox.Contains(Mon.Center) then
         begin
           if Mover.State = dsClosed then
@@ -11447,6 +11491,8 @@ begin
       ActivateDoor(Mover);
     end;
     Mover.Update(SecondsPassed * WorldTimeScale);
+    if Mover.Kind = mkDoor then
+      UpdateDoorAreas(Mover);
     if Mover.JustClosed then
     begin
       Mover.JustClosed := False;
@@ -13776,7 +13822,7 @@ var
   Pos, Dir, Waypoint, SteerDir: TVector3;
   Dist, Step, Speed, Delta, Turn, Arrive: Single;
   BodyKey, TorsoKey: String;
-  TorsoAction, Split: Boolean;
+  TorsoAction, Split, ClosedOff: Boolean;
 begin
   for A in FActors do
   begin
@@ -13914,6 +13960,7 @@ begin
       joint stays put: the entity moves instead); flying (idAI::FlyMove);
       static and dead ones stay }
     Pos := CgeToD3(A.Model.Holder.Translation);
+    ClosedOff := False;
     { actors standing still move by their animation (dodges, characters'
       path anims; idAI's AnimMove): the mesh's origin stays, the entity
       moves by its delta }
@@ -13941,6 +13988,8 @@ begin
       Dist := Dir.Length;
       { around walls: towards the next point of the AAS route }
       Waypoint := RouteWaypoint(A.Route, Pos, A.Goal, A.Model, ActorRadius(A));
+      { no way to its enemy while a door is locked }
+      ClosedOff := A.ChaseEnemy and A.Route.ClosedOff;
       SteerDir := Vector3(Waypoint.X - Pos.X, Waypoint.Y - Pos.Y, 0);
       if SteerDir.Length < 0.5 then
         SteerDir := Dir;
@@ -13962,6 +14011,11 @@ begin
       begin
         A.IdealYaw := RadToDeg(ArcTan2(SteerDir.Y, SteerDir.X));
         SteerDir := SteerDir.Normalize;
+        if ClosedOff then
+          { it stands and faces its enemy; its script's chase ends, looks
+            for attacks and asks for the next one }
+          A.IdealYaw := RadToDeg(ArcTan2(Dir.Y, Dir.X))
+        else
         if A.Monster <> nil then
           { monsters collide with the world, and walk around each other
             and moveables }
@@ -13990,6 +14044,9 @@ begin
       A.SetFlag('AI_ENEMY_IN_FOV', 0);
     end;
 
+    if A.MoveType = MoveTypeFly then
+      ClosedOff := A.Moving and A.ChaseEnemy and A.Route.ClosedOff;
+
     { turning at turn_rate }
     Delta := A.IdealYaw - A.Yaw;
     Delta := Delta - 360 * Floor((Delta + 180) / 360);
@@ -14013,10 +14070,10 @@ begin
     end;
 
     { the flags idAI keeps for the script }
-    A.SetFlag('AI_FORWARD', Ord(A.Moving));
+    A.SetFlag('AI_FORWARD', Ord(A.Moving and not ClosedOff));
     A.SetFlag('AI_MOVE_DONE', Ord(not A.Moving));
     A.SetFlag('AI_ONGROUND', 1);
-    A.SetFlag('AI_DEST_UNREACHABLE', 0);
+    A.SetFlag('AI_DEST_UNREACHABLE', Ord(ClosedOff));
     A.SetFlag('AI_TALK', Ord(A.TalkTarget <> 0));
     { a multiframe attack (attack_begin, chargeAttack) hurts on touch }
     if (A.Attack <> '') and ActorTestMelee(A) then
@@ -15895,7 +15952,7 @@ begin
   end;
   FromArea := FAas.OriginAreaNum(From);
   ToArea := FAas.OriginAreaNum(Goal);
-  if (FromArea <> 0) and (ToArea <> 0) and FAas.FindPath(FromArea, ToArea, AllFlags, Path) then
+  if (FromArea <> 0) and (ToArea <> 0) and FAas.FindPath(FromArea, ToArea, AllFlags, Path, True) then
   begin
     AddPath(Path);
     Points := Concat(Points, [Goal]);
@@ -16023,14 +16080,14 @@ begin
     end;
   end;
   Gap := Sqrt(Best);
-  if (FromArea > 0) and (BestA > 0) and FAas.FindPath(FromArea, FwdArea[BestA], AllFlags, Path) then
+  if (FromArea > 0) and (BestA > 0) and FAas.FindPath(FromArea, FwdArea[BestA], AllFlags, Path, True) then
     AddPath(Path);
   if BestA > 0 then
     Points := Concat(Points, [FwdPts[BestA]]);
   if BestB > 0 then
   begin
     Points := Concat(Points, [BackPts[BestB]]);
-    if (ToArea > 0) and FAas.FindPath(BackArea[BestB], ToArea, AllFlags, Path) then
+    if (ToArea > 0) and FAas.FindPath(BackArea[BestB], ToArea, AllFlags, Path, True) then
       AddPath(Path);
   end;
   Points := Concat(Points, [Goal]);

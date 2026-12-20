@@ -41,6 +41,13 @@ const
     adds over gaps }
   WalkingTravelFlags = TFL_WALK or TFL_WALKOFFLEDGE or TFL_AIR;
 
+  { area flags: one a walking monster gets to (others are air over gaps) }
+  AREA_REACHABLE_WALK = 64;
+  { area contents (AASFile.h): the areas dmap made in doorways, and those
+    of obstacles that come and go }
+  AREACONTENTS_CLUSTERPORTAL = 4;
+  AREACONTENTS_OBSTACLE = 8;
+
 type
   TD3AasReach = record
     TravelType, ToArea: Integer;
@@ -52,6 +59,8 @@ type
   TD3AasArea = record
     Flags, Contents, Cluster: Integer;
     Reach: array of TD3AasReach;
+    { no routes through it now (TFL_INVALID): a locked door's }
+    Closed: Boolean;
   end;
 
   TD3AasNode = record
@@ -74,6 +83,10 @@ type
     Planes: array of TVector4;
     Nodes: array of TD3AasNode;
     Areas: array of TD3AasArea;
+    { the box it was made for }
+    BoxMin, BoxMax: TVector3;
+    { changes whenever an area closes or opens: routes made before are old }
+    Stamp: Integer;
     function LoadFromText(const Text: String): Boolean;
     function LoadFromVfs(const Path: String): Boolean;
     { The area a point is in, 0 for none (solid, outside). }
@@ -81,12 +94,16 @@ type
     { The area of a monster standing at Origin (its feet): a little above
       them, then around them (an origin right on an area's edge). }
     function OriginAreaNum(const Origin: TVector3): Integer;
+    { idAASLocal::SetAreaState: close or open the areas with one of these
+      Contents that something standing in the box Lo..Hi can be in the way
+      of. }
+    procedure SetAreaState(const Lo, Hi: TVector3; const Contents: Integer; const Closed: Boolean);
     { The cheapest path (by travel time, then by the distance between
       reachability points) from area FromArea to area ToArea using only
       TravelFlags reachabilities. False when there's none; an empty path
-      when FromArea = ToArea. }
+      when FromArea = ToArea. Not into closed areas, unless ThroughClosed. }
     function FindPath(const FromArea, ToArea: Integer; const TravelFlags: Integer;
-      out Path: TD3AasPath): Boolean;
+      out Path: TD3AasPath; const ThroughClosed: Boolean = False): Boolean;
     function ReachCount: Integer;
   end;
 
@@ -94,7 +111,7 @@ implementation
 
 uses
   Math, Generics.Collections,
-  CastleLog,
+  CastleLog, CastleUtils,
   Doom3Files;
 
 function TD3AasFile.LoadFromText(const Text: String): Boolean;
@@ -103,8 +120,34 @@ var
   Section: String;
   Count, I, J, N: Integer;
   V: array [0..5] of Single;
+
+  { "(x y z)" from From on, after it }
+  function BoxCorner(var From: Integer; const Default: TVector3): TVector3;
+  var
+    A, B: Integer;
+    Parts: TStringArray;
+  begin
+    Result := Default;
+    A := Pos('(', Text, From);
+    B := Pos(')', Text, From);
+    if (A = 0) or (B < A) then
+      Exit;
+    Parts := Trim(Copy(Text, A + 1, B - A - 1)).Split([' ', #9], TStringSplitOptions.ExcludeEmpty);
+    From := B + 1;
+    if Length(Parts) = 3 then
+      Result := Vector3(StrToFloatDot(Parts[0]), StrToFloatDot(Parts[1]), StrToFloatDot(Parts[2]));
+  end;
+
 begin
   Result := False;
+  BoxMin := Vector3(-24, -24, 0);
+  BoxMax := Vector3(24, 24, 82);
+  I := Pos('bboxes', Text);
+  if I > 0 then
+  begin
+    BoxMin := BoxCorner(I, BoxMin);
+    BoxMax := BoxCorner(I, BoxMax);
+  end;
   L := TDoom3Lexer.Create(Text);
   try
     if not SameText(L.NextStr, 'DewmAAS') then
@@ -258,6 +301,57 @@ begin
   Result := 0;
 end;
 
+procedure TD3AasFile.SetAreaState(const Lo, Hi: TVector3; const Contents: Integer; const Closed: Boolean);
+var
+  Center, Half: TVector3;
+
+  procedure Visit(NodeNum: Integer; const Depth: Integer);
+  var
+    Pl: TVector4;
+    D, R: Single;
+    A: Integer;
+  begin
+    while (NodeNum <> 0) and (Depth < 1000) do
+    begin
+      if NodeNum < 0 then
+      begin
+        A := -NodeNum;
+        if (A < Length(Areas)) and ((Areas[A].Contents and Contents) <> 0) and (Areas[A].Closed <> Closed) then
+        begin
+          Areas[A].Closed := Closed;
+          Inc(Stamp);
+        end;
+        Exit;
+      end;
+      if (NodeNum >= Length(Nodes)) or (Nodes[NodeNum].Plane < 0) or (Nodes[NodeNum].Plane >= Length(Planes)) then
+        Exit;
+      Pl := Planes[Nodes[NodeNum].Plane];
+      D := Pl.X * Center.X + Pl.Y * Center.Y + Pl.Z * Center.Z + Pl.W;
+      R := Abs(Pl.X) * Half.X + Abs(Pl.Y) * Half.Y + Abs(Pl.Z) * Half.Z + 0.1;
+      if D > R then
+        NodeNum := Nodes[NodeNum].Children[0]
+      else
+      if D < -R then
+        NodeNum := Nodes[NodeNum].Children[1]
+      else
+      begin
+        Visit(Nodes[NodeNum].Children[1], Depth + 1);
+        NodeNum := Nodes[NodeNum].Children[0];
+      end;
+    end;
+  end;
+
+var
+  A, B: TVector3;
+begin
+  { the areas are of origins: the box grown by the monster's }
+  A := Lo - BoxMax;
+  B := Hi - BoxMin;
+  Center := (A + B) / 2;
+  Half := (B - A) / 2;
+  Visit(1, 0);
+end;
+
 type
   TQueueItem = record
     Cost: Single;
@@ -265,7 +359,7 @@ type
   end;
 
 function TD3AasFile.FindPath(const FromArea, ToArea: Integer; const TravelFlags: Integer;
-  out Path: TD3AasPath): Boolean;
+  out Path: TD3AasPath; const ThroughClosed: Boolean): Boolean;
 var
   Cost: array of Single;
   { how each area was entered: from area, by its reachability }
@@ -362,6 +456,8 @@ begin
           Continue;
         B := Areas[A].Reach[R].ToArea;
         if (B <= 0) or (B >= N) or Done[B] then
+          Continue;
+        if Areas[B].Closed and not ThroughClosed then
           Continue;
         { the travel time (hundredths of a second) and the way from where we
           entered A to where we leave it }

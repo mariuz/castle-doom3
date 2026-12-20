@@ -6272,11 +6272,14 @@ var
   Cm: TD3CollisionModel;
   CmRoot: TX3DRootNode;
   CollisionNode: TCollisionNode;
-  ClipOnly: Boolean;
+  ClipOnly, ClipBuilt, Differs: Boolean;
+  ClipCoords: TVector3List;
+  ClipIndexes: TInt32List;
   Materials: array of String;
-  EmptyModels: Integer;
+  EmptyModels, ClipBrushes: Integer;
 begin
   FClipModelBrushes := 0;
+  ClipBrushes := 0;
   EmptyModels := 0;
   CollectReferencedNames;
   for E in FMapFile.Entities do
@@ -6335,6 +6338,7 @@ begin
       Solid models too (Doom 3's traces use the clip models): shots hit
       the proxy, the GUI focus finds the GUI's triangles with GuiTrace. }
     Cm := nil;
+    ClipBuilt := False;
     ClipOnly := False;
     if (FCollision <> nil) and E.BoolValue('solid', True) and not E.BoolValue('noclipmodel') then
     begin
@@ -6374,6 +6378,7 @@ begin
         CollisionNode.Proxy := CmRoot;
         Root.AddChildren(CollisionNode);
         Inc(FClipModelBrushes);
+        ClipBuilt := True;
         { a model of only nonsolid surfaces: its clip model blocks the
           player and monsters, not shots (playerclip, grates) }
         ClipOnly := not Solid;
@@ -6386,7 +6391,8 @@ begin
     for I := 0 to Model.Surfaces.Count - 1 do
       Materials[I] := Model.Surfaces[I].Material;
     FogEntity(Root, E, B.LocalMin, B.LocalMax);
-    if (SpriteCount = Sprites) and MergeableStatic(E, Materials) and
+    Differs := (Cm <> nil) and ClipBuilt and Cm.MonstersDiffer;
+    if (SpriteCount = Sprites) and not Differs and MergeableStatic(E, Materials) and
        MergeStaticEntity(E, Root, B.LocalMin, B.LocalMax, E.BoolValue('solid', True) and Solid,
          E.BoolValue('solid', True) and Solid and not ClipOnly, EntityCasts(E, Materials), B.Parms) then
     begin
@@ -6403,6 +6409,14 @@ begin
     B.Scene.CastShadows := EntityCasts(E, Materials);
     B.Scene.OpenMeshesCast := True;
     B.Scene.Collides := B.Scene.PreciseCollisions;
+    if Differs then
+    begin
+      Cm.PlayerTriangles(ClipCoords, ClipIndexes, True);
+      B.Scene.SetMonsterClip(ClipCoords, ClipIndexes);
+      FreeAndNil(ClipCoords);
+      FreeAndNil(ClipIndexes);
+      Inc(ClipBrushes);
+    end;
     { clip brushes don't stop shots (player clip) }
     B.Scene.Pickable := B.Scene.PreciseCollisions and not ClipOnly;
     B.Scene.Translation := D3ToCge(E.Origin);
@@ -6415,6 +6429,9 @@ begin
   end;
   if FClipModelBrushes > 0 then
     WritelnLog('Doom3Level', 'Brush entities: %d collide with their clip models', [FClipModelBrushes]);
+  if ClipBrushes > 0 then
+    WritelnLog('Doom3Level', 'Brush entities: %d block monsters otherwise than the player (player and monster clip)',
+      [ClipBrushes]);
   if EmptyModels > 0 then
     WritelnLog('Doom3Level', 'Brush entities: %d without surfaces (not in the .bproc), built empty', [EmptyModels]);
 end;

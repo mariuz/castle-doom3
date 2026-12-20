@@ -187,8 +187,9 @@ const
 
   procedure AddTransform(const T: TCastleTransform; const CgeRegion: TBox3D);
   var
-    I, K, J: Integer;
+    I, K, J, N: Integer;
     Data: TD3SceneTriangles;
+    Own: Boolean;
     M: TMatrix4;
     Local: TBox3D;
     Tri: TTriangle3;
@@ -208,9 +209,19 @@ const
         Data.Take(TD3Scene(T));
       Local := CgeRegion.Transform(T.WorldInverseTransform);
       M := T.WorldTransform;
-      for I := 0 to Data.Count - 1 do
+      { a clip model with player_clip or monster_clip: mars_city2's
+        func_static_53015 blocks only the player }
+      Own := ForMonster and TD3Scene(T).OwnMonsterClip;
+      if Own then
+        N := Length(TD3Scene(T).MonsterClip)
+      else
+        N := Data.Count;
+      for I := 0 to N - 1 do
       begin
-        Tri := Data.List[I];
+        if Own then
+          Tri := TD3Scene(T).MonsterClip[I]
+        else
+          Tri := Data.List[I];
         Apart := False;
         for K := 0 to 2 do
           if (Min(Tri.Data[0].Data[K], Min(Tri.Data[1].Data[K], Tri.Data[2].Data[K])) > Local.Max.Data[K]) or
@@ -455,11 +466,23 @@ begin
     NewPos := From;
 end;
 
+var
+  DoorAreas: Integer = -1;
+
+{ env CD3_DOOR_AREAS=0: routes lead through locked doors }
+function LockedDoorsCloseAreas: Boolean;
+begin
+  if DoorAreas < 0 then
+    DoorAreas := Ord(GetEnvironmentVariable('CD3_DOOR_AREAS') <> '0');
+  Result := DoorAreas <> 0;
+end;
+
 function TD3Game.AasFor(const ME: TD3ModelEntity): TD3AasFile;
 var
   Ext: String;
   I: Integer;
   F: TD3AasFile;
+  M: TD3Mover;
 begin
   Result := FAas;
   if (ME = nil) or (FMap.MapName = '') or not MonsterBoxOn then
@@ -483,6 +506,10 @@ begin
       FreeAndNil(F);
     I := FAasFiles.AddObject(Ext, F);
     if F <> nil then
+      for M in FMovers do
+        if M.AreasClosed then
+          F.SetAreaState(M.AreasLo, M.AreasHi, AREACONTENTS_CLUSTERPORTAL or AREACONTENTS_OBSTACLE, True);
+    if F <> nil then
       WritelnLog('Doom3World', 'AAS "%s" for %s: %d areas', [Ext, ME.Entity.Name, Length(F.Areas)])
     else
       WritelnLog('Doom3World', 'No AAS "%s" for %s: the one for small monsters', [Ext, ME.Entity.Name]);
@@ -491,27 +518,80 @@ begin
     Result := TD3AasFile(FAasFiles.Objects[I]);
 end;
 
-function TD3Game.ReachableArea(const Nav: TD3AasFile; const P: TVector3; const Size: Single): Integer;
+procedure TD3Game.UpdateDoorAreas(const Door: TD3Mover);
 var
-  Ring, K: Integer;
+  Closed: Boolean;
+  Box: TBox3D;
+  A, B: TVector3;
+  I: Integer;
+begin
+  { Event_ClosePortal, Event_OpenPortal, Lock }
+  Closed := (Door.Locked or Door.NoTouch) and (Door.State = dsClosed) and not Door.StartOpen and
+    not Door.Brush.Hidden and LockedDoorsCloseAreas;
+  if (Closed = Door.AreasClosed) or (Door.Brush.Scene = nil) then
+    Exit;
+  if Closed then
+  begin
+    Box := Door.Brush.Scene.WorldBoundingBox;
+    if Box.IsEmpty then
+      Exit;
+    A := CgeToD3(Box.Data[0]);
+    B := CgeToD3(Box.Data[1]);
+    for I := 0 to 2 do
+    begin
+      Door.AreasLo.Data[I] := Min(A.Data[I], B.Data[I]);
+      Door.AreasHi.Data[I] := Max(A.Data[I], B.Data[I]);
+    end;
+  end;
+  Door.AreasClosed := Closed;
+  if FAas <> nil then
+    FAas.SetAreaState(Door.AreasLo, Door.AreasHi, AREACONTENTS_CLUSTERPORTAL or AREACONTENTS_OBSTACLE, Closed);
+  if FAasFiles <> nil then
+    for I := 0 to FAasFiles.Count - 1 do
+      if FAasFiles.Objects[I] <> nil then
+        TD3AasFile(FAasFiles.Objects[I]).SetAreaState(Door.AreasLo, Door.AreasHi,
+          AREACONTENTS_CLUSTERPORTAL or AREACONTENTS_OBSTACLE, Closed);
+end;
+
+function TD3Game.ReachableArea(const Nav: TD3AasFile; const P: TVector3; const Size: Single): Integer;
+  function Fits(const Area: Integer): Boolean;
+  begin
+    Result := (Area <> 0) and not Nav.Areas[Area].Closed and
+      ((Nav.Areas[Area].Flags and AREA_REACHABLE_WALK) <> 0);
+  end;
+
+var
+  Ring, K, Inside: Integer;
   R: Single;
 begin
   { idAI::PointReachableAreaNum: the area it is in, else a near one, up to
     twice the monster's size (the player by a wall, where a big one can't
     stand) }
   Result := Nav.OriginAreaNum(P);
-  if (Result <> 0) or (Size <= 0) then
+  if Size <= 0 then
     Exit;
+  { the one at its feet first: 4 units up, where OriginAreaNum looks, can be
+    the air over a thin one (249 of mars_city2's 3835 route points) }
+  K := Nav.PointAreaNum(P + Vector3(0, 0, 1));
+  if Fits(K) then
+    Exit(K);
+  if Fits(Result) then
+    Exit;
+  { a closed one (at a locked door): the near one on its side; one it
+    can't walk to (the air over mars_city2's area 1326, with no way out:
+    monsters there went straight at the player): the near one it can }
+  Inside := Result;
   for Ring := 1 to 4 do
   begin
     R := Size * Ring / 4;
     for K := 0 to 7 do
     begin
       Result := Nav.OriginAreaNum(P + Vector3(Cos(K * Pi / 4) * R, Sin(K * Pi / 4) * R, 0));
-      if Result <> 0 then
+      if Fits(Result) then
         Exit;
     end;
   end;
+  Result := Inside;
 end;
 
 function TD3Game.BodyDetour(const Feet, Goal: TVector3; out Way: TD3PointArray; out Who: String): Boolean;
