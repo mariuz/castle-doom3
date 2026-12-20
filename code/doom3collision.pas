@@ -52,6 +52,9 @@ type
     { An invisible collision-only X3D node of PlayerTriangles (ForMonsters:
       the polygons blocking monsters, solid and monsterclip). }
     function BuildCollisionNode(const ForMonsters: Boolean = False): TX3DRootNode;
+    { Whether a polygon blocks the player and not monsters, or monsters and
+      not the player (player_clip, monster_clip). }
+    function MonstersDiffer: Boolean;
     { Brushes that block light (contents with "solid" or "opaque"). }
     function BrushCastsShadows(const I: Integer): Boolean;
     { Whether feet at P (Doom 3 coordinates) stand on a polygon whose material
@@ -447,6 +450,20 @@ begin
     Gap := S - R;
     Exit(True);
   end;
+end;
+
+function TD3CollisionModel.MonstersDiffer: Boolean;
+var
+  I: Integer;
+  M: TD3Material;
+begin
+  for I := 0 to High(Polygons) do
+  begin
+    M := Decls.Material(Polygons[I].Material);
+    if M.BlocksPlayer <> M.BlocksMonsters then
+      Exit(True);
+  end;
+  Result := False;
 end;
 
 function TD3CollisionModel.BuildCollisionNode(const ForMonsters: Boolean): TX3DRootNode;

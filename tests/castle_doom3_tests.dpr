@@ -4121,6 +4121,14 @@ var
   Who: String;
   Straight: Boolean;
   I: Integer;
+  Door, M: TD3Mover;
+  Route: TD3Route;
+  Path: TD3AasPath;
+  Brush: TD3BrushEntity;
+  Cm: TD3CollisionModel;
+  ClipMaterial: String;
+  ClipCoords: TVector3List;
+  ClipIndexes: TInt32List;
 
   function Keep(const From, NewPos: TVector3; const Around: Boolean = False): TVector3;
   begin
@@ -4146,6 +4154,44 @@ begin
     Check(Game.Aas.OriginAreaNum(Vector3(-250, 0, 0)) = 0, 'too near the wall for the AAS');
     Check(Game.ReachableArea(Game.Aas, Vector3(-250, 0, 0), 48) = 1, 'the area near it');
   end;
+  { a locked door closes the area in its doorway }
+  if Game.Aas <> nil then
+  begin
+    I := Game.Aas.Areas[2].Contents;
+    Game.Aas.Areas[2].Contents := AREACONTENTS_CLUSTERPORTAL;
+    CheckNear(-24, Game.Aas.BoxMin.X, 'the box of the AAS');
+    CheckNear(82, Game.Aas.BoxMax.Z, 'and its height');
+    Door := nil;
+    for M in Game.Movers do
+      if M.Brush.Entity.Name = 'door_1' then
+        Door := M;
+    Check((Door <> nil) and (Door.State = dsClosed) and not Door.Locked, 'door_1 is shut');
+    if Door <> nil then
+    begin
+      Route := Default(TD3Route);
+      P := Game.RouteWaypoint(Route, Vector3(0, 0, 0), Vector3(420, -250, 0), A.Model, 16);
+      Check(Route.Found and not Route.ClosedOff, 'a way through the shut door');
+      Door.Locked := True;
+      Game.UpdateDoorAreas(Door);
+      Check(Game.Aas.Areas[2].Closed and not Game.Aas.Areas[1].Closed and not Game.Aas.Areas[3].Closed,
+        'locked: only the doorway''s area is closed');
+      P := Game.RouteWaypoint(Route, Vector3(0, 0, 0), Vector3(420, -250, 0), A.Model, 16);
+      Check(not Route.Found and Route.ClosedOff, 'no way now');
+      Check(Game.Aas.FindPath(1, 3, WalkingTravelFlags, Path, True), 'but through it');
+      Door.Locked := False;
+      Game.UpdateDoorAreas(Door);
+      P := Game.RouteWaypoint(Route, Vector3(0, 0, 0), Vector3(420, -250, 0), A.Model, 16);
+      Check(Route.Found and not Route.ClosedOff, 'unlocked: again a way');
+    end;
+    Game.Aas.Areas[2].Contents := I;
+    { an area nobody walks to isn't one to start from }
+    I := Game.Aas.Areas[2].Flags;
+    Check((I and AREA_REACHABLE_WALK) <> 0, 'the doorway is walked to');
+    Game.Aas.Areas[2].Flags := I and not AREA_REACHABLE_WALK;
+    Check(Game.ReachableArea(Game.Aas, Vector3(240, 0, 0), 48) = 1, 'the near one that is');
+    Game.Aas.Areas[2].Flags := I;
+    Check(Game.ReachableArea(Game.Aas, Vector3(240, 0, 0), 48) = 2, 'itself again');
+  end;
   { room A's west wall (x -256): its box stops 16.25 before it }
   Check(Game.MonsterStep(A.Model, A.Monster, Vector3(-200, 20, 0), Vector3(-80, 0, 0), False, P, Straight),
     'it moves as a box');
@@ -4156,6 +4202,31 @@ begin
   CheckVec3(Vector3(-200, 20, 0.25), P, 'it falls straight down');
   Check(Game.MonsterStep(A.Model, A.Monster, P, Vector3(8, 0, 0), False, P, Straight), 'then');
   CheckVec3(Vector3(-192, 20, 0.25), P, 'it walks');
+  { a brush entity whose clip model is only player clip blocks no monster }
+  Brush := Game.Map.FindBrush('crate_1');
+  Cm := Game.Map.Collision.FindModel('crate_1');
+  Check((Brush <> nil) and (Cm <> nil), 'crate_1 has a clip model');
+  Check(not Cm.MonstersDiffer and not Brush.Scene.OwnMonsterClip, 'solid to all');
+  Game.MonsterStep(A.Model, A.Monster, Vector3(60, -160, 0.25), Vector3(60, 0, 0), False, P, Straight);
+  Check(P.X < 100, 'the crate stops it');
+  ClipMaterial := Cm.Polygons[0].Material;
+  Cm.Polygons[0].Material := 'textures/common/clip';
+  Check(Cm.MonstersDiffer, 'player clip differs');
+  Cm.Polygons[0].Material := ClipMaterial;
+  Brush.Scene.OwnMonsterClip := True;
+  { the crate on top of it, in the way of its 72 high box }
+  Game.Map.FindBrush('crate_2').Scene.OwnMonsterClip := True;
+  Game.MonsterStep(A.Model, A.Monster, Vector3(60, -160, 0.25), Vector3(60, 0, 0), False, P, Straight);
+  Check(not Straight, 'player clip doesn''t');
+  CheckNear(120, P.X, 'it walks through', 0.05);
+  Cm.PlayerTriangles(ClipCoords, ClipIndexes, True);
+  Brush.Scene.SetMonsterClip(ClipCoords, ClipIndexes);
+  FreeAndNil(ClipCoords);
+  FreeAndNil(ClipIndexes);
+  Game.MonsterStep(A.Model, A.Monster, Vector3(60, -160, 0.25), Vector3(60, 0, 0), False, P, Straight);
+  Check(P.X < 100, 'its own triangles do');
+  Brush.Scene.OwnMonsterClip := False;
+  Game.Map.FindBrush('crate_2').Scene.OwnMonsterClip := False;
   P := Keep(Vector3(60, 0, 0), Vector3(10, 0, 0));
   CheckVec3(Vector3(10, 0, 0), P, 'without the player''s physics nothing is kept off');
 
@@ -8673,6 +8744,14 @@ begin
     end;
     { idEntity::RemoveBinds: door_light_1 is bound to door_1, and goes with it }
     Game.RemoveEntity(Game.FindEntity('door_1'));
+    { a removed monster's scripts end with it }
+    for I := 0 to Game.Monsters.Count - 1 do
+      if Game.Monsters[I].Model.Entity.Name = 'blob_scripted_1' then
+      begin
+        Check((Game.Monsters[I].Actor <> nil) and Game.Monsters[I].Actor.Thinking, 'blob_scripted_1 thinks');
+        Game.RemoveEntity(Game.Monsters[I].Model.Entity);
+        Check(Game.Monsters[I].Removed and not Game.Monsters[I].Actor.Thinking, 'removed, it no longer does');
+      end;
     Census := Game.EntityCensus;
     try
       Check(Census.IndexOf('door_light_1'#9'func_static'#9'removed'#9) >= 0, 'an entity bound to a removed one goes too');
